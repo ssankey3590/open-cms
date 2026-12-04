@@ -7,7 +7,10 @@ import { collections } from '../db/mongo';
 import { badRequest, conflict, forbidden, notFound } from '../http/errors';
 import { parseBody, parseId } from '../http/validate';
 import { requireAuth, requireOrgAdmin } from '../middleware/auth';
+import type { UserDoc } from '../db/schema';
+import { recordAudit, target } from '../services/audit';
 import { adminUserDto, userDto } from '../services/dto';
+import { signInLocks, unlockSignIn } from '../services/loginThrottle';
 
 const router = Router();
 
@@ -40,10 +43,26 @@ router.get('/lookup', async (req: Request, res: Response) => {
 
 router.use(requireOrgAdmin);
 
+// Users as org admins see them, with any sign-in pause.
+async function adminUsers(users: UserDoc[]) {
+  const locks = await signInLocks(users.map(u => u.email));
+  return users.map(u => adminUserDto(u, locks.get(u.email) ?? null));
+}
+
 // GET /api/users
 router.get('/', async (_req: Request, res: Response) => {
   const users = await collections().users.find().sort({ createdAt: 1 }).toArray();
-  res.json(users.map(adminUserDto));
+  res.json(await adminUsers(users));
+});
+
+// DELETE /api/users/:userId/sign-in-lock — lets someone sign in again at once after too
+// many wrong passwords (services/loginThrottle.ts); returns the user.
+router.delete('/:userId/sign-in-lock', async (req: Request<{ userId: string }>, res: Response) => {
+  const user = await collections().users.findOne({ _id: parseId(req.params.userId) });
+  if (!user) throw notFound('User not found');
+  await unlockSignIn(user.email);
+  await recordAudit({ actorId: req.user!.id, action: 'user.sign_in_unlocked', target: target('user', user._id) });
+  res.json(adminUserDto(user));
 });
 
 const createBody = z.object({
@@ -98,7 +117,7 @@ router.patch('/:userId', async (req: Request<{ userId: string }>, res: Response)
     { returnDocument: 'after' },
   );
   if (!updated) throw notFound('User not found');
-  res.json(adminUserDto(updated));
+  res.json((await adminUsers([updated]))[0]);
 });
 
 export default router;

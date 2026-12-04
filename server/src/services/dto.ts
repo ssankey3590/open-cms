@@ -16,9 +16,10 @@ export function preferencesDto(p: UserDoc['preferences']): UserPreferences {
   return { ...DEFAULT_PREFERENCES, ...p };
 }
 
-// The org admin's user list also shows account status.
-export function adminUserDto(u: UserDoc) {
-  return { ...userDto(u), isActive: u.isActive, createdAt: u.createdAt };
+// The org admin's user list also shows account status, and until when sign-in is paused
+// after too many wrong passwords (services/loginThrottle.ts signInLocks; null if it isn't).
+export function adminUserDto(u: UserDoc, signInLockedUntil: Date | null = null) {
+  return { ...userDto(u), isActive: u.isActive, createdAt: u.createdAt, signInLockedUntil };
 }
 
 export function teamDto(t: TeamDoc) {

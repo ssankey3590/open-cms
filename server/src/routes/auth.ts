@@ -8,6 +8,7 @@ import { parseBody } from '../http/validate';
 import { requireAuth } from '../middleware/auth';
 import { TOKEN_COOKIE, cookieOptions, signToken } from '../services/authTokens';
 import { currentUserDto } from '../services/dto';
+import { clearSignInFailures, recordSignInFailure, signInWait, waitMessage } from '../services/loginThrottle';
 
 const router = Router();
 
@@ -19,16 +20,27 @@ const loginBody = z.object({
 // POST /api/auth/login
 router.post('/login', async (req: Request, res: Response) => {
   const { email, password } = parseBody(loginBody, req.body);
+  const ip = req.ip ?? '';
+
+  // Too many wrong passwords lately: refused without checking this one, and not counted
+  // (services/loginThrottle.ts). Unknown emails are paused the same way.
+  const wait = await signInWait(email, ip);
+  if (wait) {
+    res.set('Retry-After', String(wait));
+    throw new HttpError(429, waitMessage(wait), { code: 'too_many_attempts', retryAfter: wait });
+  }
 
   const user = await collections().users.findOne({ email });
   // Same message for unknown email and wrong password, so emails can't be probed.
   if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
+    await recordSignInFailure(email, ip);
     throw new HttpError(401, 'Invalid credentials');
   }
   if (!user.isActive) {
     throw new HttpError(403, 'This account has been deactivated. Contact an administrator.');
   }
 
+  await clearSignInFailures(email, ip);
   res.cookie(TOKEN_COOKIE, signToken(user._id), cookieOptions());
   res.json({ user: currentUserDto(user) });
 });

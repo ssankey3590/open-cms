@@ -14,7 +14,8 @@ Ids in paths are 24-hex strings; an unknown id or no access gives 404.
 | `GET /teams/:t/deletion` · `DELETE /teams/:t {confirm: <team slug>}` (team owners) | what deleting the team would delete (`projects`, counts of `entries`, `contentTypes`, `assets`…); deleting it with all its projects, content and files (400 `confirmation_required` without the right slug; can't be undone) |
 | `GET /teams/:t/members` · `POST /teams/:t/members {userId, teamRole?}` · `PATCH …/members/:userId {teamRole}` · `DELETE …/members/:userId` | team members; `teamRole` is `team_owner`, `team_admin` or `member` (changes: team admins and owners; only owners give, change or remove `team_owner`; find the userId with `/users/directory` or `/users/lookup`) |
 | `GET /teams/:t/projects` · `POST /teams/:t/projects {name, slug?, description?, ownerId?}` | projects (creating: team admins; the owner defaults to you) |
-| `GET /users` · `POST /users {name, email, password, orgRole?}` · `PATCH /users/:id {name?, orgRole?, isActive?}` | people (org admins) |
+| `GET /users` · `POST /users {name, email, password, orgRole?}` · `PATCH /users/:id {name?, orgRole?, isActive?}` | people (org admins); each has `signInLockedUntil` (when sign-in, paused after too many wrong passwords, opens again; null if it isn't) |
+| `DELETE /users/:id/sign-in-lock` | lets someone sign in again at once; returns the user (org admins). `POST /auth/login` answers 429 `too_many_attempts` with `Retry-After` while paused |
 | `GET /users/directory` · `GET /users/lookup?email=` | the organization's active users / find one by email (org admins, team admins and owners) |
 
 ## A project

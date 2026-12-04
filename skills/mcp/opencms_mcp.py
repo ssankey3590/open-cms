@@ -455,9 +455,11 @@ TOOLS: list[dict] = [
     {"name": "opencms_users",
      "description": "The organization's accounts (org admins): list, create (name, email, a temporary password that meets the rules, "
                     "org_role member or org_admin) or update (person: email, name or id; name, org_role, active false to deactivate or "
-                    "true to reactivate; not your own role or account). Deactivated people can't sign in and their tokens stop at once.",
-     "inputSchema": {"type": "object", "properties": {"action": S("default list", enum=["list", "create", "update"]),
-                     "person": S("update"), "name": S("create, update"), "email": S("create"), "password": S("create"),
+                    "true to reactivate; not your own role or account). Deactivated people can't sign in and their tokens stop at once. "
+                    "unlock (person) lets someone sign in again at once when too many wrong passwords paused it (list shows "
+                    "signInLockedUntil).",
+     "inputSchema": {"type": "object", "properties": {"action": S("default list", enum=["list", "create", "update", "unlock"]),
+                     "person": S("update, unlock"), "name": S("create, update"), "email": S("create"), "password": S("create"),
                      "org_role": S("create, update", enum=["member", "org_admin"]), "active": {"type": "boolean"}}}},
     {"name": "opencms_delete_project",
      "description": "Delete a project and everything in it: its entries, content types, templates, assets and files, environments, delivery "
@@ -652,6 +654,7 @@ def call_tool(name: str, a: dict):
         action = a.get("action") or "list"
         if action == "create": return g.create_user(a["name"], a["email"], a["password"], a.get("org_role") or "member")
         if action == "update": return g.update_user(a["person"], a.get("name"), a.get("org_role"), a.get("active"))
+        if action == "unlock": return g.unlock_user(a["person"])
         return g.users()
     if name == "opencms_delete_project":
         return g.delete_project(pid(), a.get("confirm"))

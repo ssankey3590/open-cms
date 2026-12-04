@@ -394,6 +394,15 @@ export interface PersonalTokenDoc {
   expiresAt?: Date;
 }
 
+// Org-level. One wrong password (or unknown email) at sign-in, kept for the throttle's
+// window (services/loginThrottle.ts); a TTL index removes it afterwards.
+export interface LoginFailureDoc {
+  _id: ObjectId;
+  email: string;                // as typed, normalized (trimmed, lowercased); may match no account
+  ip: string;                   // req.ip (see TRUST_PROXY)
+  at: Date;
+}
+
 export interface MigrationDoc {
   _id: string;
   appliedAt: Date;

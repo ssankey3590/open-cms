@@ -602,6 +602,21 @@ Feature: Claude Desktop's connector
       { "name": "Pat Person", "orgRole": "member", "isActive": true }
       """
 
+  Scenario: Letting someone sign in again with a tool
+    Given an org admin "Ada Admin"
+    And "Ada Admin" has given Claude a personal access token
+    And a user "Mo Member"
+    And "Mo Member" has got the password wrong 5 times
+    When Claude Desktop calls the tool "opencms_users" with:
+      """
+      { "action": "unlock", "person": "Mo Member" }
+      """
+    Then the tool's result contains:
+      """
+      { "email": "mo.member@example.com", "signInLockedUntil": null }
+      """
+    And "Mo Member" can sign in again
+
   Scenario: Reference documents for writing schemas and values
     When Claude Desktop calls the tool "opencms_reference" with:
       """

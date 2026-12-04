@@ -11,6 +11,7 @@ import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
+import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { Card, ErrorText, Loading } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
@@ -25,15 +26,16 @@ export function UsersPage() {
   const users = useApi<AdminUser[]>('/users');
   const [error, setError] = useState('');
 
-  async function update(id: string, body: Partial<AdminUser>) {
+  async function call(path: string, method: 'PATCH' | 'DELETE', body?: Partial<AdminUser>) {
     setError('');
     try {
-      await api(`/users/${id}`, 'PATCH', body);
+      await api(path, method, body);
       users.reload();
     } catch (err) {
       setError(errorMessage(err));
     }
   }
+  const update = (id: string, body: Partial<AdminUser>) => call(`/users/${id}`, 'PATCH', body);
 
   return (
     <AppShell>
@@ -54,9 +56,23 @@ export function UsersPage() {
                       </Typography>
                       <Typography variant="body2" color="text.secondary">{u.email}</Typography>
                     </TableCell>
-                    <TableCell>{!u.isActive && <Chip size="small" color="warning" label="Deactivated" />}</TableCell>
+                    <TableCell>
+                      <Stack direction="row" spacing={1}>
+                        {!u.isActive && <Chip size="small" color="warning" label="Deactivated" />}
+                        {u.signInLockedUntil && (
+                          <Tooltip title={`Too many wrong passwords. Sign-in opens again at ${new Date(u.signInLockedUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`}>
+                            <Chip size="small" color="error" variant="outlined" label="Sign-in locked" />
+                          </Tooltip>
+                        )}
+                      </Stack>
+                    </TableCell>
                     <TableCell align="right" sx={{ px: 0 }}>
                       <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end', alignItems: 'center' }}>
+                        {u.signInLockedUntil && (
+                          <Button variant="outlined" onClick={() => call(`/users/${u.id}/sign-in-lock`, 'DELETE')} aria-label={`Unlock sign-in for ${u.name}`}>
+                            Unlock
+                          </Button>
+                        )}
                         <TextField
                           select
                           value={u.orgRole}

@@ -744,6 +744,20 @@ Feature: Claude's command line
     When Claude runs `opencms.py update-user "Ada Admin" --deactivate`
     Then the command fails with status 400
 
+  Scenario: Letting someone sign in again after too many wrong passwords
+    Given an org admin "Ada Admin"
+    And "Ada Admin" has given Claude a personal access token
+    And a user "Mo Member"
+    And "Mo Member" has got the password wrong 5 times
+    When Claude runs `opencms.py unlock-user mo.member@example.com`
+    Then the command's output contains:
+      """
+      { "email": "mo.member@example.com", "signInLockedUntil": null }
+      """
+    And "Mo Member" can sign in again
+    When Claude runs `opencms.py unlock-user nobody@example.com`
+    Then the command fails with status 404
+
   Scenario: Deleting a project only once it's confirmed with its slug
     When Claude runs `opencms.py delete-project "Harbor Site"`
     Then the command succeeds

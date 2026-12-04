@@ -81,8 +81,9 @@ removes it only after you confirm.
 Claude can rename a project or team, read the project's [audit
 log](../07-administration/06-audit-log.md), and save content types and global fields to the [team
 library](../05-content-model/05-sharing/02-team-library.md) or remove them. Organization
-administrators can have it create teams and accounts, change people's organization role, and
-deactivate or reactivate accounts.
+administrators can have it create teams and accounts, change people's organization role,
+deactivate or reactivate accounts, and unlock the sign-in of someone paused after [too many
+wrong passwords](../01-getting-started/01-signing-in.md).
 
 For websites, Claude can add, rename and delete [environments](../06-delivery/01-environments.md)
 (deleting one only after you confirm, since it unpublishes everything in it), revoke [delivery

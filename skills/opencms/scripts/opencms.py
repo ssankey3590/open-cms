@@ -370,6 +370,11 @@ class OpenCMS:
         changes = {k: v for k, v in (("name", name), ("orgRole", org_role), ("isActive", active)) if v is not None}
         return self.patch(f"/users/{self._user(person)['id']}", changes)
 
+    def unlock_user(self, person: str) -> dict:
+        """Lets someone sign in again at once when too many wrong passwords have paused their sign-in (org admins;
+        users shows signInLockedUntil). Returns the person, now with signInLockedUntil null."""
+        return self.delete(f"/users/{self._user(person)['id']}/sign-in-lock")
+
     # ── Delivery: environments, tokens, webhooks, types ───────────────────────
 
     def environments(self, pid: str) -> list:
@@ -1653,6 +1658,7 @@ def main(argv: list[str] | None = None) -> int:
     cmd("update-user", "rename someone, change their org role, or (de)activate their account (org admins)", (("person",), {"help": "email, name or id"}),
         (("--name",), {}), (("--org-role",), {"choices": ["member", "org_admin"]}),
         (("--deactivate",), {"action": "store_true"}), (("--activate",), {"action": "store_true"}))
+    cmd("unlock-user", "let someone sign in again after too many wrong passwords paused it (org admins)", (("person",), {"help": "email, name or id"}))
     cmd("environments", "where a project's entries can be published", pid)
     cmd("add-environment", "a new environment", pid, (("uid",), {"help": "e.g. preview"}), (("name",), {"help": "e.g. Preview"}))
     cmd("rename-environment", "rename an environment", pid, (("uid",), {}), (("name",), {}))
@@ -1849,6 +1855,7 @@ def main(argv: list[str] | None = None) -> int:
                 if args.activate and args.deactivate:
                     raise OpenCMSError(400, "Give --activate or --deactivate, not both")
                 result = g.update_user(args.person, args.name, args.org_role, True if args.activate else False if args.deactivate else None)
+            elif c == "unlock-user": result = g.unlock_user(args.person)
             elif c == "environments": result = g.environments(project())
             elif c == "add-environment": result = g.create_environment(project(), args.uid, args.name)
             elif c == "rename-environment": result = g.rename_environment(project(), args.uid, args.name)

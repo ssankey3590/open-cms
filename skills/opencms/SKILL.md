@@ -101,6 +101,7 @@ python3 scripts/opencms.py update-project "Demo Project" --description "…"  # 
 python3 scripts/opencms.py save-to-library "Demo Project" content_type sdp  # library, remove-from-library (team admins)
 python3 scripts/opencms.py audit-log "Demo Project" --limit 20             # who did what, newest first
 python3 scripts/opencms.py users                                           # org admins: create-user, update-user --deactivate
+python3 scripts/opencms.py unlock-user pat@example.com                     # org admins: sign-in paused by wrong passwords (signInLockedUntil)
 python3 scripts/opencms.py delete-project "Old Project"              # what deleting it would delete (nothing deleted)
 python3 scripts/opencms.py delete-project "Old Project" --confirm old-project   # deletes it and all it holds (owners)
 python3 scripts/opencms.py delete-team "Old Team"                    # what deleting it would delete (nothing deleted)

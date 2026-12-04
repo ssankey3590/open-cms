@@ -140,6 +140,16 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    id: '012-login-failures',
+    async up(db) {
+      const { loginFailures } = collections(db);
+      // Gone after the throttle's 15-minute window (services/loginThrottle.ts).
+      await loginFailures.createIndex({ at: 1 }, { expireAfterSeconds: 15 * 60 });
+      await loginFailures.createIndex({ email: 1, at: -1 });
+      await loginFailures.createIndex({ ip: 1, at: -1 });
+    },
+  },
 ];
 
 // Not safe to run from two processes at once; the stack runs a single app container.

@@ -6,6 +6,16 @@
 person's **Name**, **Email** and a **Temporary password**, choose their **Org role**, and select
 **Create user**. **Deactivate** blocks someone's access immediately; **Reactivate** restores it.
 
+### Unlocking someone's sign-in
+
+After too many wrong passwords, OpenCMS pauses sign-in for a while (see
+[Signing in](../01-getting-started/01-signing-in.md)). The person's row then shows
+**Sign-in locked**; hover over it to see when sign-in opens again. To let them in straight away,
+select **Unlock**. Unlocking is recorded in the audit log.
+
+If many wrong passwords come from one address for different accounts, that address is paused for
+everyone for up to 15 minutes. That pause isn't tied to an account, so it doesn't show here.
+
 Organization administrators also create teams, and act as an owner of every team. Whoever
 creates a team becomes its first **Team owner** and is listed on its Members tab.
 

@@ -86,6 +86,100 @@ Then('the session cookie is cleared', function (this: OpenCMSWorld) {
   assert.match(cookie, /Expires=Thu, 01 Jan 1970/);
 });
 
+// ── Protection against password guessing ────────────────────────────────────────────
+
+// The address a sign-in comes from, as the reverse proxy in front of the app reports it.
+const from = (address: string) => ({ headers: { 'X-Forwarded-For': address } });
+
+async function wrongPasswords(world: OpenCMSWorld, email: string, times: number, address?: string) {
+  for (let i = 0; i < times; i++) {
+    const res = await world.send(null, 'POST', '/api/auth/login', { email, password: 'not-the-password' }, address ? from(address) : {});
+    assert.equal(res.status, 401, JSON.stringify(res.body));
+  }
+}
+
+Given('{string} has got the password wrong {int} times', async function (this: OpenCMSWorld, name: string, times: number) {
+  await wrongPasswords(this, this.user(name).email, times);
+});
+
+Given('{string} has got the password wrong {int} times from the address {string}', async function (this: OpenCMSWorld, name: string, times: number, address: string) {
+  await wrongPasswords(this, this.user(name).email, times, address);
+});
+
+Given('someone has got the password of {string} wrong {int} times from different addresses', async function (this: OpenCMSWorld, name: string, times: number) {
+  for (let i = 0; i < times; i++) await wrongPasswords(this, this.user(name).email, 1, `203.0.113.${i + 1}`);
+});
+
+Given('someone has got passwords wrong {int} times for different accounts from the address {string}', async function (this: OpenCMSWorld, times: number, address: string) {
+  for (let i = 0; i < times; i++) await wrongPasswords(this, `guess-${i}@example.com`, 1, address);
+});
+
+Given('someone has got the password for {string} wrong {int} times', async function (this: OpenCMSWorld, email: string, times: number) {
+  await wrongPasswords(this, email, times);
+});
+
+Given('{string} has signed in with the right password', async function (this: OpenCMSWorld, name: string) {
+  await this.must(null, 'POST', '/api/auth/login', { email: this.user(name).email, password: PASSWORD });
+});
+
+Given('{string} has tried to sign in {int} times with the right password', async function (this: OpenCMSWorld, name: string, times: number) {
+  for (let i = 0; i < times; i++) await this.send(null, 'POST', '/api/auth/login', { email: this.user(name).email, password: PASSWORD });
+});
+
+When('{string} signs in with the right password from the address {string}', async function (this: OpenCMSWorld, name: string, address: string) {
+  await this.send(null, 'POST', '/api/auth/login', { email: this.user(name).email, password: PASSWORD }, from(address));
+});
+
+// Moves the recorded wrong passwords back in time.
+Given('{int} minutes have passed since those sign-ins', async function (this: OpenCMSWorld, minutes: number) {
+  await collections().loginFailures.updateMany({}, [{ $set: { at: { $subtract: ['$at', minutes * 60_000] } } }]);
+});
+
+Then('the response says to wait about {int} minutes before trying again', function (this: OpenCMSWorld, minutes: number) {
+  const res = this.lastResponse();
+  const seconds = Number(res.headers['retry-after']);
+  assert.ok(seconds > (minutes - 1) * 60 && seconds <= minutes * 60, `Retry-After is ${res.headers['retry-after']}`);
+  assert.equal(res.body?.details?.retryAfter, seconds);
+});
+
+Then('{string} can sign in again', async function (this: OpenCMSWorld, name: string) {
+  const res = await this.send(null, 'POST', '/api/auth/login', { email: this.user(name).email, password: PASSWORD });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+});
+
+function lockOf(world: OpenCMSWorld, name: string): string | null {
+  const body = world.lastResponse().body as { email: string; signInLockedUntil: string | null }[];
+  const person = body.find(p => p.email === world.user(name).email);
+  assert.ok(person, `"${name}" isn't listed: ${JSON.stringify(body)}`);
+  return person.signInLockedUntil;
+}
+
+Then('the response shows the sign-in of {string} is paused for about {int} minutes', function (this: OpenCMSWorld, name: string, minutes: number) {
+  const until = lockOf(this, name);
+  assert.ok(until, `The sign-in of "${name}" isn't paused`);
+  const left = new Date(until).getTime() - Date.now();
+  assert.ok(left > (minutes - 1) * 60_000 && left <= minutes * 60_000, `Paused until ${until}`);
+});
+
+Then('the response shows the sign-in of {string} isn\'t paused', function (this: OpenCMSWorld, name: string) {
+  assert.equal(lockOf(this, name), null);
+});
+
+When('{string} unlocks the sign-in of {string}', async function (this: OpenCMSWorld, actor: string, name: string) {
+  await this.send(actor, 'DELETE', `/api/users/${this.user(name)._id.toHexString()}/sign-in-lock`);
+});
+
+Then('the audit log has {string} unlocking the sign-in of {string}', async function (this: OpenCMSWorld, actor: string, name: string) {
+  const entry = await collections().auditLog.findOne({ action: 'user.sign_in_unlocked', 'target.id': this.user(name)._id });
+  assert.ok(entry, 'No audit entry for the unlock');
+  assert.ok(entry.actorId.equals(this.user(actor)._id), 'The audit entry names someone else');
+});
+
+When('an org admin reactivates {string}', async function (this: OpenCMSWorld, name: string) {
+  if (!this.users.has('An Admin')) this.users.set('An Admin', await insertUser('An Admin', { orgRole: 'org_admin' }));
+  await this.must('An Admin', 'PATCH', `/api/users/${this.user(name)._id.toHexString()}`, { isActive: true });
+});
+
 // ── User administration (org admins) ────────────────────────────────────────────────
 
 const ORG_ROLE: Record<string, string> = { 'org admin': 'org_admin', member: 'member' };

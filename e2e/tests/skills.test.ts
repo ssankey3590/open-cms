@@ -724,6 +724,27 @@ describe.skipIf(!hasPython)('Claude skills', () => {
     expect(opencms('save-to-library', P, 'content_type', 'note').out).toMatchObject({ uid: 'note' });
     expect(opencms('remove-from-library', 'Demo Team', 'note').out).toMatchObject({ title: 'Note' });
 
+    // Too many wrong passwords pause someone's sign-in; Claude lets them in again.
+    expect(opencms('create-user', 'Locked Out', 'locked.out@example.com', 'Str0ng-Password!').code).toBe(0);
+    const signIn = (password: string) => fetch(`${inject('baseUrl')}/api/auth/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'locked.out@example.com', password }),
+    });
+    for (let i = 0; i < 5; i++) expect((await signIn('wrong')).status).toBe(401);
+    expect((await signIn('Str0ng-Password!')).status).toBe(429);
+    const locked = (opencms('users').out as { email: string; signInLockedUntil: string | null }[]).find(u => u.email === 'locked.out@example.com');
+    expect(locked?.signInLockedUntil).toEqual(expect.any(String));
+    expect(opencms('unlock-user', 'locked.out@example.com').out).toMatchObject({ email: 'locked.out@example.com', signInLockedUntil: null });
+    for (let i = 0; i < 5; i++) expect((await signIn('wrong')).status).toBe(401);
+    const unlock = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], {
+      env: env(), encoding: 'utf8', timeout: 120_000,
+      input: [
+        { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+        { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_users', arguments: { action: 'unlock', person: 'Locked Out' } } },
+      ].map(m => JSON.stringify(m)).join('\n') + '\n',
+    });
+    expect(JSON.parse(JSON.parse(unlock.stdout.trim().split('\n')[1]!).result.content[0].text)).toMatchObject({ email: 'locked.out@example.com', signInLockedUntil: null });
+    expect((await signIn('Str0ng-Password!')).status).toBe(200);
+
     const messages = [
       { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
       { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_users', arguments: {} } },
