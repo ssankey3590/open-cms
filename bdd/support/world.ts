@@ -1,0 +1,157 @@
+// The state of one scenario: the people, teams, projects and entries it named, the last
+// API response, and helpers to call the API as someone.
+import type { Server } from 'node:http';
+import { World, setWorldConstructor, type IWorldOptions } from '@cucumber/cucumber';
+import request, { type Response } from 'supertest';
+import { ObjectId } from 'mongodb';
+import { createApp } from '../../server/src/app';
+import { collections } from '../../server/src/db/mongo';
+import { signToken } from '../../server/src/services/authTokens';
+import type { memoryStore } from '../../server/src/services/storage';
+import type { ProjectFixture, TeamFixture, UserFixture } from './fixtures';
+
+export const app = createApp();
+
+export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+export interface SendOptions {
+  headers?: Record<string, string>;
+  // A raw body (uploads), sent as is instead of JSON.
+  raw?: Buffer | string;
+}
+
+export class OpenCMSWorld extends World {
+  store!: ReturnType<typeof memoryStore>;
+  users = new Map<string, UserFixture>();
+  teams = new Map<string, TeamFixture>();
+  projects = new Map<string, ProjectFixture>();
+  // Entries by title, as features name them.
+  entries = new Map<string, string>();
+  // Anything else a step remembers for a later one: {var:name} in paths and bodies.
+  vars = new Map<string, unknown>();
+  team?: TeamFixture;
+  project?: ProjectFixture;
+  response?: Response;
+  private cleanups: (() => unknown)[] = [];
+
+  constructor(options: IWorldOptions) {
+    super(options);
+  }
+
+  user(name: string): UserFixture {
+    const user = this.users.get(name);
+    if (!user) throw new Error(`No user called "${name}" in this scenario`);
+    return user;
+  }
+
+  teamNamed(name?: string): TeamFixture {
+    const team = name === undefined ? this.team : this.teams.get(name);
+    if (!team) throw new Error(name === undefined ? 'No team in this scenario yet' : `No team called "${name}" in this scenario`);
+    return team;
+  }
+
+  projectNamed(name?: string): ProjectFixture {
+    const project = name === undefined ? this.project : this.projects.get(name);
+    if (!project) throw new Error(name === undefined ? 'No project in this scenario yet' : `No project called "${name}" in this scenario`);
+    return project;
+  }
+
+  entryId(title: string): string {
+    const id = this.entries.get(title);
+    if (!id) throw new Error(`No entry titled "${title}" in this scenario`);
+    return id;
+  }
+
+  // The name of one of the project's owners, for setup the scenario doesn't attribute to
+  // anyone in particular ("the project has a content type…").
+  async ownerOf(project = this.projectNamed()): Promise<string> {
+    const owner = await collections().projectMembers.findOne({ projectId: project._id, role: 'owner' });
+    const name = owner && [...this.users.values()].find(u => u._id.equals(owner.userId))?.name;
+    if (!name) throw new Error(`Project "${project.name}" has no owner in this scenario`);
+    return name;
+  }
+
+  cookie(name: string): string {
+    return `token=${signToken(this.user(name)._id)}`;
+  }
+
+  // {project}, {team}, {project:Name}, {team:Name}, {user:Name}, {entry:Title} and
+  // {var:name} become ids (or the remembered value).
+  interpolate(text: string): string {
+    return text.replace(/\{(project|team|user|entry|var)(?::([^}]+))?\}/g, (_m, kind: string, arg?: string) => {
+      switch (kind) {
+        case 'project': return this.projectNamed(arg)._id.toHexString();
+        case 'team': return this.teamNamed(arg)._id.toHexString();
+        case 'user': return this.user(arg ?? '')._id.toHexString();
+        case 'entry': return this.entryId(arg ?? '');
+        default: {
+          if (!arg || !this.vars.has(arg)) throw new Error(`Nothing remembered as "${arg}"`);
+          return String(this.vars.get(arg));
+        }
+      }
+    });
+  }
+
+  // A JSON doc string, with placeholders filled in.
+  json<T = unknown>(text: string): T {
+    return JSON.parse(this.interpolate(text)) as T;
+  }
+
+  // Calls the API as someone (a name from the scenario) or anonymously (null) and keeps
+  // the response for the Then steps.
+  async send(actor: string | null, method: Method, path: string, body?: unknown, opts: SendOptions = {}): Promise<Response> {
+    let req = request(app)[method.toLowerCase() as 'get'](this.interpolate(path));
+    if (actor) req = req.set('Cookie', this.cookie(actor));
+    for (const [k, v] of Object.entries(opts.headers ?? {})) req = req.set(k, v);
+    const res = opts.raw !== undefined ? await req.send(opts.raw) : body === undefined ? await req : await req.send(body as object);
+    this.response = res;
+    return res;
+  }
+
+  // Same, under the current (or named) project: projectPath('/entries') → /api/projects/<id>/entries.
+  projectPath(subpath = '', project = this.projectNamed()): string {
+    return `/api/projects/${project._id.toHexString()}${subpath}`;
+  }
+
+  async sendInProject(actor: string | null, method: Method, subpath: string, body?: unknown, opts?: SendOptions): Promise<Response> {
+    return this.send(actor, method, this.projectPath(subpath), body, opts);
+  }
+
+  // For Givens: the call must succeed, or the scenario's setup is wrong.
+  async must(actor: string | null, method: Method, path: string, body?: unknown, opts?: SendOptions): Promise<Response> {
+    const res = await this.send(actor, method, path, body, opts);
+    if (res.status >= 300) throw new Error(`${method} ${path} → ${res.status}: ${JSON.stringify(res.body)}`);
+    return res;
+  }
+
+  lastResponse(): Response {
+    if (!this.response) throw new Error('No request has been made in this scenario yet');
+    return this.response;
+  }
+
+  // Runs the app on a real port (for clients outside this process, like the Claude
+  // skills' Python scripts); closed after the scenario.
+  async listen(): Promise<string> {
+    const server = await new Promise<Server>(resolve => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    this.onCleanup(() => new Promise(resolve => server.close(resolve)));
+    const { port } = server.address() as { port: number };
+    return `http://127.0.0.1:${port}`;
+  }
+
+  onCleanup(fn: () => unknown): void {
+    this.cleanups.push(fn);
+  }
+
+  async cleanup(): Promise<void> {
+    for (const fn of this.cleanups.reverse()) await fn();
+    this.cleanups = [];
+  }
+
+  newId(): string {
+    return new ObjectId().toHexString();
+  }
+}
+
+setWorldConstructor(OpenCMSWorld);

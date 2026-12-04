@@ -1,0 +1,294 @@
+import { useState, type SubmitEvent } from 'react';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
+import { ENTRY_LIST_MAX, ENTRY_PAGE_SIZES, STAGE_LABELS, WORKFLOW_STAGES, type EntryPageSize, type Locale, type WorkflowStage } from '@opencms/shared';
+import Alert from '@mui/material/Alert';
+import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
+import Chip from '@mui/material/Chip';
+import Link from '@mui/material/Link';
+import MenuItem from '@mui/material/MenuItem';
+import Stack from '@mui/material/Stack';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableContainer from '@mui/material/TableContainer';
+import TableHead from '@mui/material/TableHead';
+import TableRow from '@mui/material/TableRow';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import { Card, CheckboxField, Dialog, ErrorText, Loading, Muted } from '../../components/ui';
+import { useAuth } from '../../contexts/AuthContext';
+import type { Entry, EntryList, ProjectAccess, SchemaSummary } from '../../types/api';
+import { api, errorMessage } from '../../utils/api';
+import { useApi } from '../../utils/useApi';
+import { useDebounced } from '../../utils/useDebounced';
+import { STAGE_COLOR } from '../entries/stages';
+import { ExportEntriesDialog, type EntryFilters, type ExportSelection } from './ExportEntriesDialog';
+
+type Picked = Map<string, { uid: string; title: string }>;   // entry id → its content type
+
+export function EntriesTab({ projectId, access, locales, defaultLocale }: {
+  projectId: string;
+  access: ProjectAccess;
+  locales: Locale[];
+  defaultLocale: string;
+}) {
+  const contentTypes = useApi<SchemaSummary[]>(`/projects/${projectId}/content-types`);
+  const [contentType, setContentType] = useState('');
+  const [stage, setStage] = useState<WorkflowStage | ''>('');
+  const [mine, setMine] = useState(false);
+  const [search, setSearch] = useState('');
+  const [offset, setOffset] = useState(0);
+  const q = useDebounced(search.trim(), 300);
+  const [creating, setCreating] = useState(false);
+  // Entries ticked for export: kept across pages and filters until cleared.
+  const [picked, setPicked] = useState<Picked>(new Map());
+  const [exporting, setExporting] = useState<ExportSelection | null>(null);
+  // Rows per page, kept with the account.
+  const { user, savePreferences } = useAuth();
+  const [pageSize, setPageSize] = useState<EntryPageSize>(user?.preferences.entryPageSize ?? 25);
+  const limit = pageSize === 'all' ? ENTRY_LIST_MAX : pageSize;
+  const changePageSize = (size: EntryPageSize) => {
+    const next = size === 'all' ? ENTRY_LIST_MAX : size;
+    setPageSize(size);
+    setOffset(o => Math.floor(o / next) * next);   // the page that holds the first row shown
+    savePreferences({ entryPageSize: size }).catch(() => {});   // only a convenience: the list has changed anyway
+  };
+
+  const query = new URLSearchParams({
+    ...(contentType && { contentType }),
+    ...(stage && { stage }),
+    ...(mine && { mine: 'true' }),
+    ...(q && { q }),
+    limit: String(limit),
+    offset: String(offset),
+  });
+  const entries = useApi<EntryList>(`/projects/${projectId}/entries?${query}`);
+  // Any filter change starts again from the first page.
+  const filter = <T,>(set: (v: T) => void) => (v: T) => { set(v); setOffset(0); };
+
+  // A role limited to some content types creates entries of those only.
+  const creatable = access.permissions.includes('entries.create')
+    ? (contentTypes.data ?? []).filter(ct => !access.contentTypes || access.contentTypes.includes(ct.uid))
+    : [];
+  const canCreate = creatable.length > 0;
+  const total = entries.data?.total ?? 0;
+
+  const items = entries.data?.items ?? [];
+  const pickedHere = items.filter(e => picked.has(e.id)).length;
+  const pick = (list: typeof items, on: boolean) => setPicked(prev => {
+    const next = new Map(prev);
+    for (const e of list) {
+      if (on) next.set(e.id, e.contentType);
+      else next.delete(e.id);
+    }
+    return next;
+  });
+  const pickedTypes = [...new Map([...picked.values()].map(ct => [ct.uid, ct])).values()];
+  const filters: EntryFilters = { ...(stage && { stage }), ...(mine && { mine }), ...(q && { q }) };
+
+  return (
+    <Card title="Entries" actions={canCreate && <Button variant="contained" onClick={() => setCreating(true)}>New entry</Button>}>
+      <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center', mb: 2 }}>
+        <TextField select label="Content type" value={contentType} onChange={e => filter(setContentType)(e.target.value)} sx={{ minWidth: 180 }}
+          slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+          <MenuItem value="">All</MenuItem>
+          {contentTypes.data?.map(ct => <MenuItem key={ct.uid} value={ct.uid}>{ct.title}</MenuItem>)}
+        </TextField>
+        <TextField select label="Stage" value={stage} onChange={e => filter(setStage)(e.target.value as WorkflowStage | '')} sx={{ minWidth: 140 }}
+          slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+          <MenuItem value="">All</MenuItem>
+          {WORKFLOW_STAGES.map(s => <MenuItem key={s} value={s}>{STAGE_LABELS[s]}</MenuItem>)}
+        </TextField>
+        <TextField type="search" label="Search titles" value={search} onChange={e => filter(setSearch)(e.target.value)} />
+        <CheckboxField label="Only mine" checked={mine} onChange={e => filter(setMine)(e.target.checked)} />
+        {total > 0 && (
+          <Button
+            variant="outlined"
+            sx={{ ml: 'auto' }}
+            onClick={() => setExporting({ kind: 'all', contentTypes: contentTypes.data ?? [], contentType, filters })}
+          >
+            Export all…
+          </Button>
+        )}
+      </Stack>
+
+      {entries.loading && !entries.data && <Loading />}
+      <ErrorText>{entries.error}</ErrorText>
+      {contentTypes.data?.length === 0 && (
+        <Muted>There are no content types yet. Entries are created from a content type, defined under Content model.</Muted>
+      )}
+      {contentTypes.data?.length !== 0 && entries.data?.total === 0 && <Muted>No entries match.</Muted>}
+
+      {picked.size > 0 && (
+        <Alert
+          severity={pickedTypes.length > 1 ? 'warning' : 'info'}
+          icon={false}
+          sx={{ mb: 2, alignItems: 'center' }}
+          action={(
+            <Stack direction="row" spacing={1}>
+              <Button color="inherit" size="small" onClick={() => setPicked(new Map())}>Clear selection</Button>
+              <Button
+                variant="contained"
+                size="small"
+                disabled={pickedTypes.length > 1}
+                onClick={() => setExporting({ kind: 'picked', contentType: pickedTypes[0]!, entryIds: [...picked.keys()] })}
+              >
+                Export…
+              </Button>
+            </Stack>
+          )}
+        >
+          {picked.size} selected
+          {pickedTypes.length > 1 && ` from ${pickedTypes.length} content types: entries are exported to a spreadsheet one content type at a time.`}
+        </Alert>
+      )}
+
+      {total > 0 && (
+        <TableContainer>
+          <Table>
+            <TableHead>
+              <TableRow>
+                <TableCell padding="checkbox">
+                  <Checkbox
+                    size="small"
+                    checked={items.length > 0 && pickedHere === items.length}
+                    indeterminate={pickedHere > 0 && pickedHere < items.length}
+                    onChange={e => pick(items, e.target.checked)}
+                    slotProps={{ input: { 'aria-label': 'Select the entries on this page' } }}
+                  />
+                </TableCell>
+                <TableCell>Title</TableCell>
+                <TableCell>Content type</TableCell>
+                <TableCell>Stage</TableCell>
+                <TableCell>Live in</TableCell>
+                <TableCell>Last changed</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {entries.data!.items.map(e => (
+                <TableRow key={e.id} selected={picked.has(e.id)}>
+                  <TableCell padding="checkbox">
+                    <Checkbox
+                      size="small"
+                      checked={picked.has(e.id)}
+                      onChange={ev => pick([e], ev.target.checked)}
+                      slotProps={{ input: { 'aria-label': `Select ${e.title || 'Untitled'}` } }}
+                    />
+                  </TableCell>
+                  <TableCell>
+                    <Link component={RouterLink} to={`/projects/${projectId}/entries/${e.id}`} underline="hover" sx={{ fontWeight: 500 }}>{e.title || 'Untitled'}</Link>
+                  </TableCell>
+                  <TableCell sx={{ color: 'text.secondary' }}>{e.contentType.title}</TableCell>
+                  <TableCell><Chip size="small" color={STAGE_COLOR[e.workflowStage]} label={STAGE_LABELS[e.workflowStage]} /></TableCell>
+                  <TableCell sx={{ color: 'text.secondary' }}>{e.publishedIn.join(', ') || '—'}</TableCell>
+                  <TableCell sx={{ color: 'text.secondary' }}>
+                    {new Date(e.updatedAt).toLocaleString()}{e.updatedBy.name && ` by ${e.updatedBy.name}`}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
+
+      {total > 0 && (
+        <Stack direction="row" spacing={2} useFlexGap sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', mt: 2 }}>
+          <Typography variant="body2" color="text.secondary">{offset + 1}–{Math.min(offset + limit, total)} of {total}</Typography>
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+            <TextField
+              select
+              size="small"
+              label="Rows per page"
+              value={pageSize}
+              onChange={e => changePageSize(e.target.value === 'all' ? 'all' : Number(e.target.value) as EntryPageSize)}
+              sx={{ minWidth: 130 }}
+            >
+              {ENTRY_PAGE_SIZES.map(n => <MenuItem key={n} value={n}>{n === 'all' ? 'All' : n}</MenuItem>)}
+            </TextField>
+            {total > limit && (
+              <>
+                <Button variant="outlined" disabled={offset === 0} onClick={() => setOffset(o => Math.max(0, o - limit))}>Previous</Button>
+                <Button variant="outlined" disabled={offset + limit >= total} onClick={() => setOffset(o => o + limit)}>Next</Button>
+              </>
+            )}
+          </Stack>
+        </Stack>
+      )}
+
+      {exporting && (
+        <ExportEntriesDialog
+          projectId={projectId}
+          selection={exporting}
+          locales={locales}
+          defaultLocale={defaultLocale}
+          onClose={() => setExporting(null)}
+        />
+      )}
+
+      {canCreate && (
+        <NewEntryDialog
+          open={creating}
+          projectId={projectId}
+          contentTypes={creatable}
+          initialType={creatable.some(ct => ct.uid === contentType) ? contentType : ''}
+          onClose={() => setCreating(false)}
+        />
+      )}
+    </Card>
+  );
+}
+
+// Asks for the title up front, so no nameless drafts are left behind.
+function NewEntryDialog({ open, projectId, contentTypes, initialType, onClose }: {
+  open: boolean;
+  projectId: string;
+  contentTypes: SchemaSummary[];
+  initialType: string;
+  onClose: () => void;
+}) {
+  const navigate = useNavigate();
+  const [type, setType] = useState(initialType || contentTypes[0]!.uid);
+  const [title, setTitle] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const selected = contentTypes.find(ct => ct.uid === type) ?? contentTypes[0]!;
+
+  async function handleCreate(e: SubmitEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const created = await api<Entry>(`/projects/${projectId}/entries`, 'POST', {
+        contentType: selected.uid,
+        fields: { [selected.titleField ?? 'title']: title },
+      });
+      navigate(`/projects/${projectId}/entries/${created.id}`);
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      title="New entry"
+      onClose={onClose}
+      actions={
+        <>
+          <Button variant="outlined" onClick={onClose}>Cancel</Button>
+          <Button variant="contained" type="submit" form="new-entry" disabled={busy || !title.trim()}>Create</Button>
+        </>
+      }
+    >
+      <Stack component="form" id="new-entry" onSubmit={handleCreate} spacing={2} sx={{ pt: 1 }}>
+        <TextField select label="Content type" value={selected.uid} onChange={e => setType(e.target.value)} fullWidth>
+          {contentTypes.map(ct => <MenuItem key={ct.uid} value={ct.uid}>{ct.title}</MenuItem>)}
+        </TextField>
+        <TextField label="Title" value={title} onChange={e => setTitle(e.target.value)} required autoFocus fullWidth />
+        <ErrorText>{error}</ErrorText>
+      </Stack>
+    </Dialog>
+  );
+}

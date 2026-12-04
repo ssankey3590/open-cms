@@ -1,0 +1,155 @@
+---
+name: opencms
+description: Work in a OpenCMS instance through its API - list teams and projects, create projects, define content types and global fields (schemas), create, edit, translate, review and publish entries, upload files, manage document templates, and export entries as Word, PDF or Markdown. Use whenever the user asks to do something in OpenCMS or with its content.
+---
+
+# OpenCMS
+
+OpenCMS is a headless CMS: **teams** have **projects**; a project has **content types**
+(schemas of fields), **entries** (content written against a content type), **document templates**
+(how an entry prints as PDF / Word / Markdown), **assets** (files and images) and publishing environments.
+
+Use `scripts/opencms.py` (Python 3, standard library only) for everything. It calls the API with a
+**personal access token** and acts as the person who made it, with exactly their permissions.
+
+## Setup (once)
+
+1. The user creates a token in OpenCMS: their name in the top menu → **Access tokens** →
+   **Create token**. It's shown once.
+2. Ask for the token and the app's address. Local installs: `http://localhost:3001` (dev server)
+   or `http://localhost:8080` (containers). Then save both:
+
+   ```bash
+   python3 scripts/opencms.py configure --url http://localhost:3001 --token gpat_...
+   ```
+
+   This checks them and saves `~/.opencms/config.json` (readable only by the user). Alternatively
+   set `OPENCMS_URL` and `OPENCMS_TOKEN`. Never print the token back or write it into other files.
+
+## Working
+
+Every command prints JSON; errors go to stderr as `{"error", "status", "details"}` with exit code 1.
+Run `python3 scripts/opencms.py --help` (or `<command> --help`) for all commands. Projects can be
+given by id, slug or name.
+
+```bash
+python3 scripts/opencms.py projects
+python3 scripts/opencms.py content-types "Demo Project"
+python3 scripts/opencms.py content-type "Demo Project" meeting_notes        # schema and form steps
+python3 scripts/opencms.py create-content-type "Demo Project" @press_release.json
+python3 scripts/opencms.py create-project "Demo Team" "Intranet"           # team admins; you own it
+python3 scripts/opencms.py update-global-field "Demo Project" address @address.json   # content types using it get it too
+python3 scripts/opencms.py blueprints "Demo Project"                       # built-in and team library items
+python3 scripts/opencms.py install-blueprint "Demo Project" "Meeting notes"   # by id, uid or title, as a copy
+python3 scripts/opencms.py create-entry "Demo Project" press_release @values.json
+python3 scripts/opencms.py update-entry "Demo Project" <entry id> '{"summary": "New text"}'
+python3 scripts/opencms.py workflow "Demo Project" <entry id> in_review
+python3 scripts/opencms.py history "Demo Project" <entry id>               # saved versions; entry-version for one's values
+python3 scripts/opencms.py restore "Demo Project" <entry id> 3              # version 3's values, saved as the newest version
+python3 scripts/opencms.py delete-entry "Demo Project" <entry id>          # only once the user has confirmed (also
+                                                                          # delete-content-type, delete-global-field, remove-translation)
+python3 scripts/opencms.py exports "Demo Project" <entry id>               # recent exports; download-export <id> --out ./
+python3 scripts/opencms.py publish "Demo Project" <entry id> --env staging,production
+python3 scripts/opencms.py upload "Demo Project" ./photo.png               # → asset id for file fields
+python3 scripts/opencms.py assets "Demo Project" --search harbor           # files; asset <id|title|name> for one (and its uses)
+python3 scripts/opencms.py update-asset "Demo Project" photo.png --title "Harbor" --alt "Boats at the quay"
+python3 scripts/opencms.py download-asset "Demo Project" Harbor --width 800 --format webp --out ./   # also replace-asset, delete-asset
+python3 scripts/opencms.py template "Demo Project" "Press kit"             # layout (block) or placeholders (Word, Markdown); update-template
+python3 scripts/opencms.py download-word-template "Demo Project" "Brief (Word)" --out ./   # then replace-word-template; delete-template
+python3 scripts/opencms.py export "Demo Project" <entry id> --format md --out ./   # a zip: <entry>.md + <entry>_images/ (pictures, diagrams)
+python3 scripts/opencms.py starter-markdown-file "Demo Project" brief ./brief.md   # every placeholder; then upload-markdown-template
+python3 scripts/opencms.py upload-markdown-template "Demo Project" brief "Brief notes" ./brief.md   # also download-/replace-markdown-template
+python3 scripts/opencms.py import-table "Demo Project" <entry id> budget ./costs.xlsx   # spreadsheet → table field
+python3 scripts/opencms.py export-table "Demo Project" <entry id> budget --out ./      # table field → .xlsx (or --format csv)
+python3 scripts/opencms.py entry-columns "Demo Project" product                 # what entries can be exported with
+python3 scripts/opencms.py export-entries "Demo Project" product --columns title,price --out ./   # entries → .xlsx, a row each
+python3 scripts/opencms.py export-entries "Demo Project" product --stage approved --format csv     # only approved ones (also --mine, --search)
+python3 scripts/opencms.py render-diagram "Demo Project" ./flow.drawio --out flow.png   # check a draw.io diagram
+python3 scripts/opencms.py import-diagram "Demo Project" <entry id> process_flow ./flow.drawio   # → diagram field
+python3 scripts/opencms.py import-diagram "Demo Project" <entry id> body ./flow.drawio   # → end of a rich text field (--replace N)
+python3 scripts/opencms.py export-diagram "Demo Project" <entry id> process_flow --out ./   # diagram field → .drawio
+python3 scripts/opencms.py print-as-table "Demo Project" sdp revision_history   # a group list → a table in Word / PDF
+python3 scripts/opencms.py markdown-field "Demo Project" sdp summary   # text holds Markdown: previewed, printed formatted (--off)
+python3 scripts/opencms.py move-field "Demo Project" sdp phase --into details   # entries' values move with it
+python3 scripts/opencms.py copy-field "Demo Project" sdp contacts --to press_release --after title   # a field (and all in it) into another schema
+python3 scripts/opencms.py sections "Demo Team"                                  # page types of flexible documents
+python3 scripts/opencms.py add-page "Demo Project" <entry id> text --values '{"title": "Background"}'
+python3 scripts/opencms.py content-type-from-entry "Demo Project" <entry id> "Quarterly report"   # flexible → fixed
+python3 scripts/opencms.py export-library "Demo Team" --out ./                  # library + sections → file
+python3 scripts/opencms.py import-library "Other Team" ./demo-library.json --preview   # then without --preview
+python3 scripts/opencms.py export "Demo Project" <entry id> --format docx --out ./out/
+python3 scripts/opencms.py team-members "Demo Team"                        # members and team roles
+python3 scripts/opencms.py add-team-member "Demo Team" ada@example.com --role team_admin   # someone from `people`
+python3 scripts/opencms.py set-team-role "Demo Team" ada@example.com member   # team_owner | team_admin | member
+python3 scripts/opencms.py my-access "Demo Project"                       # your role and permissions there
+python3 scripts/opencms.py project-members "Demo Project"                 # members and their roles
+python3 scripts/opencms.py add-project-member "Demo Project" ada@example.com --role editor   # someone on the project's team
+python3 scripts/opencms.py set-project-role "Demo Project" ada@example.com "Legal reviewer"   # a default or custom role
+python3 scripts/opencms.py languages "Demo Project"                       # the default language and the others
+python3 scripts/opencms.py add-language "Demo Project" fr-ca "Canadian French" --fallback fr-fr   # set-language to rename / change fallback
+python3 scripts/opencms.py remove-language "Demo Project" fr-ca          # says what would go; then --confirm fr-ca (deletes its translations)
+python3 scripts/opencms.py roles "Demo Project"                           # what each role may do (owners change them)
+python3 scripts/opencms.py set-role "Demo Project" editor --revoke entries.delete.any --grant templates.manage   # or --reset
+python3 scripts/opencms.py limit-role "Demo Project" author press_release blog_post   # or --all, or --none (read only)
+python3 scripts/opencms.py create-role "Demo Project" "Legal reviewer" --from editor   # rename-role, delete-role
+python3 scripts/opencms.py environments "Demo Project"                     # add-environment, rename-environment, delete-environment (--confirm)
+python3 scripts/opencms.py create-delivery-token "Demo Project" "Website" --env production   # shown once: only when asked
+python3 scripts/opencms.py create-webhook "Demo Project" "Search" https://example.com/hook --events entry.published   # secret shown once
+python3 scripts/opencms.py test-webhook "Demo Project" Search               # then webhook-deliveries; update-webhook, delete-webhook
+python3 scripts/opencms.py types "Demo Project" --out ./                    # the Delivery API's TypeScript types
+python3 scripts/opencms.py update-project "Demo Project" --description "…"  # update-team, create-team (org admins)
+python3 scripts/opencms.py save-to-library "Demo Project" content_type sdp  # library, remove-from-library (team admins)
+python3 scripts/opencms.py audit-log "Demo Project" --limit 20             # who did what, newest first
+python3 scripts/opencms.py users                                           # org admins: create-user, update-user --deactivate
+python3 scripts/opencms.py delete-project "Old Project"              # what deleting it would delete (nothing deleted)
+python3 scripts/opencms.py delete-project "Old Project" --confirm old-project   # deletes it and all it holds (owners)
+python3 scripts/opencms.py delete-team "Old Team"                    # what deleting it would delete (nothing deleted)
+python3 scripts/opencms.py delete-team "Old Team" --confirm old-team # deletes it and all it holds (team owners)
+python3 scripts/opencms.py api GET /projects/<id>/members                   # anything else
+```
+
+The `api` command reaches every endpoint the app uses (see `reference/api.md`). In Python:
+`from opencms import OpenCMS; g = OpenCMS(); g.create_entry(pid, "press_release", {...})`.
+
+## Rules
+
+- **Read before you write.** Fetch the content type before creating entries, so field uids and
+  value shapes are right. Updates are applied over the current version automatically.
+- **Validation errors are specific.** A 400 lists issues with a path (`details.issues` for schemas,
+  `details.errors` for entry fields, keyed like `contacts.0.email`). Fix those and retry.
+- **Breaking changes need the user's OK.** Changing a content type in a way that could hide or
+  invalidate existing entries returns 409 with `details.code = "breaking_changes"` and the list of
+  changes. Show the user the list; only then rerun with `--acknowledge`.
+- **Ask before deleting or publishing.** Deleting entries, content types or templates, and
+  publishing to production, change what other people and websites see.
+- **Deleting a team or a project deletes everything in it**: a project's entries, content types,
+  templates, assets and files (a team: every project, plus its library and sections), and can't
+  be undone. Run `delete-project` / `delete-team` without `--confirm` first, show the user the
+  summary, and pass `--confirm <slug>` only after they confirm by giving the slug.
+- A 403 means the token's owner lacks that permission in the project; a 404 can also mean they
+  aren't in the project. Say so rather than retrying.
+- Drafts may leave required fields empty; submitting for review and publishing need them filled.
+- **Tables come from files.** Fill `table` fields with `import-table` / `read-table` from the
+  spreadsheet or CSV, never by retyping cells; a table in a document being imported is saved as a
+  CSV first (**opencms-spreadsheet-import** and **opencms-document-import** skills).
+- **Flexible documents grow page by page.** A content type with a blocks field marked
+  `library: true` takes its pages from the team's sections: add pages with `add-page` (one section
+  each) rather than asking for a new content type. When a document needs a kind of page the team
+  doesn't have, suggest a new section to a team admin (`create-section`); it reaches every project
+  of the team (see "Flexible documents" in `reference/content-model.md`).
+- **Diagrams are draw.io XML.** Fill `diagram` fields, or add diagrams to rich text, with
+  `import-diagram` from a `.drawio` file, after checking the picture with `render-diagram --out`;
+  offer a flowchart when content describes a process (**opencms-diagrams** skill). `export-diagram`
+  saves one as a `.drawio` file.
+
+## Reference
+
+- `reference/content-model.md`: field types, schema rules and the value each field takes in an
+  entry. Read it before writing a schema or entry values.
+- `reference/templates.md`: document template blocks and placeholders.
+- `reference/api.md`: the endpoints.
+
+Related skills: **opencms-document-import** (turn documents into content types, entries and
+templates), **opencms-spreadsheet-import** (spreadsheets and document tables into table fields),
+**opencms-diagrams** (flowcharts and other diagrams into diagram and rich text fields) and **opencms-word-export**
+(produce Word, PDF and Markdown documents from entries).

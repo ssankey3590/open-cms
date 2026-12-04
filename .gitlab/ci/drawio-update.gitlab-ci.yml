@@ -1,0 +1,19 @@
+# Keeps draw.io current while it stays pinned: a pipeline schedule (with DRAWIO_UPDATE=true)
+# runs this job alone. When jgraph has published a newer jgraph/drawio release, it opens a
+# merge request moving DRAWIO_IMAGE to it, pinned by digest. That merge request's pipeline
+# runs the e2e tests with the new draw.io (they draw and render diagrams), so a release that
+# breaks the editor or the PNG renderer fails there instead of reaching an image.
+# Setup (token and schedule): README "Keeping draw.io up to date".
+
+drawio-update:
+  stage: test
+  # docker for `buildx imagetools` (the digest); the runner mounts the host's socket.
+  image: docker:27
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $DRAWIO_UPDATE == "true"'
+  before_script:
+    - apk add --no-cache git curl jq > /dev/null
+    # The runner checks out as a different user than the repo owner.
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+  script:
+    - sh .build/drawio-update.sh --merge-request

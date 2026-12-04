@@ -1,0 +1,68 @@
+import { MongoClient, type ClientSession, type Db } from 'mongodb';
+import type {
+  AssetDoc,
+  DiagramRenderDoc,
+  AuditDoc, ContentTypeDoc, ContentTypeVersionDoc, DeliveryTokenDoc, DocumentTemplateDoc, EntryDoc, EntryVersionDoc, EnvironmentDoc, ExportDoc,
+  GlobalFieldDoc, JobDoc, MigrationDoc, PublishedEntryDoc, PersonalTokenDoc, TeamBlueprintDoc, TeamSectionDoc, WebhookDeliveryDoc, WebhookDoc, ProjectDoc, ProjectMemberDoc, TeamDoc, TeamMemberDoc, UserDoc,
+} from './schema';
+
+let client: MongoClient | null = null;
+let db: Db | null = null;
+
+// Called once at startup (index.ts, migrate.ts, seed.ts) and per test file.
+export async function connectDb(uri = process.env.MONGODB_URI, dbName = process.env.MONGODB_DB || 'opencms'): Promise<Db> {
+  if (!uri) throw new Error('MONGODB_URI is not set');
+  client = new MongoClient(uri);
+  await client.connect();
+  db = client.db(dbName);
+  return db;
+}
+
+export async function closeDb(): Promise<void> {
+  await client?.close();
+  client = null;
+  db = null;
+}
+
+export function getDb(): Db {
+  if (!db) throw new Error('Database not connected; call connectDb() first');
+  return db;
+}
+
+// Org-level collections. Project-scoped ones are reached through forProject().
+export function collections(d: Db = getDb()) {
+  return {
+    users: d.collection<UserDoc>('users'),
+    teams: d.collection<TeamDoc>('teams'),
+    teamMembers: d.collection<TeamMemberDoc>('team_members'),
+    projects: d.collection<ProjectDoc>('projects'),
+    projectMembers: d.collection<ProjectMemberDoc>('project_members'),
+    auditLog: d.collection<AuditDoc>('audit_log'),
+    contentTypes: d.collection<ContentTypeDoc>('content_types'),
+    globalFields: d.collection<GlobalFieldDoc>('global_fields'),
+    contentTypeVersions: d.collection<ContentTypeVersionDoc>('content_type_versions'),
+    entries: d.collection<EntryDoc>('entries'),
+    entryVersions: d.collection<EntryVersionDoc>('entry_versions'),
+    documentTemplates: d.collection<DocumentTemplateDoc>('document_templates'),
+    exports: d.collection<ExportDoc>('exports'),
+    jobs: d.collection<JobDoc>('jobs'),
+    environments: d.collection<EnvironmentDoc>('environments'),
+    publishedEntries: d.collection<PublishedEntryDoc>('published_entries'),
+    deliveryTokens: d.collection<DeliveryTokenDoc>('delivery_tokens'),
+    webhooks: d.collection<WebhookDoc>('webhooks'),
+    webhookDeliveries: d.collection<WebhookDeliveryDoc>('webhook_deliveries'),
+    assets: d.collection<AssetDoc>('assets'),
+    diagramRenders: d.collection<DiagramRenderDoc>('diagram_renders'),
+    teamBlueprints: d.collection<TeamBlueprintDoc>('team_blueprints'),
+    teamSections: d.collection<TeamSectionDoc>('team_sections'),
+    personalTokens: d.collection<PersonalTokenDoc>('personal_tokens'),
+    migrations: d.collection<MigrationDoc>('migrations'),
+  };
+}
+
+// Runs fn in a transaction, retrying on transient errors and write conflicts.
+// Needs a replica set (compose runs a single-node one; tests use MongoMemoryReplSet).
+export async function withTransaction<T>(fn: (session: ClientSession) => Promise<T>): Promise<T> {
+  if (!client) throw new Error('Database not connected; call connectDb() first');
+  return client.withSession(session => session.withTransaction(fn));
+}

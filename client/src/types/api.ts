@@ -1,0 +1,408 @@
+// Response shapes from the API (see server/src/services/dto.ts and the routes).
+import type {
+  AssetKind,
+  DocumentTemplateDef, EntryValues, FieldDef, FormLayout, LayoutIssue, MemberRole, OrgRole, OutputFormat, Permission, SchemaChange, SchemaIssue, TemplateKind,
+  Locale, TeamRole, TemplateIssue, Translations, UserPreferences, WebhookEvent, WorkflowStage,
+} from '@opencms/shared';
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  orgRole: OrgRole;
+}
+
+// The signed-in person (from /auth/me and /auth/login), with their own settings.
+export interface CurrentUser extends User {
+  preferences: UserPreferences;
+}
+
+// A diagram's rendered picture (POST /diagrams, and entries' `diagrams`). The URL is
+// signed, so a cookieless preview frame can load it.
+export interface DiagramImage {
+  url: string;
+  width: number;
+  height: number;
+}
+
+export interface AdminUser extends User {
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface Team {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  myRole?: TeamRole;
+}
+
+// GET /projects/:id/deletion: what deleting the project would delete.
+export interface ProjectDeletionSummary {
+  project: Project;
+  members: number;
+  contentTypes: number;
+  globalFields: number;
+  entries: number;
+  templates: number;
+  assets: number;
+  environments: number;
+}
+
+// GET /teams/:id/deletion: what deleting the team would delete.
+export interface TeamDeletionSummary {
+  team: Team;
+  projects: { id: string; name: string }[];
+  members: number;
+  contentTypes: number;
+  globalFields: number;
+  entries: number;
+  templates: number;
+  assets: number;
+  sections: number;
+  libraryItems: number;
+}
+
+export interface TeamMember {
+  user: User;
+  teamRole: TeamRole;
+  joinedAt: string;
+}
+
+export interface Project {
+  id: string;
+  teamId: string;
+  name: string;
+  slug: string;
+  description: string;
+  myRole: MemberRole | null;
+  myRoleName: string | null;
+  team?: Team;
+  locales: Locale[];
+  defaultLocale: string;
+}
+
+// GET /account/tokens (the token itself only comes back once, when created)
+export interface PersonalToken {
+  id: string;
+  name: string;
+  display: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+}
+
+export interface ProjectMember {
+  user: User;
+  role: MemberRole;
+  roleName: string;
+  addedAt: string;
+}
+
+export interface ProjectAccess {
+  role: MemberRole | null;
+  roleName: string | null;
+  isTeamAdmin: boolean;
+  permissions: Permission[];
+  contentTypes: string[] | null;   // entry permissions apply only to these; null: all
+}
+
+// A default role, or a custom one (custom: true, no defaults).
+export interface RoleInfo {
+  role: MemberRole;
+  name: string;
+  custom: boolean;
+  customizable: boolean;
+  members: number;
+  defaults: Permission[] | null;
+  effective: Permission[];
+  contentTypes: string[] | null;
+}
+
+export interface RolesResponse {
+  permissionsVersion: number;
+  maxCustomRoles: number;
+  roles: RoleInfo[];
+}
+
+export interface AuditEntry {
+  id: string;
+  action: string;
+  actor: { id: string; name: string; email: string } | null;
+  target?: { type: string; id: string };
+  details: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface SchemaSummary {
+  uid: string;
+  title: string;
+  description: string;
+  fieldCount: number;
+  entryCount?: number;   // content types only
+  titleField?: string;   // content types only
+  version: number;
+  updatedAt: string;
+}
+
+export interface ContentType {
+  uid: string;
+  title: string;
+  description: string;
+  titleField: string;
+  schema: FieldDef[];
+  formLayout: FormLayout;
+  version: number;
+  updatedAt: string;
+}
+
+export interface GlobalField {
+  uid: string;
+  title: string;
+  description: string;
+  schema: FieldDef[];
+  version: number;
+  updatedAt: string;
+  usedBy: { uid: string; title: string }[];
+}
+
+export interface SchemaVersion {
+  version: number;
+  reason: 'created' | 'updated' | 'global_field_updated' | 'sections_updated';
+  createdBy: string | null;
+  createdAt: string;
+}
+
+// error.details for 400 invalid_schema and 409 breaking_changes
+export interface InvalidSchemaDetails { code: 'invalid_schema'; issues: SchemaIssue[] }
+export interface BreakingChangesDetails {
+  code: 'breaking_changes';
+  changes: SchemaChange[];
+  usedBy?: { uid: string; title: string }[];   // global fields
+  entryCount?: number;                         // content types
+}
+export interface InvalidFormLayoutDetails { code: 'invalid_form_layout'; issues: LayoutIssue[] }
+
+export interface Person { id: string; name: string | null }
+
+export interface EntryActions {
+  canEdit: boolean;
+  canDelete: boolean;
+  transitions: { to: WorkflowStage; label: string }[];
+  canExport: boolean;
+  canPublish: boolean;
+  canUnpublish: boolean;
+  canUploadAssets: boolean;
+  canCreateSections: boolean;   // team admins: new sections from the Add page dialog
+  canManageContentTypes: boolean;   // e.g. a fixed content type from a flexible entry
+}
+
+export interface Entry {
+  id: string;
+  title: string;
+  fields: EntryValues;
+  version: number;
+  workflowStage: WorkflowStage;
+  contentTypeVersion: number;
+  hiddenFields: string[];
+  referenced: Record<string, { title: string; contentTypeUid: string }>;   // entries its references link to, by id
+  assets: Record<string, Asset>;   // assets its fields use, by id
+  diagrams: Record<string, DiagramImage>;   // its diagrams' pictures, by render id
+  translations: Translations;      // other locales' translated fields
+  locales: Locale[];
+  defaultLocale: string;
+  // The current content type, global fields resolved.
+  contentType: { uid: string; title: string; titleField: string; version: number; schema: FieldDef[]; formLayout: FormLayout };
+  createdBy: Person;
+  updatedBy: Person;
+  createdAt: string;
+  updatedAt: string;
+  published: PublishedIn[];
+  actions: EntryActions;
+}
+
+// Where an entry is live, and which of its versions.
+export interface PublishedIn { environment: string; version: number; publishedAt: string }
+
+export interface EntrySummary {
+  id: string;
+  title: string;
+  contentType: { uid: string; title: string };
+  workflowStage: WorkflowStage;
+  version: number;
+  createdBy: Person;
+  updatedBy: Person;
+  updatedAt: string;
+  canEdit: boolean;
+  publishedIn: string[];
+}
+
+export interface EntryList { items: EntrySummary[]; total: number }
+
+export interface EntryVersion {
+  version: number;
+  reason: 'created' | 'updated' | 'restored' | 'workflow' | 'moved';
+  title: string;
+  workflowStage: WorkflowStage;
+  restoredFrom?: number;
+  transition?: { from: WorkflowStage; to: WorkflowStage };
+  comment?: string;
+  createdBy: Person;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EntryVersionDetail extends EntryVersion { fields: EntryValues; contentTypeVersion: number }
+
+// error.details for 400 invalid_entry
+export interface InvalidEntryDetails { code: 'invalid_entry'; errors: Record<string, string> }
+
+export interface TemplateSummary { id: string; name: string; kind: TemplateKind; contentTypeUid: string; version: number; updatedAt: string }
+
+// A saved template, or the generated default (id null, version 0).
+export interface DocumentTemplate extends DocumentTemplateDef {
+  id: string | null;
+  name: string;
+  kind?: TemplateKind;   // absent on the generated default
+  contentTypeUid: string;
+  version: number;
+  warnings: TemplateIssue[];
+  file?: { filename: string; size: number };   // Word and Markdown templates
+  placeholders?: number;
+}
+
+// error.details for 400 invalid_docx / invalid_markdown (an upload that isn't a usable Word or Markdown template)
+export interface InvalidDocxDetails { code: 'invalid_docx' | 'invalid_markdown'; errors: string[] }
+
+// error.details for 400 invalid_template
+export interface InvalidTemplateDetails { code: 'invalid_template'; errors: TemplateIssue[] }
+
+export interface DocumentExport {
+  id: string;
+  format: OutputFormat;
+  status: 'queued' | 'running' | 'done' | 'failed';
+  templateName: string;
+  entryTitle: string;
+  entryVersion?: number;
+  filename?: string;
+  size?: number;
+  error?: string;
+  createdBy: Person;
+  createdAt: string;
+  completedAt?: string;
+}
+
+export interface BlueprintSummary {
+  id: string;
+  source: 'built_in' | 'team';
+  kind: 'content_type' | 'global_field';
+  uid: string;
+  title: string;
+  description: string;
+  version: number | null;   // team library items
+}
+
+// A section of a team's library: a page type of flexible documents (GET /teams/:id/sections).
+export interface TeamSection {
+  uid: string;
+  title: string;
+  description: string;
+  titleField: string | null;
+  fields: FieldDef[];
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  // Team admins only: the content types that use the sections.
+  usedBy?: { projectId: string; projectName: string; uid: string; title: string }[] | null;
+}
+
+export interface LibraryItem {
+  id: string;
+  kind: 'content_type' | 'global_field';
+  uid: string;
+  title: string;
+  description: string;
+  version: number;
+  fieldCount: number;
+  templateCount: number;
+  globalFieldCount: number;
+  sourceProject: string | null;
+  importedFrom: { team: string | null; at: string } | null;   // from a library file
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+// POST /teams/:id/library/import/preview: what importing a library file would do
+export interface LibraryImportRow {
+  key: string;                       // kind:uid
+  kind: 'content_type' | 'global_field' | 'section';
+  uid: string;
+  title: string;
+  fileVersion: number;
+  sourceProject: string | null;
+  status: 'new' | 'changed' | 'same';
+  current?: { title: string; version: number };
+}
+export interface LibraryImportPreview { team: string | null; exportedAt: string | null; items: LibraryImportRow[] }
+// error.details for 400 invalid_library_file
+export interface InvalidLibraryFileDetails { code: 'invalid_library_file'; errors: { item: string; message: string }[] }
+
+export interface Environment { uid: string; name: string; publishedCount: number; createdAt: string }
+
+export interface DeliveryToken {
+  id: string;
+  name: string;
+  environment: string;
+  display: string;          // the first characters, e.g. "gdt_AbCdEfGh…"
+  createdBy: Person;
+  createdAt: string;
+  lastUsedAt?: string;
+  expiresAt?: string;
+  token?: string;           // only in the response that creates it
+}
+
+export interface Webhook {
+  id: string;
+  name: string;
+  url: string;
+  events: WebhookEvent[];
+  environments: string[];
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+  secret?: string;          // only when created or rotated
+}
+
+export interface WebhookDelivery {
+  id: string;
+  event: WebhookEvent | 'ping';
+  status: 'pending' | 'succeeded' | 'failed';
+  attempts: number;
+  responseStatus?: number;
+  error?: string;
+  durationMs?: number;
+  createdAt: string;
+  lastAttemptAt?: string;
+}
+
+export interface Asset {
+  id: string;
+  filename: string;
+  title: string;
+  alt: string;
+  contentType: string;
+  kind: AssetKind;
+  size: number;
+  width?: number;
+  height?: number;
+  version: number;
+  fileUrl: string;      // the API's file URL (logged-in users); add ?w=&h=&fit=&format= to resize
+  publicUrl: string;    // signed URL anyone can load (what websites get)
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AssetDetail extends Asset { usedBy: { id: string; title: string }[]; publishedUses: number }
+
+export interface AssetList { items: Asset[]; total: number }

@@ -1,0 +1,41 @@
+#root {
+  width: 100%;
+  min-height: 100vh;
+}
+
+/* Rich text in the editor, and Markdown previews (.rich-view). Colors come from the MUI theme,
+   so they follow light/dark mode. */
+.rich-editor { min-height: 8rem; outline: none; }
+:is(.rich-editor, .rich-view) > * { margin: 0; }
+:is(.rich-editor, .rich-view) > * + * { margin-top: 0.5em; }
+:is(.rich-editor, .rich-view) h2 { font-size: 1.25rem; font-weight: 500; }
+:is(.rich-editor, .rich-view) h3 { font-size: 1.1rem; font-weight: 500; }
+:is(.rich-editor, .rich-view) h4 { font-size: 1rem; font-weight: 500; }
+:is(.rich-editor, .rich-view) :is(ul, ol) { padding-left: 1.5rem; }
+:is(.rich-editor, .rich-view) blockquote { border-left: 3px solid var(--mui-palette-divider); padding-left: 0.75rem; color: var(--mui-palette-text-secondary); }
+:is(.rich-editor, .rich-view) a { color: var(--mui-palette-primary-main); text-decoration: underline; }
+:is(.rich-editor, .rich-view) code { font-family: ui-monospace, monospace; background: var(--mui-palette-action-hover); padding: 0 0.2em; border-radius: 0.2em; }
+.rich-editor img.rich-image { display: block; max-width: 100%; max-height: 20rem; height: auto; margin: 0.5em auto; }
+.rich-editor img.ProseMirror-selectednode { outline: 3px solid var(--mui-palette-primary-light); }
+
+/* Help articles (rendered Markdown). */
+.help-article { color: var(--mui-palette-text-primary); line-height: 1.65; }
+.help-article > * { margin: 0; }
+.help-article > * + * { margin-top: 0.85em; }
+.help-article h1 { font-size: 1.75rem; font-weight: 500; line-height: 1.25; }
+.help-article h2 { font-size: 1.3rem; font-weight: 500; margin-top: 1.6em; }
+.help-article h3 { font-size: 1.1rem; font-weight: 500; margin-top: 1.3em; }
+.help-article h4 { font-size: 1rem; font-weight: 500; }
+.help-article ul, .help-article ol { padding-left: 1.5rem; }
+.help-article li + li { margin-top: 0.3em; }
+.help-article a { color: var(--mui-palette-primary-main); text-decoration: underline; }
+.help-article strong { font-weight: 600; }
+.help-article code { font-family: ui-monospace, monospace; font-size: 0.9em; background: var(--mui-palette-action-hover); padding: 0.1em 0.3em; border-radius: 0.25em; }
+.help-article pre { background: #0f172a; color: #e2e8f0; padding: 0.9rem 1rem; border-radius: 0.4rem; overflow-x: auto; }
+.help-article pre code { background: none; padding: 0; color: inherit; }
+.help-article blockquote { border-left: 3px solid var(--mui-palette-info-main); background: var(--mui-palette-action-hover); padding: 0.6rem 0.9rem; border-radius: 0 0.3rem 0.3rem 0; }
+.help-article table { border-collapse: collapse; width: 100%; font-size: 0.95em; }
+.help-article th, .help-article td { border: 1px solid var(--mui-palette-divider); padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+.help-article th { background: var(--mui-palette-action-hover); font-weight: 600; }
+.help-article img { max-width: 100%; height: auto; border: 1px solid var(--mui-palette-divider); border-radius: 0.3rem; }
+.help-article hr { border: 0; border-top: 1px solid var(--mui-palette-divider); }

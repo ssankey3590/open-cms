@@ -1,0 +1,34 @@
+{
+  "name": "opencms",
+  "private": true,
+  "workspaces": [
+    "packages/shared",
+    "client",
+    "server",
+    "e2e",
+    "bdd"
+  ],
+  "scripts": {
+    "dev": "concurrently --kill-others-on-fail --names API,CLIENT --prefix-colors cyan,magenta \"npm run dev:server\" \"npm run dev:client\"",
+    "dev:server": "npm run dev --workspace=server",
+    "dev:client": "npm run dev --workspace=client",
+    "build": "npm run build --workspace=@opencms/shared --workspace=server --workspace=client",
+    "lint": "npm run lint --workspaces",
+    "typecheck": "npm run typecheck --workspaces",
+    "test": "npm test --workspace=@opencms/shared --workspace=client --workspace=server",
+    "seed": "npm run seed --workspace=server",
+    "migrate": "npm run migrate --workspace=server",
+    "test:e2e": "npm run test:e2e --workspace=e2e",
+    "test:bdd": "npm run test:bdd --workspace=bdd",
+    "drawio": "bash scripts/drawio.sh"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.5",
+    "typescript": "~6.0.2"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "mongodb-memory-server@11.3.0": true,
+    "puppeteer@25.16.0": true
+  }
+}

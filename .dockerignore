@@ -1,0 +1,32 @@
+# Allowlist: ignore everything, then include only what the image build needs.
+# Anything new added to the repo stays out of the build unless listed here.
+*
+!package.json
+!package-lock.json
+!docker/
+!packages/
+!client/
+!server/
+# Help articles, bundled into the client at build time
+!docs/
+docs/*
+!docs/help/
+
+# Local-only files inside the allowed folders.
+# Config and secrets are provided at runtime, never baked into the image.
+**/node_modules
+**/dist
+**/coverage
+**/*.log
+**/*.local
+**/.env
+**/.env.*
+**/.DS_Store
+**/Thumbs.db
+
+# Tests and tooling config — checked in CI, not needed in the image
+server/test
+**/*.test.ts
+**/vitest.config.*
+**/eslint.config.*
+**/junit.xml

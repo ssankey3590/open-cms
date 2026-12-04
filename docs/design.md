@@ -1,0 +1,403 @@
+# OpenCMS: Design
+
+A headless CMS inspired by Contentstack: teams define content types, fill in generated forms,
+export entries as PDF and Word documents, and publish them to websites and apps through a
+Delivery API. It runs on MongoDB in Docker, with one organization, teams and isolated projects,
+and role permissions per project.
+
+---
+
+## Decisions
+
+| Topic | Decision |
+|---|---|
+| Database | MongoDB 8 in Docker, a single-node replica set (transactions need one) |
+| Tenancy | One Organization (OpenCMS) → Teams → Projects. Projects are isolated workspaces. |
+| Roles | WordPress-style default roles, customizable per project, plus custom named roles. Only Project Owners change them. |
+| Content types | Defined by teams, scoped to a project; shared between a team's projects as copies (the team library) |
+| Headless | Environments, publishing, a REST and GraphQL Delivery API, tokens, webhooks |
+| Documents | One rendering engine for PDF, Word and Markdown, plus uploaded Word and Markdown templates |
+| Login | Email and password, plus personal access tokens for scripts and Claude. Single sign-on (e.g. Microsoft Entra ID via OIDC) can come later; it would also let team membership come from directory groups. |
+| Deployment | For now each person runs the app in containers on their own computer; it will move to a server later, which needs no design change |
+
+---
+
+## 1. Concepts
+
+| Concept | What it is | Contentstack equivalent |
+|---|---|---|
+| **Content type** | A schema of fields, stored in Mongo | Content Type |
+| **Form** | Generated from the schema, split into steps | Entry editor |
+| **Entry** | Field values for one content type, with history and workflow | Entry |
+| **Global field** | A reusable group of fields | Global Field |
+| **Document template** | How an entry prints as PDF / Word | (no direct equivalent) |
+| **Assets** | Uploaded files and images | Assets |
+| **Environments**, **publishing**, **Delivery API** | Published copies for websites and apps | Same |
+
+---
+
+## 2. Tenancy: Organization → Teams → Projects
+
+```
+Organization (OpenCMS, one document; kept as a model so a second org isn't a rewrite)
+ └── Team (e.g. "Federal Programs")
+      ├── team_members { userId, teamRole: 'team_owner' | 'team_admin' | 'member' }
+      ├── Team library: content type and global field blueprints, copied into projects
+      └── Project (the isolation boundary, like a Contentstack "stack")
+           ├── project_members { userId, role }
+           ├── content types, global fields, entries, assets, templates
+           ├── environments, published entries, API tokens, webhooks
+           └── role permission overrides and custom roles
+```
+
+- **The project is the isolation boundary.** Every project-scoped document carries `projectId`, and every compound index starts with it.
+- **Scoping is enforced in the data layer, not in each route.** Repositories are created per project (`forProject(projectId).entries.find(...)`), so a query that forgets the project scope can't be written.
+- **Shared collections, not a database per project.** Separate databases only pay off if a compliance requirement calls for physical separation.
+- **Content types live in the project.** Teams that want consistency across projects use the team library (§9): blueprints are *copied* into a project, not linked. With a live link, one project's schema edit could break another project's entries and delivery clients.
+- **Being on a team doesn't give access to its projects.** Only team admins see all of a team's projects. Everyone else needs project membership.
+- **Deleting a team or a project deletes everything in it** (a team: team owners and org admins; a project: project owners, through the owner-only `project.delete` permission; after two confirmations: a summary of what goes, then the slug typed in, which the API also requires). One transaction removes the team (with its memberships, library and sections) or the project, the projects with their members, delivery tokens, webhooks and assets (everything that leads to the data, including public asset URLs) and queues a `project_purge` job per project; the job deletes the rest of the project's records and its files (`projects/<id>/` in the file store), outside a transaction because a project's history can be large, and is safe to retry. The audit log keeps one org-level `team.deleted` record, or a team-level `project.deleted` one; library items saved from a deleted project stay in the team library.
+
+### Org-level and team-level roles (fixed)
+
+| Role | Can do |
+|---|---|
+| Org Admin | Create teams (becoming their first owner unless they name one), deactivate users; acts as owner of every team |
+| Team Owner | Everything a Team Admin can, plus delete the team and appoint, change or remove Team Owners |
+| Team Admin | Add and remove team members and admins (people from the organization's users), create projects, appoint Project Owners, manage the team's sections and library |
+| (anyone else) | Only what their project roles allow |
+
+---
+
+## 3. Project roles and permissions
+
+### Permission catalog (defined in code)
+
+The source of truth is `packages/shared/src/permissions.ts`.
+
+```
+entries.read            entries.create          entries.update.own     entries.update.any
+entries.delete.own      entries.delete.any      entries.submit_review  entries.approve
+entries.publish.own     entries.publish.any     entries.unpublish.own  entries.unpublish.any
+exports.create
+content_types.manage    global_fields.manage    templates.manage
+assets.upload           assets.delete.any
+environments.manage     tokens.manage           webhooks.manage
+settings.manage         members.manage          audit.read
+roles.manage            ← Project Owner only, can't be granted to other roles
+```
+
+### Default role matrix
+
+| Permission | Subscriber | Contributor | Author | Editor | Publisher | Admin | Owner |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| entries.read | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| entries.create / update.own | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| entries.submit_review | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| exports.create | | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| entries.publish (own) | | | ✓ | | ✓ | ✓ | ✓ |
+| entries.update.any / delete.any / approve | | | | ✓ | ✓ | ✓ | ✓ |
+| entries.publish / unpublish (any) | | | | | ✓ | ✓ | ✓ |
+| assets.upload | | | ✓ | ✓ | ✓ | ✓ | ✓ |
+| content_types / global_fields / templates.manage | | | | | | ✓ | ✓ |
+| environments / tokens / webhooks / members.manage | | | | | | ✓ | ✓ |
+| roles.manage | | | | | | | ✓ |
+
+This follows the WordPress model: Contributors write but can't publish; Authors publish their
+own entries; Editors manage everyone's entries; Publishers also control what goes live; Admins
+configure the project; Owners also control the permissions themselves.
+
+### Per-project customization: overrides, not full copies
+
+```ts
+project.roleOverrides = {
+  editor: { grant: ['content_types.manage'], revoke: [] },
+  author: { grant: [], revoke: ['entries.publish.own'], contentTypes: ['press_release'] },
+};
+project.permissionsVersion = 14;   // bumped on every change; a stale edit gets a 409
+// effective(role) = (DEFAULTS[role] ∪ grant) − revoke
+```
+
+Only the differences from the defaults are stored, so a permission added later reaches every
+project with its default, with no migration. The Roles screen shows where a role differs from
+its default and can reset it.
+
+- **Restricting a role to content types:** an override's optional `contentTypes` limits the role's entry permissions (create, edit, delete, review, publish) to those content types. Other content types stay read only (reading and exports), not hidden. Schema, template, asset and project permissions stay project-wide. Owners are never restricted. A deleted content type drops out of every restriction, and new content types aren't added to a restricted role.
+- **Custom roles:** Owners add named roles (e.g. "Legal Reviewer") next to the seven defaults, at most 20 per project. A new role starts as a copy of another role's permissions and content type restriction (never owner-only permissions) and is edited in the same permission table. Members hold its fixed key (`custom:<uid>`), so it can be renamed freely; it can only be deleted once nobody holds it.
+
+### Enforcement
+
+- Each request resolves the user's project role and effective permissions (the project membership and the team role; the overrides come with the project), and `requirePermission(...)` checks them. Nothing is cached, so a change takes effect immediately.
+- **Permissions don't go in the JWT.** The token only identifies the user, because Owners can change permissions at any time.
+- **Personal access tokens** let scripts and assistants (the Claude skills in `skills/`) call the management API as their owner: random `gpat_…` values stored as hashes, with optional expiry, revocable, created only from a signed-in session. They carry no permissions of their own; the owner's are resolved on every request like a session's.
+- `.own` and `.any` checks happen in the handler, against the entry's creator.
+- `GET /api/projects/:id/me` returns the user's effective permissions so the UI can hide controls. The server is still the only place permissions are enforced.
+- A caller with no access to a project gets a 404, not a 403, so its existence isn't revealed.
+- Guardrails: a project always has at least one Owner (concurrent owner changes conflict in a transaction and retry), and every permission and membership change goes to `audit_log`.
+
+---
+
+## 4. Data model (MongoDB)
+
+**The native `mongodb` driver with Zod, not an ODM or ORM.** Entries have shapes that users
+define at runtime, so a static-schema library like Mongoose would store them as `Mixed` and lose
+most of its benefit. For the fixed system collections, Zod schemas give validation and types
+from one definition.
+
+### Content types
+
+```ts
+// content_types
+{
+  _id, projectId, uid: 'press_release', title, description,
+  version: 7,                       // bumped on every schema save; a snapshot goes to content_type_versions
+  titleField: 'headline',           // which field is the entry's display name
+  schema: FieldDef[],
+  formLayout: { steps: [{ title: 'Basics', fields: ['headline', 'date'] }, ...] },
+}
+```
+
+Field types (`packages/shared/src/fields.ts`): `text`, `multiline`, `rich_text`, `number`,
+`boolean`, `date`, `select`, `reference`, `asset`, `table`, `diagram`, `group`, `blocks` (modular
+blocks) and `global_field`. Any field can hold multiple values except blocks, which are always a
+list, and rich text, tables and diagrams, which hold one value.
+Field uids match `/^[a-z][a-z0-9_]*$/`, so they can't contain `$` or `.` (no Mongo operator
+injection). Text fields offer fixed formats (email, URL, slug) and a `regex` format with the
+field's own `pattern` (plus an optional `patternMessage`). Patterns never run through `RegExp`,
+which can backtrack exponentially (ReDoS, run on the server for every save), but through RE2
+(re2js, pure JS, the same in the browser and on the server): matching is linear in the input,
+repeat counts are capped when the pattern compiles, and backreferences and lookaround are refused
+at schema validation. A pattern must match the whole value.
+
+- **References** store entry ids; `refTo` lists the content types they may link to.
+- **Modular blocks** are a list of `{ _block: <block type uid>, …fields }`, each item validated against its own block type; no blocks inside blocks. Items of a block type later removed stay in drafts but block review and publishing.
+- **Flexible documents** are content types with a top-level blocks field marked `library`: its block types are the team's **sections**, and writers add pages (one section each) as they write. See *Flexible documents* below.
+- **Rich text** is stored as ProseMirror (TipTap) JSON, never HTML, and rebuilt from an allowlist on every save. Besides text it holds images (assets by id) and draw.io diagrams (`diagram` nodes whose attributes are a diagram field's value, rendered on save like one).
+- **Tables** are `{ header: string[], rows: string[][] }` of plain text (`tables.ts`). Columns are the editor's to change unless the field fixes them (`options.columns`); a fixed-column table must match them before review. Spreadsheets are read on the server (`POST /projects/:id/spreadsheets/read`: .xlsx through pizzip, CSV / TSV), so the import dialog, the Claude skills and the MCP server get the same cells; nothing is stored. Documents print them through a `tableField` template block.
+- **Diagrams** are draw.io diagrams, stored as their XML (`diagrams.ts`). The draw.io webapp is bundled with the server (not diagrams.net): the editor runs in a sandboxed frame with its own origin, and the server renders each distinct diagram once to a PNG with draw.io's export page in Chromium, offline. Values carry the render's id and size, so documents (as an image), Word templates (`{{field}}`), previews and the Delivery API (`{ xml, image }`) show the same picture.
+
+### Flexible documents
+
+Hardened content types suit documents with a set shape; for others, moving between the content
+model and the entry for every new kind of page is too slow. A flexible document keeps a few fixed
+fields and takes the rest as **pages** the writer adds, each one of the team's sections.
+
+- **Sections are team-level** (`team_sections`: uid, title, description, optional `titleField`, fields), shared by every project of the team and managed by team admins on the team's page. New teams get the built-in set (`BUILT_IN_SECTIONS` in `sections.ts`; existing teams got it in a migration), which teams can change. Their fields can't hold anything one project owns (references, global fields) or blocks, and aren't translatable on their own.
+- **Copied in, not resolved at read time.** A `library` blocks field stores the sections as its block types. The server puts the team's sections in on every content type save, and a section change rewrites every flexible content type of the team's projects in one transaction (new version, `sections_updated` snapshot), with the usual breaking-change confirmation across all of them. Everything that reads schemas (validation, templates, the Delivery API, GraphQL, TypeScript types) sees an ordinary blocks field, unchanged.
+- **Writers pick, they don't model.** The entry editor lists the fixed steps, then each page by its title (the section's `titleField`), with add, move and remove; a page is a block item. Adding a new kind of page is a section change, for team admins.
+- **A page is a page.** The generated template starts each page on a new page under its title (`pageBreakBefore`), with content blocks (rich text, tables, pictures) and no field headings.
+- **From flexible to fixed.** Once a kind of document has settled, an entry's shape becomes a fixed content type (`fixedShapeOf` in `sections.ts`): the fixed fields as they are, one group per page (named after it, without the page title), one form step per page, and optionally a draft copy of the entry (with its fixed fields' translations). The original stays as it is.
+
+### Entries
+
+```ts
+// entries
+{ _id, projectId, contentTypeUid, contentTypeVersion, title, fields: {...}, translations: {...},
+  version, workflowStage: 'draft' | 'in_review' | 'approved',
+  createdBy, updatedBy, createdAt, updatedAt }
+
+// entry_versions: snapshots for history and restore
+```
+
+- Drafts are validated leniently (types and limits, but required fields may be empty), so autosave works on a half-filled form. Submitting for review, approving and publishing need the full check.
+- Autosaves by one person within 10 minutes are merged into one history snapshot; workflow changes and restores always get their own.
+- Editing an approved entry returns it to draft: the approval was for different content.
+- Every save sends the version being edited; a stale one gets a 409.
+
+### Localization
+
+A project has locales and a fixed default locale. Top-level fields flagged "Translatable" are
+translated per locale; an entry's `fields` hold the default locale's values and `translations`
+the others' (only what's filled in). Translations are edits of the entry (same version, history
+and workflow) and publish together with it. Readers fall back field by field: to the locale's
+fallback, then the default. Delivery `where` filters match default-locale values.
+
+### Collections
+
+| Scope | Collections |
+|---|---|
+| Org | `users`, `teams`, `team_members` (a single org is implicit for now; add `organizations` and `orgId` when a second org is needed) |
+| Team | `team_blueprints` (the team library), `team_sections` (the pages of flexible documents) |
+| Project | `projects` (includes `roleOverrides` and `customRoles`), `project_members`, `content_types`, `content_type_versions`, `global_fields`, `entries`, `entry_versions`, `document_templates`, `assets`, `exports`, `environments`, `published_entries`, `delivery_tokens`, `webhooks`, `webhook_deliveries`, `audit_log` |
+| System | `jobs`, `migrations` |
+
+Assets, export files and uploaded Word templates are stored in Garage (S3). Mongo holds only
+their metadata.
+
+### Schema changes over time
+
+- Each entry records the `contentTypeVersion` it was saved under.
+- Adding fields is always allowed.
+- Removing a field or changing its type needs confirmation in the builder. The old data stays in the entry but is hidden, and renderers skip unknown fields instead of crashing.
+- **Moving a field** (into a group, out of one, between groups) takes its values along. The builder records each move from where the field was saved to where it is now (uid chains), and the save sends them; the server checks them (from a field, to one of the same type, not onto one that stays), compares the schemas as if the moves had been made in the old one, and in the same transaction moves the values of every entry (fields and translations, with a new version and a "Fields moved" snapshot, so open editors get a 409), of its history and of its published copies. Within a list each item keeps its own; into a list, values go into its first item; out of a list, the first item's value moves and the others stay hidden, which needs confirmation (`shared/fieldMoves.ts`). Moves inside a global field are made at every place a content type uses it (`globalFieldUses`, `movesAt`), in the save that already gives those content types a new version; moves inside a team section, in that section's pages of every flexible content type of the team's projects (`syncTeamSections`).
+- A content type with entries, or one that other content types link to, can't be deleted.
+
+### Validation
+
+`buildEntryValidator(schema)` compiles a Zod schema from `FieldDef[]`. It lives in
+`packages/shared`, so the client form and the server API enforce exactly the same rules.
+
+---
+
+## 5. Forms and the builder
+
+- `FormRenderer` renders any schema, step by step (`formLayout`: steps list top-level fields; fields in no step go into the last one). A step is complete when its required fields pass validation.
+- The **content type builder** is a field tree, reordered with ↑ / ↓ buttons (keyboard and screen reader friendly), with a settings panel per field and a live form preview. The same validation runs live in the builder and on save.
+
+### Editing in the document
+
+Besides the form, the entry editor has views that show the entry as its output and edit it by
+clicking on that output. Each person's choice is kept in their account (`preferences.entryView`).
+Every view edits the same values, through the same autosave, versions and workflow; only how a
+field is found differs.
+
+**The contract is the entry path** (`contacts.2.email`, the keys validation errors use): an output
+marks each part it shows with the path of the field it came from (`data-path`), a click on it
+reports that path, and the editor opens that field's own form control in a panel beside the
+output (`targetAt` in `packages/shared/src/valuePaths.ts` says what a path points at: a field, or an
+item of a list of groups or blocks, with breadcrumbs to the lists and items around it).
+
+- **Document (Word/PDF)**: `resolveDocument(…, { edit: true })` records where each part of the IR
+  comes from (a `source` path on nodes, `parts` for texts with placeholders, `rowSources` and
+  `cells` for list tables) and adds `slot` nodes for what a document leaves out: empty fields, `if`
+  sections that are hidden, and the end of each repeated list. `renderHtml(ir, { edit: true })`
+  turns them into `data-path` attributes and grey boxes, and lays the nodes out on page sheets
+  (page size, margins, header and footer), a new sheet at each explicit page break. Automatic page
+  breaks aren't simulated. Without `edit`, neither changes anything, so exports are unaffected
+  (a test compares them). The page is the template's own HTML in a frame that runs no scripts
+  (`sandbox="allow-same-origin"` without `allow-scripts`, plus the HTML's CSP); the editor listens
+  to it from outside and swaps new HTML into its body as values change. Word templates have no
+  HTML rendering, so only block templates are offered. The form's steps (and a flexible
+  document's pages) stay listed beside the page: one scrolls the frame to the first part showing
+  its fields (moved up over the headings just above it), and scrolling marks the step of the first
+  part in sight (`utils/entrySteps.ts` maps paths to steps).
+- **Frontend (planned)**: the project's website rendered with the entry's unsaved values (a preview
+  token and draft values handed to the site, as Contentstack's Live Preview does), with the site's
+  elements marked by the same `data-path` attributes. It reuses the panel, the selection and the
+  save path; only the surface (a cross-origin frame talking over `postMessage`) is new.
+
+---
+
+## 6. Documents: one rendering engine
+
+Documents have an **intermediate representation (IR)** with three renderers:
+
+```
+Entry + Template ──resolve──▶ Document IR ──┬──▶ renderHtml ──▶ Chromium ──▶ PDF
+                                            ├──▶ renderDocx (docx library) ──▶ .docx
+                                            └──▶ renderMarkdown ──▶ .md + pictures ──▶ .zip
+```
+
+The resolver (template + entry → IR) is pure and lives in `packages/shared`, so the browser
+preview is exactly what the PDF prints. The IR holds plain text and rich text nodes only, and
+renderers escape everything.
+
+**Templates** (`document_templates`) belong to one content type:
+- Every content type has a generated **default template** (field order becomes headings and content), so it can export from day one. A group marked `printAs: 'table'` prints there as a table while staying a form for input: a list as a row per item and a column per field (single groups inside it become columns too; tables, diagrams, images and lists don't fit in a cell and are left out), a single group as a label table (the `table` block's `labelColumn`: no header row, the first column names each row).
+- **Block templates** are designed in a block editor with a live preview. Blocks: `heading` (optionally outline-numbered: numbers, letters or roman numerals per level, a format such as `Section #`, a number set by hand, or a hidden number that only counts), `text`, `richText`, `image` (an image file or a diagram field), `list`, `table`, `repeat`, `if`, `cover`, `diagram` (the work context diagram), `toc` and `pageBreak`, plus page settings (size, margins, header and footer). A block can be limited to PDF, Word or Markdown.
+- Placeholders are plain lookups (`{{field}}`, `{{alias.field}}`, `{{alias.$index}}`, `{{field|fallback}}`), never expressions. Paths that don't match the schema are warnings, not errors (fields can be removed later; they then render empty).
+- **Word templates** are uploaded `.docx` files with `{{placeholders}}`, filled by docxtemplater's MIT core: values, loops, conditions, `field=Label` tests and `$block` in blocks. No pictures (a paid module) and no PDF (it would need LibreOffice), so they export Word only. Uploads are refused if they contain macros, embedded objects or links to outside files. Each content type offers a generated starter file.
+- **Markdown templates** are uploaded `.md` files (UTF-8, at most 1 MB, kept in the template record) with the same placeholders, filled by docxtemplater's text templater with the same parser. A line holding only section tags is dropped, so repeated list items and table rows stay tight. Values are escaped as Markdown text; rich text becomes Markdown, and image, diagram and rich text pictures become pictures in the export's folder. They export Markdown only.
+- **Markdown exports** are zips: `<entry>.md` and `<entry>_images/`, holding each picture and diagram the document shows once (`image-N`, `diagram-N`), which the Markdown links to by relative path. `renderMarkdown` (shared, `markdown.ts`) writes the IR as CommonMark/GFM (tables as pipe tables, rich text formatting kept, page settings ignored, a table of contents as a list of headings); every value goes through `escapeMarkdown`, so typed text never becomes formatting, links or HTML.
+- **Images** (template `image` blocks and images in rich text) refer to assets by id. They're embedded as data: URIs in PDF and Word (at most 1600 px), and shown through signed public URLs in previews.
+
+**Security, since users write templates:** Chromium runs with JavaScript off and every network
+request blocked except `data:` URIs; every interpolated value is escaped.
+
+**Export jobs:** rendering runs on the background job queue (§8), not in request handlers.
+Files are kept in the file store for download.
+
+**The BOSS blueprint** (Business Objectives Software Supplement) is the built-in example: a
+content type with a step-by-step form and a full document template (nested repeats, conditional
+sections, a context diagram, tables and outline numbering). Projects add it from *Blueprints*;
+the seed adds it to Demo Project.
+
+---
+
+## 7. Assets
+
+Uploads are checked by content, not just the declared type (images are fully decoded; no SVG or
+HTML). Images can be resized and converted through URL parameters, with a cache per image.
+Websites get signed public URLs that carry the asset's version, so replacing a file changes its
+URL. An asset used by published content can't be deleted.
+
+---
+
+## 8. Headless delivery
+
+A second API with a separate purpose:
+
+| | Management API | Delivery API |
+|---|---|---|
+| Path | `/api/...` | `/v1/delivery/...` |
+| Auth | Session cookie (UI) | **Delivery token**, scoped to one project and one environment |
+| Reads | Drafts and all versions | **Only published content** |
+| CORS | Same origin | Open (`*`), ETags |
+
+### Environments and publishing
+
+- Each project has environments, seeded as `development`, `staging` and `production`.
+- Publishing copies the saved, fully validated entry into `published_entries`, one document per entry and environment. The Delivery API reads only that collection, so it never sees drafts.
+- Workflow stages are separate from publishing: approval decides whether an entry is ready, publishing decides where it is live. Publishing needs a complete entry but not approval, and Authors publish their own entries by default.
+
+### Queries
+
+- `GET /v1/delivery/content-types/:uid/entries?where=…&order=…&include=…&limit=&skip=&locale=`, `GET …/entries/:id`, and `GET /v1/delivery/content-types` (schemas).
+- **`where` is built from an allowlist of operators** (`$eq $ne $lt $lte $gt $gte $in $nin $exists $contains $startsWith $and $or`). There is no `$regex`: `$contains` and `$startsWith` match escaped literal text, so clients can't run expensive patterns. Field paths are checked against the schema, and the server builds the Mongo filter; client JSON never reaches Mongo.
+- `include` resolves references to entries published in the same environment, up to 3 hops.
+- **GraphQL** (`POST /v1/delivery/graphql`, same tokens): a schema per project, rebuilt when the content model changes. Typed `where` inputs are converted to the REST query language, so they get the same checks. References resolve directly (batched). Queries only, with depth and field limits; introspection is on.
+- **TypeScript types** (`GET /v1/delivery/types`, also a download in the admin UI) are generated on request from the content model and describe the responses exactly.
+- **Rendering through the API:** `POST /v1/delivery/content-types/:uid/entries/:id/render` with `{ format, template, locale }` queues a render of the **published** copy (202 with a status URL), on the same engine as in-app export.
+
+### Tokens and limits
+
+- Tokens are random and shown once. Only a sha256 hash is stored, with a visible prefix (`gdt_AbCd…`), `lastUsedAt` and an optional expiry. Creating and revoking them needs `tokens.manage`.
+- Rate limiting is per token, in memory (the stack runs one app container).
+
+### Webhooks and background jobs
+
+- Events: `entry.published`, `entry.unpublished`, `entry.deleted`, `entry.workflow_changed` and `export.completed` (plus `ping` from "Send test"). There's no `entry.updated`: autosave would fire it every few seconds.
+- Payloads are signed with HMAC and retried with backoff; every attempt is logged in `webhook_deliveries`. Webhook URLs can't resolve to private addresses (SSRF), and redirects aren't followed.
+- A Mongo-backed job queue (a `jobs` collection, claimed atomically by a worker loop) runs webhooks and renders without adding Redis to the stack.
+
+---
+
+## 9. Team library
+
+A team admin saves a project's content type (with its templates and the global fields it uses)
+or a global field to the team library; saving again replaces the library copy and bumps its
+version. The team's projects add copies from *Blueprints*: missing global fields are created,
+existing ones with the same uid are kept, and a content type that links to content types the
+project lacks is refused. Copies don't sync. Word and Markdown templates aren't copied (their
+files stay with their project).
+
+While each person runs their own installation, libraries move between installations as files:
+a team library is **exported** to a JSON file (no ids) and **imported** into a team elsewhere,
+after a preview (new / replaces / already the same). Imported items are checked like saved ones,
+and again when added to a project.
+
+The file carries the team's sections too (`kind: 'section'`, format version 2; a file without
+sections is still written as version 1, so older installations can read it). Unlike library items,
+sections are live: an import adds or replaces them like a section save, updating the team's
+flexible content types in the same transaction and asking for confirmation when existing pages
+could be affected. An import never removes a section.
+
+---
+
+## 10. Infrastructure
+
+- **Docker Compose** (`compose.yaml`): MongoDB 8, a one-shot `mongo-setup`, Garage and the app, on a private `opencms-network`; only the app joins the shared `proxy-network` behind nginx. `compose.dev.yaml` adds loopback-only ports for local development.
+- **Secrets** are files under `./secrets/` (made by `scripts/init-secrets.sh` and `scripts/init-garage.sh`), passed as `*_FILE` variables.
+- **A single-node replica set**, with a keyfile because auth is on: transactions (saving an entry with its history snapshot, publishing, membership changes) need one.
+- **Migrations** are a small runner recorded in the `migrations` collection that creates indexes; there are no collection validators, because every write goes through the app's Zod validation. The container runs them on every start.
+- **Tests** run against a real in-memory MongoDB replica set (`mongodb-memory-server`), so there's no Docker in CI; browser tests drive the built app in headless Chrome.
+
+### Repo shape
+
+```
+packages/shared/   # field types and validation, permission catalog and roles, template
+                   # resolver and document IR, HTML renderer, type generation
+client/            # app shell, builders, form renderer, entry editor, project and role admin
+server/            # Express, per-project repositories, permission middleware, Management and
+                   # Delivery APIs (REST, GraphQL), renderers, job worker, file store
+e2e/               # browser tests
+```

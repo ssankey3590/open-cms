@@ -1,0 +1,763 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import {
+  buildEntryValidator,
+  entryErrors,
+  formSteps,
+  isTeamAdmin,
+  initialValues,
+  normalizeFormLayout,
+  resolveSchema,
+  toUid,
+  validateFormLayout,
+  validateSchema,
+  validateSection,
+  validateTitleField,
+  type BlockDef,
+  type EntryValues,
+  type FieldMove,
+  type FieldDef,
+  type FieldType,
+  type FormLayout,
+  type GlobalFieldMap,
+  type SchemaChange,
+  type SchemaIssue,
+} from '@opencms/shared';
+import { AppShell } from '../../components/AppShell';
+import { FormRenderer } from '../../components/form/FormRenderer';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Chip from '@mui/material/Chip';
+import Drawer from '@mui/material/Drawer';
+import IconButton from '@mui/material/IconButton';
+import List from '@mui/material/List';
+import ListItem from '@mui/material/ListItem';
+import ListItemButton from '@mui/material/ListItemButton';
+import MenuIcon from '@mui/icons-material/Menu';
+import MenuOpenIcon from '@mui/icons-material/MenuOpen';
+import type { Theme } from '@mui/material/styles';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import MenuItem from '@mui/material/MenuItem';
+import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import { Card, Dialog, ErrorText, Loading, Muted } from '../../components/ui';
+import type { BreakingChangesDetails, ContentType, GlobalField, InvalidSchemaDetails, LibraryItem, ProjectAccess, SchemaSummary, SchemaVersion, Team, TeamSection } from '../../types/api';
+import { ApiError, api, errorCode, errorMessage } from '../../utils/api';
+import { isUnder, stepPaths } from '../../utils/entrySteps';
+import { useFieldClipboard } from '../../utils/fieldClipboard';
+import {
+  allUidChains, appendField, canMoveTo, dropMovesUnder, getField, issueTarget, moveField, moveFieldTo, pasteField, pasteProblem, pathKey, placeChoices, placeField, recordMove,
+  removeField, renameInMoves, siblingsAt, uidChain, uniqueUid, updateField,
+  type FieldPath,
+} from '../../utils/schemaTree';
+import { useApi } from '../../utils/useApi';
+import { FieldSettings } from './FieldSettings';
+import { FieldTree } from './FieldTree';
+import { FormStepsEditor } from './FormStepsEditor';
+
+type Kind = 'content-type' | 'global-field' | 'section';
+// A section's `fields` are its schema here; its titleField is optional.
+type Doc =
+  | ContentType
+  | (GlobalField & { titleField?: undefined; formLayout?: undefined })
+  | { uid: string; title: string; description: string; titleField?: string; schema: FieldDef[]; version: number; formLayout?: undefined; usedBy?: { uid: string; title: string }[] };
+
+const ENDPOINT: Record<Exclude<Kind, 'section'>, string> = { 'content-type': 'content-types', 'global-field': 'global-fields' };
+const KIND_LABEL: Record<Kind, string> = { 'content-type': 'Content type', 'global-field': 'Global field', section: 'Team section' };
+
+const sectionDoc = (s: TeamSection): Doc => ({
+  uid: s.uid, title: s.title, description: s.description, schema: s.fields, version: s.version,
+  ...(s.titleField && { titleField: s.titleField }),
+  ...(s.usedBy && { usedBy: s.usedBy.map(u => ({ uid: u.uid, title: `${u.projectName} › ${u.title}` })) }),
+});
+
+// Loads the document, the project's global fields and the caller's permissions,
+// then hands off to Builder (re-mounted whenever a new version is loaded).
+export function SchemaBuilderPage({ kind }: { kind: Exclude<Kind, 'section'> }) {
+  const { projectId, uid } = useParams<{ projectId: string; uid: string }>();
+  const base = `/projects/${projectId}`;
+  const doc = useApi<Doc>(`${base}/${ENDPOINT[kind]}/${uid}`);
+  const globals = useApi<GlobalField[]>(`${base}/global-fields`);
+  const access = useApi<ProjectAccess>(`${base}/me`);
+  const contentTypes = useApi<SchemaSummary[]>(`${base}/content-types`);
+  // What a blocks field that uses the team's sections gets (content types only).
+  const sections = useApi<BlockDef[]>(kind === 'content-type' ? `${base}/sections` : null);
+
+  const back = { label: 'Content model', to: `/projects/${projectId}?tab=model` };
+  // Full width (as is a team section's): the fields and the preview, side by side, each get room.
+  if (doc.loading || globals.loading || access.loading || contentTypes.loading || sections.loading) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
+  if (!doc.data || !globals.data || !access.data || !contentTypes.data) {
+    return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{doc.error || globals.error || access.error || contentTypes.error || 'Not found'}</ErrorText></AppShell>;
+  }
+
+  const permission = kind === 'content-type' ? 'content_types.manage' : 'global_fields.manage';
+  return (
+    <AppShell breadcrumbs={[back]} fullWidth>
+      <Builder
+        key={doc.data.version}
+        kind={kind}
+        docPath={`${base}/${ENDPOINT[kind]}/${uid}`}
+        afterDelete={`/projects/${projectId}?tab=model`}
+        projectId={projectId!}
+        saved={doc.data}
+        globalFields={globals.data.filter(g => g.uid !== uid)}
+        contentTypes={contentTypes.data.map(ct => ({ uid: ct.uid, title: ct.title }))}
+        librarySections={sections.data ?? null}
+        canEdit={access.data.permissions.includes(permission)}
+        canShare={access.data.isTeamAdmin}
+        onSaved={d => doc.setData(d)}
+        onReload={doc.reload}
+      />
+    </AppShell>
+  );
+}
+
+// A section of a team's library: the same builder, for its fields. Team admins edit it.
+export function SectionBuilderPage() {
+  const { teamId, uid } = useParams<{ teamId: string; uid: string }>();
+  const team = useApi<Team>(`/teams/${teamId}`);
+  const section = useApi<TeamSection>(`/teams/${teamId}/sections/${uid}`);
+
+  const back = { label: team.data?.name ?? 'Team', to: `/teams/${teamId}?tab=sections` };
+  if (team.loading || section.loading) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
+  if (!team.data || !section.data) return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{team.error || section.error || 'Not found'}</ErrorText></AppShell>;
+
+  return (
+    <AppShell breadcrumbs={[back]} fullWidth>
+      <Builder
+        key={section.data.version}
+        kind="section"
+        docPath={`/teams/${teamId}/sections/${uid}`}
+        afterDelete={`/teams/${teamId}?tab=sections`}
+        saved={sectionDoc(section.data)}
+        globalFields={[]}
+        contentTypes={[]}
+        librarySections={null}
+        canEdit={isTeamAdmin(team.data.myRole)}
+        canShare={false}
+        onSaved={() => section.reload()}
+        onReload={section.reload}
+      />
+    </AppShell>
+  );
+}
+
+interface Draft {
+  title: string;
+  description: string;
+  titleField?: string;
+  schema: FieldDef[];
+  formLayout?: FormLayout;   // content types only
+  // Saved fields moved to another group (or out of one) since the last save; the save takes
+  // their values along in every entry (shared/fieldMoves.ts).
+  moves?: FieldMove[];
+}
+
+const chainAt = (schema: FieldDef[], path: FieldPath) => uidChain(schema, path).split('/');
+
+// A block type of a modular blocks field, starting with one text field.
+function newBlockType(taken: string[]) {
+  return { uid: uniqueUid('block', taken), displayName: 'Block', type: 'group' as const, fields: [{ uid: 'text', displayName: 'Text', type: 'text' as const }] };
+}
+
+// refTo: what a new reference field links to at first (the content type being edited).
+function newField(type: FieldType, taken: string[], globalFields: GlobalField[], refTo: string[]): FieldDef {
+  const label = {
+    text: 'Text', multiline: 'Description', rich_text: 'Body', number: 'Number', boolean: 'Checkbox', date: 'Date', select: 'Choice',
+    reference: 'Link', asset: 'Image', table: 'Table', diagram: 'Diagram', group: 'Group', blocks: 'Sections', global_field: 'Global field',
+  }[type];
+  const base = { uid: uniqueUid(toUid(label), taken), displayName: label };
+  switch (type) {
+    case 'select': return { ...base, type, options: { choices: [{ value: 'option_1', label: 'Option 1' }] } };
+    case 'reference': return { ...base, type, refTo };
+    case 'asset': return { ...base, type, options: { kind: 'image' } };
+    case 'blocks': return { ...base, type, blocks: [newBlockType([])] };
+    case 'group': return { ...base, type, fields: [{ uid: 'text', displayName: 'Text', type: 'text' }] };
+    case 'global_field': {
+      const gf = globalFields[0];
+      return { ...base, ...(gf && { uid: uniqueUid(toUid(gf.title), taken), displayName: gf.title }), type, globalFieldUid: gf?.uid ?? '' };
+    }
+    default: return { ...base, type };
+  }
+}
+
+function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, contentTypes, librarySections, canEdit, canShare, onSaved, onReload }: {
+  kind: Kind;
+  docPath: string;                    // the API path of the content type, global field or section
+  afterDelete: string;                // where to go once it's deleted
+  projectId?: string;                 // not for team sections
+  saved: Doc;
+  globalFields: GlobalField[];
+  contentTypes: { uid: string; title: string }[];
+  librarySections: BlockDef[] | null; // the team's sections, for a content type's blocks fields
+  canEdit: boolean;
+  canShare: boolean;                  // team admins save to the team library
+  onSaved: (d: Doc) => void;
+  onReload: () => void;
+}) {
+  const navigate = useNavigate();
+  const isContentType = kind === 'content-type';
+  const isSection = kind === 'section';
+  const initial: Draft = {
+    title: saved.title, description: saved.description, titleField: saved.titleField, schema: saved.schema,
+    ...(isContentType && { formLayout: saved.formLayout ?? { steps: [] } }),
+    // Moves take their values along: in a content type's entries; for a global field or a
+    // team section, in the entries of the content types using it.
+    moves: [],
+  };
+
+  const [draft, setDraft] = useState<Draft>(initial);
+  const [selected, setSelected] = useState<FieldPath | null>(saved.schema.length ? [0] : null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [serverIssues, setServerIssues] = useState<SchemaIssue[]>([]);
+  const [breaking, setBreaking] = useState<BreakingChangesDetails | null>(null);
+  const [shared, setShared] = useState('');
+  const { clip, copy } = useFieldClipboard();
+  // What the last copy or paste did (error: why a paste can't go there).
+  const [clipNotice, setClipNotice] = useState<{ text: string; error?: boolean } | null>(null);
+
+  const globalMap: GlobalFieldMap = useMemo(
+    () => Object.fromEntries(globalFields.map(g => [g.uid, { title: g.title, schema: g.schema }])),
+    [globalFields],
+  );
+  const savedChains = useMemo(() => allUidChains(saved.schema), [saved.schema]);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+
+  // Same checks the server runs, live.
+  const issues = useMemo(() => {
+    if (isSection) return validateSection(draft.schema, draft.titleField).issues;
+    const result = validateSchema(draft.schema, isContentType ? { globalFields: globalMap } : { isGlobalField: true });
+    if (result.schema && isContentType) return validateTitleField(result.schema, draft.titleField ?? '');
+    return result.issues;
+  }, [draft.schema, draft.titleField, globalMap, isContentType, isSection]);
+  const allIssues = issues.length ? issues : serverIssues;
+  const layoutIssues = useMemo(
+    () => (draft.formLayout ? validateFormLayout(draft.formLayout, draft.schema).issues : []),
+    [draft.formLayout, draft.schema],
+  );
+
+  const issuesByField = useMemo(() => {
+    const map = new Map<string, SchemaIssue[]>();
+    for (const issue of allIssues) {
+      const { fieldPath, rest } = issueTarget(issue.path);
+      const key = pathKey(fieldPath);
+      map.set(key, [...(map.get(key) ?? []), { path: rest, message: issue.message }]);
+    }
+    return map;
+  }, [allIssues]);
+  const issueCounts = useMemo(() => new Map([...issuesByField].map(([k, v]) => [k, v.length])), [issuesByField]);
+  const generalIssues = issuesByField.get('') ?? [];
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  // Keeps the form steps in line with the fields: a renamed top-level field stays in
+  // its step, a removed one leaves it, a new one joins the last step.
+  const setSchema = (schema: FieldDef[], rename?: { from: string; to: string }) => {
+    setDraft(d => {
+      if (!d.formLayout) return { ...d, schema };
+      const steps = rename
+        ? d.formLayout.steps.map(s => ({ ...s, fields: s.fields.map(u => (u === rename.from ? rename.to : u)) }))
+        : d.formLayout.steps;
+      return { ...d, schema, formLayout: normalizeFormLayout({ steps }, schema) };
+    });
+    setServerIssues([]);
+  };
+
+  async function save(acknowledgeBreakingChanges = false) {
+    setSaving(true);
+    setError('');
+    try {
+      const common = { title: draft.title, description: draft.description, version: saved.version, ...(acknowledgeBreakingChanges && { acknowledgeBreakingChanges: true }) };
+      const updated = isSection
+        ? sectionDoc(await api<TeamSection>(docPath, 'PUT', {
+          ...common, titleField: draft.titleField ?? null, fields: draft.schema, ...(draft.moves?.length && { moves: draft.moves }),
+        }))
+        : await api<Doc>(docPath, 'PUT', {
+          ...common,
+          ...(isContentType && { titleField: draft.titleField }),
+          schema: draft.schema,
+          ...(draft.formLayout && { formLayout: draft.formLayout }),
+          ...(draft.moves?.length && { moves: draft.moves }),
+        });
+      setBreaking(null);
+      onSaved(updated);
+    } catch (err) {
+      const code = errorCode(err);
+      const details = err instanceof ApiError ? err.details : undefined;
+      if (code === 'breaking_changes') setBreaking(details as BreakingChangesDetails);
+      else if (code === 'invalid_sections') setError(errorMessage(err));
+      else if (code === 'invalid_schema') setServerIssues((details as InvalidSchemaDetails).issues);
+      else setError(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function remove() {
+    if (!confirm(`Delete "${saved.title}"? This can't be undone.`)) return;
+    try {
+      try {
+        await api(docPath, 'DELETE');
+      } catch (err) {
+        // A section in use: pages of it in existing entries must then be removed.
+        if (errorCode(err) !== 'breaking_changes') throw err;
+        const affects = ((err as ApiError).details as BreakingChangesDetails).usedBy?.map(u => u.title).join(', ');
+        if (!confirm(`Content types use this section (${affects}). Pages of it in their entries are kept in drafts, but must be removed before review or publishing. Delete it anyway?`)) return;
+        await api(`${docPath}?acknowledgeBreakingChanges=true`, 'DELETE');
+      }
+      navigate(afterDelete);
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
+
+  // Copies the saved version (with a content type's templates and global fields) for
+  // the team's other projects, replacing an earlier copy.
+  async function saveToLibrary() {
+    setError('');
+    setShared('');
+    try {
+      const item = await api<LibraryItem>(`/projects/${projectId}/library`, 'POST', { kind: isContentType ? 'content_type' : 'global_field', uid: saved.uid });
+      setShared(`Saved to the team library (version ${item.version}). The team's other projects can add it from their Blueprints.`);
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
+
+  // The title field is the first top-level field with that uid. Going by position
+  // keeps a new field that briefly reuses the uid from being mistaken for it.
+  const titleIndex = isContentType || isSection ? draft.schema.findIndex(f => f.uid === draft.titleField) : -1;
+  // Moves a field among its siblings (drag and drop, or "Place after") and keeps it selected.
+  const place = (path: FieldPath, after: number) => {
+    const placed = placeField(draft.schema, path, after);
+    setSchema(placed.schema);
+    setSelected(placed.path);
+  };
+  // Into another list: a group (dragged there, or picked in "Place after"), or out of one.
+  const moveTo = (path: FieldPath, parentPath: FieldPath, after: number) => {
+    const moved = moveFieldTo(draft.schema, path, parentPath, after, titleIndex);
+    const [from, to] = [chainAt(draft.schema, path), chainAt(moved.schema, moved.path)];
+    setSchema(moved.schema);
+    if (draft.moves && from.join('/') !== to.join('/')) setDraft(d => ({ ...d, moves: recordMove(d.moves ?? [], savedChains, from, to) }));
+    setSelected(moved.path);
+  };
+
+  // Copy and paste, also between schemas (utils/fieldClipboard.ts).
+  const copyField = (path: FieldPath) => {
+    const field = getField(draft.schema, path);
+    if (!field) return;
+    copy({ field, blockType: path.length > 1 && getField(draft.schema, path.slice(0, -1))?.type === 'blocks' });
+    setClipNotice({ text: `Copied “${field.displayName || field.uid}”. Paste it here, or in another content type, global field or team section.` });
+  };
+  const pasteAt = (parentPath: FieldPath, after?: number) => {
+    if (!clip) return;
+    const problem = pasteProblem(draft.schema, clip.field, parentPath, kind);
+    if (problem) {
+      setClipNotice({ text: `Can’t paste “${clip.field.displayName || clip.field.uid}” there: ${problem}.`, error: true });
+      return;
+    }
+    const pasted = pasteField(draft.schema, clip.field, parentPath, kind, after);
+    setSchema(pasted.schema);
+    // A top-level field pasted after another joins that one's form step (not the last).
+    const before = parentPath.length === 0 && after !== undefined ? draft.schema[after]?.uid : undefined;
+    if (before) {
+      const uid = pasted.schema[pasted.path[0]!]!.uid;
+      setDraft(d => d.formLayout ? {
+        ...d,
+        formLayout: { steps: d.formLayout.steps.map(s => ({ ...s, fields: s.fields.flatMap(u => (u === uid ? [] : u === before ? [u, uid] : [u])) })) },
+      } : d);
+    }
+    setSelected(pasted.path);
+    setClipNotice({ text: `Pasted “${getField(pasted.schema, pasted.path)?.displayName}”.` });
+  };
+  // Ctrl+V: just after the selected field; a block type preferably into a selected blocks
+  // field; else into a selected group, else at the end of the top level. The first place
+  // it can go; if none, the first one says why not.
+  const pasteHere = () => {
+    if (!clip) return;
+    const field = selected && getField(draft.schema, selected);
+    const after = selected && { parentPath: selected.slice(0, -1), after: selected[selected.length - 1] };
+    const inside = selected && (field?.type === 'group' || field?.type === 'blocks') && { parentPath: selected, after: undefined };
+    const places = (clip.blockType ? [inside, after] : [after, inside]).filter(p => !!p);
+    places.push({ parentPath: [], after: undefined });
+    const place = places.find(p => !pasteProblem(draft.schema, clip.field, p.parentPath, kind)) ?? places[0]!;
+    pasteAt(place.parentPath, place.after);
+  };
+
+  const selectedField = selected ? getField(draft.schema, selected) : undefined;
+  const selectedIsBlockType = !!selected && selected.length > 1 && getField(draft.schema, selected.slice(0, -1))?.type === 'blocks';
+  const isTitlePath = (path: FieldPath) => path.length === 1 && path[0] === titleIndex;
+  const titleCandidates = draft.schema.filter(f => f.type === 'text' && !f.multiple);
+
+  return (
+    <Stack spacing={3}>
+      <Stack direction="row" spacing={2} useFlexGap sx={{ alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+        <Box>
+          <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+            <Typography variant="h4" component="h1">{draft.title || saved.title}</Typography>
+            <Chip size="small" color="primary" variant="outlined" label={KIND_LABEL[kind]} />
+            <Chip size="small" label={`v${saved.version}`} />
+            {dirty && <Chip size="small" color="warning" label="Unsaved changes" />}
+          </Stack>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>uid <Box component="code" sx={{ fontFamily: 'monospace' }}>{saved.uid}</Box></Typography>
+        </Box>
+        <Stack direction="row" spacing={1}>
+          {canShare && (
+            <Button variant="outlined" disabled={dirty || saving} title={dirty ? 'Save your changes first' : undefined} onClick={() => void saveToLibrary()}>
+              Save to team library
+            </Button>
+          )}
+          {canEdit && (
+            <>
+              <Button variant="outlined" color="error" onClick={remove}>Delete</Button>
+              <Button variant="outlined" disabled={!dirty || saving} onClick={() => { setDraft(initial); setServerIssues([]); }}>Discard</Button>
+              <Button variant="contained" disabled={!dirty || saving || issues.length > 0 || layoutIssues.length > 0} onClick={() => save()}>{saving ? 'Saving…' : 'Save'}</Button>
+            </>
+          )}
+        </Stack>
+      </Stack>
+      {shared && <Typography role="status" variant="body2" color="success.main">{shared}</Typography>}
+
+      {error && (
+        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+          <ErrorText>{error}</ErrorText>
+          {error.includes('changed by someone else') && <Button variant="outlined" onClick={onReload}>Reload</Button>}
+        </Stack>
+      )}
+      {!canEdit && <Muted>You can view this schema but not change it.</Muted>}
+      {isSection && <Muted>Writers add pages of this section to flexible documents in all the team’s projects. Each page starts on a new page when exported.</Muted>}
+      {'usedBy' in saved && saved.usedBy && saved.usedBy.length > 0 && (
+        <Muted>Used by: {saved.usedBy.map(u => u.title).join(', ')}. Changes here update those content types too.</Muted>
+      )}
+
+      <Card title="Details">
+        <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' } }}>
+          <TextField label="Title" value={draft.title} disabled={!canEdit} onChange={e => setDraft(d => ({ ...d, title: e.target.value }))} />
+          {isContentType && (
+            <TextField select label="Title field (the entry's display name)" value={draft.titleField ?? ''} disabled={!canEdit} onChange={e => setDraft(d => ({ ...d, titleField: e.target.value }))}>
+              {!titleCandidates.some(f => f.uid === draft.titleField) && <MenuItem value={draft.titleField ?? ''}>{draft.titleField} (not a single-line text field)</MenuItem>}
+              {titleCandidates.map((f, i) => <MenuItem key={`${i}:${f.uid}`} value={f.uid}>{f.displayName}</MenuItem>)}
+            </TextField>
+          )}
+          {isSection && (
+            <TextField select label="Page title field (names each page)" value={draft.titleField ?? ''} disabled={!canEdit}
+              onChange={e => setDraft(d => ({ ...d, titleField: e.target.value || undefined }))}
+              slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+              <MenuItem value="">None: pages are named after the section</MenuItem>
+              {draft.titleField && !titleCandidates.some(f => f.uid === draft.titleField) && <MenuItem value={draft.titleField}>{draft.titleField} (not a single-line text field)</MenuItem>}
+              {titleCandidates.map((f, i) => <MenuItem key={`${i}:${f.uid}`} value={f.uid}>{f.displayName}</MenuItem>)}
+            </TextField>
+          )}
+          <TextField label="Description" value={draft.description} disabled={!canEdit} onChange={e => setDraft(d => ({ ...d, description: e.target.value }))} sx={{ gridColumn: { sm: '1 / -1' } }} />
+        </Box>
+      </Card>
+
+      <Box sx={{ display: 'grid', gap: 3, alignItems: 'start', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'repeat(2, minmax(0, 1fr))' } }}>
+        <Stack spacing={3}>
+          <Card title="Fields">
+            {generalIssues.map((i, n) => <ErrorText key={n}>{i.message}</ErrorText>)}
+            <FieldTree
+              schema={draft.schema}
+              selected={selected}
+              onSelect={setSelected}
+              onMove={(path, delta) => {
+                const moved = moveField(draft.schema, path, delta);
+                setSchema(moved.schema);
+                setSelected(moved.path);
+              }}
+              onPlace={place}
+              canMoveTo={(from, parentPath) => canMoveTo(draft.schema, from, parentPath, titleIndex)}
+              onMoveTo={moveTo}
+              onRemove={path => {
+                const chain = chainAt(draft.schema, path);
+                setSchema(removeField(draft.schema, path));
+                if (draft.moves) setDraft(d => ({ ...d, moves: dropMovesUnder(d.moves ?? [], chain) }));
+                setSelected(null);
+              }}
+              onAdd={(parentPath, type) => {
+                const taken = (parentPath.length ? siblingsAt(draft.schema, [...parentPath, 0]) : draft.schema).map(f => f.uid);
+                const refTo = isContentType ? [saved.uid] : contentTypes.slice(0, 1).map(ct => ct.uid);
+                if (isSection && type === 'reference') return;
+                // Under a blocks field, what's added is a block type.
+                const field = getField(draft.schema, parentPath)?.type === 'blocks' && parentPath.length
+                  ? newBlockType(taken)
+                  : newField(type, taken, globalFields, refTo);
+                // Text a reader sees is usually translated: new top-level text fields start translatable.
+                const localized = !isSection && parentPath.length === 0 && (type === 'text' || type === 'multiline' || type === 'rich_text');
+                const added = appendField(draft.schema, parentPath, localized ? { ...field, localized: true } : field);
+                setSchema(added.schema);
+                setSelected(added.path);
+              }}
+              clip={clip}
+              onCopy={copyField}
+              onPaste={parentPath => pasteAt(parentPath)}
+              onPasteHere={pasteHere}
+              issueCounts={issueCounts}
+              titleIndex={titleIndex}
+              canEdit={canEdit}
+              allowGlobalFields={isContentType}
+              allowReferences={!isSection}
+            />
+            {clipNotice && (
+              <Typography role="status" variant="body2" color={clipNotice.error ? 'error' : 'text.secondary'} sx={{ mt: 1.5 }}>{clipNotice.text}</Typography>
+            )}
+          </Card>
+
+          {selected && selectedField && (
+            <Card title={`${selectedIsBlockType ? 'Block type' : 'Field'}: ${selectedField.displayName || 'Unnamed'}`}>
+              <FieldSettings
+                key={pathKey(selected)}
+                field={selectedField}
+                siblings={siblingsAt(draft.schema, selected)}
+                placement={{
+                  ...placeChoices(draft.schema, selected, titleIndex),
+                  onChoose: c => moveTo(selected, c.parentPath, c.after),
+                }}
+                // Saved fields keep their uid, but a uid with a problem (e.g. a new field that
+                // collides with a saved one) must stay editable so it can be fixed.
+                uidLocked={
+                  savedChains.has(uidChain(draft.schema, selected)) &&
+                  !(issuesByField.get(pathKey(selected)) ?? []).some(i => i.path[0] === 'uid')
+                }
+                isTitleField={isTitlePath(selected)}
+                isBlockType={selectedIsBlockType}
+                isTopLevel={selected.length === 1 && !isSection}
+                librarySections={isContentType && selected.length === 1 ? librarySections : null}
+                issues={issuesByField.get(pathKey(selected)) ?? []}
+                globalFields={globalFields}
+                contentTypes={contentTypes}
+                canEdit={canEdit}
+                onChange={f => {
+                  // Keep the title field pointing at the same field if its uid changes.
+                  if (isTitlePath(selected) && f.uid !== selectedField.uid) {
+                    setDraft(d => ({ ...d, titleField: f.uid }));
+                  }
+                  const rename = selected.length === 1 && f.uid !== selectedField.uid ? { from: selectedField.uid, to: f.uid } : undefined;
+                  const next = updateField(draft.schema, selected, () => f);
+                  setSchema(next, rename);
+                  if (draft.moves && f.uid !== selectedField.uid) {
+                    const [from, to] = [chainAt(draft.schema, selected), chainAt(next, selected)];
+                    setDraft(d => ({ ...d, moves: renameInMoves(d.moves ?? [], from, to) }));
+                  }
+                }}
+              />
+            </Card>
+          )}
+
+          {draft.formLayout && (
+            <Card title="Form steps">
+              <FormStepsEditor
+                schema={draft.schema}
+                layout={draft.formLayout}
+                issues={layoutIssues}
+                canEdit={canEdit}
+                onChange={formLayout => setDraft(d => ({ ...d, formLayout }))}
+              />
+            </Card>
+          )}
+
+          {isContentType && <VersionHistory projectId={projectId!} uid={saved.uid} />}
+        </Stack>
+
+        <Preview
+          schema={draft.schema}
+          globalMap={globalMap}
+          formLayout={draft.formLayout}
+          focus={selected ? draft.schema[selected[0]!]?.uid : undefined}
+        />
+      </Box>
+
+      <Dialog
+        open={breaking !== null}
+        title="Confirm changes"
+        onClose={() => setBreaking(null)}
+        actions={
+          <>
+            <Button variant="outlined" onClick={() => setBreaking(null)}>Cancel</Button>
+            <Button variant="contained" disabled={saving} onClick={() => save(true)}>Save anyway</Button>
+          </>
+        }
+      >
+        <Typography sx={{ mb: 1.5 }}>
+          These changes could hide existing data or make existing entries invalid
+          {breaking?.entryCount ? ` (this content type has ${breaking.entryCount} entr${breaking.entryCount === 1 ? 'y' : 'ies'})` : ''}:
+        </Typography>
+        <Box component="ul" sx={{ pl: 2.5, my: 0, '& > li + li': { mt: 0.5 } }}>
+          {breaking?.changes.map((c: SchemaChange, i) => <li key={i}><strong>{c.path}</strong>: {c.message}</li>)}
+        </Box>
+        {breaking?.usedBy && breaking.usedBy.length > 0 && (
+          <Typography sx={{ mt: 1.5 }}>Affects: {breaking.usedBy.map(u => u.title).join(', ')}.</Typography>
+        )}
+      </Dialog>
+    </Stack>
+  );
+}
+
+const PREVIEW_NAV_WIDTH = 200;   // the preview's steps list
+
+// Live form for the draft schema, with the same validation entries will get. A form in
+// steps is shown a step at a time, as editors get it, with the steps listed on the left
+// (over the form on narrow screens); selecting a field in the field list shows its step.
+function Preview({ schema, globalMap, formLayout, focus }: {
+  schema: FieldDef[];
+  globalMap: GlobalFieldMap;
+  formLayout?: FormLayout;
+  focus?: string;   // the top-level uid of the field selected in the field list
+}) {
+  const resolved = useMemo(() => resolveSchema(schema, globalMap), [schema, globalMap]);
+  const steps = useMemo(() => formSteps(resolved, formLayout), [resolved, formLayout]);
+  const [values, setValues] = useState<EntryValues>(() => initialValues(resolved));
+  const [check, setCheck] = useState(false);
+  const [resets, setResets] = useState(0);   // remounts the form, so rich text editors start empty too
+  const [step, setStep] = useState(0);
+  const shown = Math.min(step, steps.length - 1);   // steps can be removed while one is shown
+  const hasSteps = steps.length > 1;
+
+  // Follows the selection: a newly selected field's step is shown.
+  const [followed, setFollowed] = useState(focus);
+  if (focus !== followed) {
+    setFollowed(focus);
+    const i = steps.findIndex(s => s.fields.some(f => f.uid === focus));
+    if (i !== -1) setStep(i);
+  }
+
+  // Beside the form when there's room, open at first; over it on narrow screens.
+  const wide = useMediaQuery((theme: Theme) => theme.breakpoints.up('sm'), { noSsr: true });
+  const [navOpenWide, setNavOpenWide] = useState(true);
+  const [navOpenNarrow, setNavOpenNarrow] = useState(false);
+  const navOpen = wide ? navOpenWide : navOpenNarrow;
+
+  const errors = useMemo(() => {
+    if (!check) return {};
+    try {
+      const r = buildEntryValidator(resolved).safeParse(values);
+      return r.success ? {} : entryErrors(r.error);
+    } catch {
+      return {};   // the draft schema itself is invalid; the field list shows why
+    }
+  }, [check, resolved, values]);
+  const stepHasErrors = (i: number) => {
+    const paths = stepPaths(i, steps, undefined);
+    return Object.keys(errors).some(k => isUnder(k, paths));
+  };
+  const anyErrors = Object.keys(errors).length > 0;
+
+  const goTo = (i: number) => {
+    setStep(i);
+    setNavOpenNarrow(false);
+  };
+
+  const stepsNav = (
+    <Stack component="nav" id="preview-steps" aria-label="Preview steps" spacing={0.5}>
+      {steps.map((s, i) => {
+        const invalid = check && stepHasErrors(i);
+        return (
+          <ListItemButton
+            key={i}
+            component="button"
+            type="button"
+            onClick={() => goTo(i)}
+            selected={i === shown}
+            aria-current={i === shown ? 'step' : undefined}
+            title={invalid ? 'Has required fields to fill in or values to fix' : undefined}
+            sx={{ width: '100%', justifyContent: 'space-between', gap: 1, borderRadius: 1, py: 1, typography: 'body2', textAlign: 'left' }}
+          >
+            <Box component="span" sx={{ minWidth: 0, overflowWrap: 'anywhere', flex: 1 }}>{s.title || `Step ${i + 1}`}</Box>
+            {check && (
+              <Box component="span" aria-hidden sx={{ width: 8, height: 8, borderRadius: '50%', flexShrink: 0, bgcolor: invalid ? 'error.main' : 'success.main' }} />
+            )}
+          </ListItemButton>
+        );
+      })}
+    </Stack>
+  );
+
+  return (
+    <Card
+      title="Preview"
+      actions={
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+          {hasSteps && (
+            <IconButton
+              aria-label={navOpen ? 'Hide steps' : 'Show steps'}
+              title={navOpen ? 'Hide steps' : 'Show steps'}
+              aria-expanded={navOpen}
+              aria-controls="preview-steps"
+              onClick={() => (wide ? setNavOpenWide(o => !o) : setNavOpenNarrow(o => !o))}
+            >
+              {navOpen ? <MenuOpenIcon /> : <MenuIcon />}
+            </IconButton>
+          )}
+          <Button variant="outlined" onClick={() => setCheck(c => !c)}>{check ? 'Hide validation' : 'Check validation'}</Button>
+          <Button variant="outlined" onClick={() => { setValues(initialValues(resolved)); setCheck(false); setResets(r => r + 1); }}>Reset</Button>
+        </Stack>
+      }
+    >
+      <Muted>This is the form editors will fill in. Nothing here is saved.</Muted>
+      <Box sx={{ display: 'flex', alignItems: 'flex-start', mt: 2 }}>
+        {hasSteps && wide && (
+          <Box sx={{
+            flexShrink: 0, overflow: 'hidden', width: navOpen ? PREVIEW_NAV_WIDTH + 16 : 0,
+            transition: theme => theme.transitions.create('width', { duration: navOpen ? theme.transitions.duration.enteringScreen : theme.transitions.duration.leavingScreen }),
+          }}>
+            <Drawer variant="persistent" anchor="left" open={navOpen} slotProps={{ paper: { sx: {
+              position: 'relative', zIndex: 'auto', width: PREVIEW_NAV_WIDTH, height: 'auto', border: 0, bgcolor: 'transparent',
+            } } }}>
+              {stepsNav}
+            </Drawer>
+          </Box>
+        )}
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          {hasSteps && (
+            <Typography component="h3" variant="subtitle2" sx={{ mb: 2 }}>
+              {steps[shown]!.title || `Step ${shown + 1}`}
+              <Typography component="span" variant="body2" color="text.secondary"> · step {shown + 1} of {steps.length}</Typography>
+            </Typography>
+          )}
+          {hasSteps && anyErrors && steps.some((_, i) => i !== shown && stepHasErrors(i)) && (
+            <Typography variant="body2" color="error" sx={{ mb: 2 }}>Other steps have values to fix too. They’re marked red.</Typography>
+          )}
+          {/* The whole value object goes in, so a change keeps the other steps' values. */}
+          <FormRenderer key={resets} fields={steps[shown]!.fields} values={values} onChange={setValues} errors={errors} />
+          {hasSteps && (
+            <Stack direction="row" sx={{ justifyContent: 'space-between', mt: 3, pt: 2, borderTop: 1, borderColor: 'divider' }}>
+              <Button variant="outlined" disabled={shown === 0} onClick={() => setStep(shown - 1)}>Previous</Button>
+              <Button variant="outlined" disabled={shown === steps.length - 1} onClick={() => setStep(shown + 1)}>Next</Button>
+            </Stack>
+          )}
+        </Box>
+      </Box>
+      {check && !anyErrors && <Typography variant="body2" color="success.main" sx={{ mt: 2 }}>These values are valid.</Typography>}
+      {hasSteps && !wide && (
+        <Drawer anchor="left" open={navOpen} onClose={() => setNavOpenNarrow(false)} slotProps={{ paper: { sx: { width: PREVIEW_NAV_WIDTH + 48, maxWidth: '85vw', p: 2 } } }}>
+          {stepsNav}
+        </Drawer>
+      )}
+    </Card>
+  );
+}
+
+function VersionHistory({ projectId, uid }: { projectId: string; uid: string }) {
+  const versions = useApi<SchemaVersion[]>(`/projects/${projectId}/content-types/${uid}/versions`);
+  const reason = { created: 'Created', updated: 'Edited', global_field_updated: 'Global field changed', sections_updated: 'Team sections changed' };
+  return (
+    <Card title="History">
+      {versions.loading && <Loading />}
+      <List dense disablePadding>
+        {versions.data?.map(v => (
+          <ListItem key={v.version} divider disableGutters sx={{ justifyContent: 'space-between', gap: 2 }}>
+            <Typography variant="body2" component="span"><strong>v{v.version}</strong> {reason[v.reason]}{v.createdBy && ` by ${v.createdBy}`}</Typography>
+            <Typography variant="body2" component="time" color="text.secondary" dateTime={v.createdAt}>{new Date(v.createdAt).toLocaleString()}</Typography>
+          </ListItem>
+        ))}
+      </List>
+    </Card>
+  );
+}

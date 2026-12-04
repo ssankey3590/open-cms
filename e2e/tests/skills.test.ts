@@ -1,0 +1,820 @@
+// The Claude skills (skills/) in a real setup: a personal access token made in the UI,
+// then the Python scripts and the MCP server driving the API. Parts that read Word and PDF
+// files need python-docx and pypdf (installed in CI) and are skipped without them.
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, afterEach, beforeAll, describe, expect, inject, it } from 'vitest';
+import type { Browser, Page } from 'puppeteer';
+import { browserHelpers, launchBrowser } from '../browser';
+
+let browser: Browser;
+let page: Page;
+let ui: ReturnType<typeof browserHelpers>;
+const consoleErrors: string[] = [];
+
+beforeAll(async () => {
+  browser = await launchBrowser();
+  page = await browser.newPage();
+  await page.setViewport({ width: 1400, height: 1000 });
+  page.on('pageerror', e => consoleErrors.push(String(e)));
+  page.on('console', m => {
+    if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) consoleErrors.push(m.text());
+  });
+  page.on('dialog', d => d.accept());
+  ui = browserHelpers(page, inject('baseUrl'));
+});
+
+afterEach(async ({ task }) => {
+  if (task.result?.state === 'fail') {
+    const file = await ui.screenshot(task.name);
+    console.error(`Screenshot of the failure: ${file}`);
+  }
+});
+
+afterAll(async () => {
+  await browser?.close();
+});
+
+// The skills' Python scripts, run for real against this test server with a token.
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const PYTHON = process.env.OPENCMS_PYTHON ?? 'python3';
+const hasPython = spawnSync(PYTHON, ['--version']).status === 0;
+const hasModule = (m: string) => hasPython && spawnSync(PYTHON, ['-c', `import ${m}`]).status === 0;
+const docLibs = hasModule('docx') && hasModule('pypdf');
+
+let token = '';
+let work = '';
+const env = () => ({ ...process.env, OPENCMS_URL: inject('baseUrl'), OPENCMS_TOKEN: token, OPENCMS_CONFIG: path.join(work, 'none.json'), OPENCMS_EXPORT_DIR: work });
+
+function py(script: string, args: string[], input?: string) {
+  const r = spawnSync(PYTHON, [path.join(ROOT, 'skills', script), ...args], { env: env(), input, encoding: 'utf8', cwd: work, timeout: 120_000 });
+  const parse = (s: string) => { try { return JSON.parse(s); } catch { return null; } };
+  return { code: r.status, out: parse(r.stdout), err: parse(r.stderr), stdout: r.stdout, stderr: r.stderr };
+}
+const opencms = (...args: string[]) => py('opencms/scripts/opencms.py', args);
+
+const SCHEMA = [
+  { uid: 'headline', displayName: 'Headline', type: 'text', required: true },
+  { uid: 'release_date', displayName: 'Release date', type: 'date' },
+  { uid: 'summary', displayName: 'Summary', type: 'multiline' },
+  { uid: 'body', displayName: 'Body', type: 'rich_text' },
+  { uid: 'contacts', displayName: 'Contacts', type: 'group', multiple: true, fields: [
+    { uid: 'name', displayName: 'Name', type: 'text', required: true },
+    { uid: 'email', displayName: 'Email', type: 'text', options: { format: 'email' } },
+  ] },
+  { uid: 'hero', displayName: 'Hero', type: 'asset', options: { kind: 'image' } },
+];
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+let entryId = '';
+let planId = '';
+let tableCsv = '';
+
+describe.skipIf(!hasPython)('Claude skills', () => {
+  it('get a personal access token from the Access tokens page', async () => {
+    work = await mkdtemp(path.join(os.tmpdir(), 'opencms-skills-'));
+    await ui.login('admin@opencms.dev');
+    await ui.accountMenu('Access tokens');
+    await page.waitForFunction(() => location.pathname === '/account/tokens');
+    await ui.fill(page, 'Token name', 'Skills test');
+    await ui.click(page, 'Create token');
+    const shown = await page.waitForSelector('code[aria-label="New personal access token"]');
+    token = (await shown!.evaluate(el => el.textContent))!.trim();
+    expect(token).toMatch(/^gpat_/);
+    await ui.click(page, 'Done');
+    await ui.expectText('Skills test');
+  });
+
+  it('save the address and token with configure, as the docs show', async () => {
+    // Flags after the command name, and nothing in the environment: only the saved file.
+    const config = path.join(work, 'config.json');
+    const bare = { ...process.env, OPENCMS_CONFIG: config, OPENCMS_URL: '', OPENCMS_TOKEN: '' };
+    const run = (args: string[]) => spawnSync(PYTHON, [path.join(ROOT, 'skills/opencms/scripts/opencms.py'), ...args], { env: bare, encoding: 'utf8' });
+    const saved = run(['configure', '--url', inject('baseUrl'), '--token', token]);
+    expect(saved.status, saved.stderr).toBe(0);
+    expect(JSON.parse(saved.stdout)).toMatchObject({ saved: config, signedInAs: { email: 'admin@opencms.dev' } });
+    expect((await stat(config)).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(run(['whoami']).stdout)).toMatchObject({ email: 'admin@opencms.dev' });
+  });
+
+  it('use the API through opencms.py', async () => {
+    expect(opencms('whoami').out).toMatchObject({ email: 'admin@opencms.dev' });
+    expect(opencms('projects').out.map((p: { name: string }) => p.name)).toContain('Demo Project');
+
+    // A schema mistake comes back with the path to fix.
+    const bad = opencms('create-content-type', 'Demo Project', JSON.stringify({ title: 'Bad', schema: [{ uid: 'status', displayName: 'S', type: 'text', required: true }], titleField: 'status' }));
+    expect(bad.code).toBe(1);
+    expect(bad.err).toMatchObject({ status: 400, details: { code: 'invalid_schema' } });
+
+    // Regex text formats: RE2 syntax, matched against the whole value, with the field's own message.
+    const code = (pattern: string) => JSON.stringify({ title: 'Ticket code', titleField: 'code', schema: [
+      { uid: 'code', displayName: 'Code', type: 'text', required: true, options: { format: 'regex', pattern, patternMessage: 'Use the form ABC-1234' } }] });
+    const lookahead = opencms('create-content-type', 'Demo Project', code('(?=A)[A-Z]{3}-\\d{4}'));
+    expect(lookahead.err).toMatchObject({ status: 400, details: { code: 'invalid_schema', issues: [{ path: [0, 'options', 'pattern'], message: 'Lookahead and lookbehind aren’t supported' }] } });
+    expect(opencms('create-content-type', 'Demo Project', code('[A-Z]{3}-\\d{4}')).out).toMatchObject({ uid: 'ticket_code' });
+    const mismatch = opencms('create-entry', 'Demo Project', 'ticket_code', '{"code": "abc-1234"}');
+    expect(mismatch.err).toMatchObject({ status: 400, details: { code: 'invalid_entry', errors: { code: 'Use the form ABC-1234' } } });
+    expect(opencms('create-entry', 'Demo Project', 'ticket_code', '{"code": "ABC-1234"}').out).toMatchObject({ title: 'ABC-1234' });
+
+    await writeFile(path.join(work, 'type.json'), JSON.stringify({ title: 'Press release', titleField: 'headline', schema: SCHEMA,
+      formLayout: { steps: [{ title: 'Basics', fields: ['headline', 'release_date', 'summary'] }, { title: 'Details', fields: ['body', 'contacts', 'hero'] }] } }));
+    expect(opencms('create-content-type', 'Demo Project', '@type.json').out).toMatchObject({ uid: 'press_release', version: 1 });
+
+    await writeFile(path.join(work, 'hero.png'), PNG);
+    const asset = opencms('upload', 'Demo Project', 'hero.png').out;
+    expect(asset).toMatchObject({ kind: 'image', filename: 'hero.png' });
+
+    const values = {
+      headline: 'OpenCMS launches skills', release_date: '2026-11-02', summary: 'Claude can now work in the CMS.',
+      body: { type: 'doc', content: [{ type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'What it does' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'Imports documents and exports Word files.' }] }] },
+      contacts: [{ name: 'Ada Lovelace', email: 'ada@example.com' }], hero: asset.id,
+    };
+    const created = py('opencms/scripts/opencms.py', ['create-entry', 'Demo Project', 'press_release', '-'], JSON.stringify(values));
+    expect(created.code, created.stderr).toBe(0);
+    entryId = created.out.id;
+    expect(opencms('update-entry', 'Demo Project', entryId, '{"summary": "Claude works in the CMS."}').out).toMatchObject({ version: 2, fields: { summary: 'Claude works in the CMS.', headline: 'OpenCMS launches skills' } });
+    expect(opencms('workflow', 'Demo Project', entryId, 'in_review').out).toMatchObject({ workflowStage: 'in_review' });
+    expect(opencms('api', 'GET', `/projects/${(opencms('projects').out as { id: string; name: string }[]).find(p => p.name === 'Demo Project')!.id}/me`).out).toMatchObject({ role: 'owner' });
+  });
+
+  it('export Word and PDF files, one or many', async () => {
+    const word = opencms('export', 'Demo Project', entryId, '--format', 'docx', '--out', work).out;
+    expect(word.filename).toMatch(/^OpenCMS launches skills - Default\.docx$/);
+    expect((await readFile(word.path)).subarray(0, 2).toString()).toBe('PK');
+    const pdf = opencms('export', 'Demo Project', entryId, '--format', 'pdf', '--out', path.join(work, 'doc.pdf')).out;
+    expect((await readFile(pdf.path)).subarray(0, 5).toString()).toBe('%PDF-');
+
+    const batch = py('opencms-word-export/scripts/export_word.py', ['Demo Project', '--content-type', 'press_release', '--out', path.join(work, 'batch')]);
+    expect(batch.code, batch.stderr).toBe(0);
+    expect(batch.out).toMatchObject({ exported: [expect.objectContaining({ filename: expect.stringMatching(/\.docx$/) })], failed: [] });
+  });
+
+  it('export Markdown, and make a Markdown template from the starter file', async () => {
+    const md = opencms('export', 'Demo Project', entryId, '--format', 'md', '--out', work).out;
+    expect(md.filename).toBe('OpenCMS launches skills - Default.zip');
+    expect((await readFile(md.path)).subarray(0, 2).toString()).toBe('PK');   // a zip: the .md and its pictures
+
+    const starter = path.join(work, 'press-release.md');
+    expect(opencms('starter-markdown-file', 'Demo Project', 'press_release', starter).code).toBe(0);
+    expect(await readFile(starter, 'utf8')).toContain('# {{$title}}');
+    const uploaded = opencms('upload-markdown-template', 'Demo Project', 'press_release', 'Press notes', starter);
+    expect(uploaded.code, uploaded.stderr).toBe(0);
+    expect(uploaded.out).toMatchObject({ name: 'Press notes', kind: 'markdown', warnings: [] });
+    expect(opencms('export', 'Demo Project', entryId, '--format', 'pdf', '--template', 'Press notes')).toMatchObject({ code: 1, err: { status: 400, details: { code: 'format_unavailable' } } });
+
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_export_entry', arguments: { project: 'Demo Project', entry_id: entryId, format: 'md', template: 'Press notes', out_dir: work } } },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'opencms_template', arguments: { project: 'Demo Project', template: 'Press notes', action: 'download_file', out_dir: work } } },
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(JSON.parse(replies[1].result.content[0].text)).toMatchObject({ filename: 'OpenCMS launches skills - Press notes.zip' });
+    expect(JSON.parse(replies[2].result.content[0].text)).toMatchObject({ filename: 'press-release.md' });
+    expect(opencms('delete-template', 'Demo Project', 'Press notes').code).toBe(0);
+  });
+
+  it('read Markdown documents into sections and rich text', async () => {
+    await writeFile(path.join(work, 'notes.md'), '# Launch notes\n\nIntro text.\n\n## Contacts\n\n| Name | Email |\n|---|---|\n| Ada | ada@example.com |\n\n- one\n- two\n');
+    const r = py('opencms-document-import/scripts/extract_document.py', ['notes.md']);
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.out).toMatchObject({ format: 'markdown', title: 'Launch notes' });
+    expect(r.out.sections[0].sections[0]).toMatchObject({ title: 'Contacts', blocks: [{ type: 'table', rows: [['Name', 'Email'], ['Ada', 'ada@example.com']] }, { type: 'list', items: ['one', 'two'] }] });
+    expect(r.out.sections[0].richText.content[0]).toEqual({ type: 'paragraph', content: [{ type: 'text', text: 'Intro text.' }] });
+  });
+
+  it('import spreadsheets and Markdown tables into table fields, through CSV files', async () => {
+    const plan = { title: 'Budget plan', schema: [
+      { uid: 'title', displayName: 'Title', type: 'text', required: true },
+      { uid: 'budget', displayName: 'Budget', type: 'table' },
+      { uid: 'prices', displayName: 'Prices', type: 'table', options: { columns: ['Item', 'Price'] } },
+    ] };
+    expect(opencms('create-content-type', 'Demo Project', JSON.stringify(plan)).out).toMatchObject({ uid: 'budget_plan' });
+    planId = opencms('create-entry', 'Demo Project', 'budget_plan', '{"title": "Q4"}').out.id;
+
+    // A Markdown table with commas, quotes and an escaped pipe: saved as CSV, then imported.
+    await writeFile(path.join(work, 'plan.md'), '# Q4\n\n| Item | Cost, EUR | Note |\n|---|--:|---|\n| Rent | 1,200 | "fixed" |\n| Food | 50 | a \\| b |\n');
+    const md = py('opencms-document-import/scripts/extract_document.py', ['plan.md', '--tables', path.join(work, 'tables')]);
+    expect(md.code, md.stderr).toBe(0);
+    tableCsv = md.out.blocks[1].csv;
+    expect(tableCsv).toBe(path.join(work, 'tables', 'table-1.csv'));
+    expect(md.out.sections[0].richText).toBeNull();   // the table goes into a table field, not rich text
+    const imported = opencms('import-table', 'Demo Project', planId, 'budget', tableCsv);
+    expect(imported.code, imported.stderr).toBe(0);
+    expect(imported.out).toMatchObject({ columns: ['Item', 'Cost, EUR', 'Note'], rows: 2, truncated: { rows: 0, columns: 0 } });
+    expect(opencms('entry', 'Demo Project', planId).out.fields.budget).toEqual({
+      header: ['Item', 'Cost, EUR', 'Note'], rows: [['Rent', '1,200', '"fixed"'], ['Food', '50', 'a | b']],
+    });
+
+    // Fixed columns are matched by name; --append adds rows.
+    await writeFile(path.join(work, 'prices.csv'), 'price;item;extra\n2.50;Tea;x\n');
+    expect(opencms('read-spreadsheet', 'Demo Project', 'prices.csv').out).toEqual([{ name: 'prices', rows: [['price', 'item', 'extra'], ['2.50', 'Tea', 'x']], rowCount: 2 }]);
+    opencms('import-table', 'Demo Project', planId, 'prices', 'prices.csv');
+    await writeFile(path.join(work, 'more.csv'), 'Cake,3\n');
+    expect(opencms('import-table', 'Demo Project', planId, 'prices', 'more.csv', '--no-header', '--append').out).toMatchObject({ rows: 2 });
+    expect(opencms('entry', 'Demo Project', planId).out.fields.prices).toEqual({ header: ['Item', 'Price'], rows: [['Tea', '2.50'], ['Cake', '3']] });
+    expect(opencms('read-table', 'Demo Project', 'prices.csv', '--range', 'A1:B2').out.table).toEqual({ header: ['price', 'item'], rows: [['2.50', 'Tea']] });
+    expect(opencms('import-table', 'Demo Project', planId, 'title', 'prices.csv')).toMatchObject({ code: 1, err: { status: 400 } });
+
+    // Exported as the app's "Export spreadsheet…" makes it, and read back the same.
+    const xlsx = opencms('export-table', 'Demo Project', planId, 'prices', '--out', work);
+    expect(xlsx.code, xlsx.stderr).toBe(0);
+    expect(xlsx.out).toMatchObject({ filename: 'Q4 - Prices.xlsx', columns: ['Item', 'Price'], rows: 2 });
+    expect(opencms('read-spreadsheet', 'Demo Project', xlsx.out.path).out).toEqual([{ name: 'Prices', rows: [['Item', 'Price'], ['Tea', '2.50'], ['Cake', '3']], rowCount: 3 }]);
+    const csv = opencms('export-table', 'Demo Project', planId, 'budget', '--format', 'csv', '--out', path.join(work, 'budget-out.csv'));
+    expect(csv.code, csv.stderr).toBe(0);
+    expect(await readFile(path.join(work, 'budget-out.csv'), 'utf8')).toBe('﻿Item,"Cost, EUR",Note\r\nRent,"1,200","""fixed"""\r\nFood,50,a | b\r\n');
+    expect(opencms('export-table', 'Demo Project', planId, 'title')).toMatchObject({ code: 1, err: { status: 400 } });
+
+    // Entries of one content type as a spreadsheet, a row each, as the entries list's
+    // "Export…" makes it: table fields have no column.
+    expect(opencms('entry-columns', 'Demo Project', 'budget_plan').out.columns.map((c: { key: string }) => c.key))
+      .toEqual(['title', '$id', '$stage', '$publishedIn', '$updatedAt']);
+    const entries = opencms('export-entries', 'Demo Project', 'budget_plan', '--columns', 'Title,$id', '--out', work);
+    expect(entries.code, entries.stderr).toBe(0);
+    expect(entries.out).toMatchObject({ filename: 'Budget plan.xlsx', entries: 1, columns: ['Title', 'Entry ID'] });
+    expect(opencms('read-spreadsheet', 'Demo Project', entries.out.path).out).toEqual([{ name: 'Budget plan', rows: [['Title', 'Entry ID'], ['Q4', planId]], rowCount: 2 }]);
+    expect(opencms('export-entries', 'Demo Project', 'budget_plan', '--columns', 'budget')).toMatchObject({ code: 1, err: { status: 400, details: { code: 'unknown_columns' } } });
+    // Or only the entries matching the entries list's filters.
+    const none = opencms('export-entries', 'Demo Project', 'budget_plan', '--search', 'no such plan', '--format', 'csv', '--out', path.join(work, 'none.csv'));
+    expect(none.out).toMatchObject({ entries: 0 });
+    expect(await readFile(path.join(work, 'none.csv'), 'utf8')).toBe('\uFEFFTitle\r\n');
+  });
+
+  it.skipIf(!docLibs)('read Word and PDF documents, and turn a filled document into a Word template', async () => {
+    const word = path.join(work, 'OpenCMS launches skills - Default.docx');
+    const docx = py('opencms-document-import/scripts/extract_document.py', [word, '--images', path.join(work, 'img')]);
+    expect(docx.code, docx.stderr).toBe(0);
+    expect(docx.out.format).toBe('docx');
+    expect(JSON.stringify(docx.out.blocks)).toContain('OpenCMS launches skills');
+    const pdf = py('opencms-document-import/scripts/extract_document.py', [path.join(work, 'doc.pdf')]);
+    expect(pdf.code, pdf.stderr).toBe(0);
+    expect(JSON.stringify(pdf.out.blocks)).toContain('Claude works in the CMS');
+
+    await writeFile(path.join(work, 'map.json'), JSON.stringify({ 'OpenCMS launches skills': '{{headline}}', 'Claude works in the CMS.': '{{summary}}' }));
+    const conv = py('opencms-document-import/scripts/docx_to_word_template.py', [word, path.join(work, 'tpl.docx'), path.join(work, 'map.json')]);
+    expect(conv.code, conv.stderr).toBe(0);
+    expect(conv.out.notFound).toEqual([]);
+    const tpl = opencms('upload-word-template', 'Demo Project', 'press_release', 'From document', path.join(work, 'tpl.docx')).out;
+    expect(tpl).toMatchObject({ kind: 'docx', warnings: [] });
+
+    // A new entry filled into that template.
+    const second = opencms('create-entry', 'Demo Project', 'press_release', '{"headline": "Second release", "summary": "Filled in from the template."}').out;
+    const out = opencms('export', 'Demo Project', second.id, '--template', 'From document', '--out', path.join(work, 'filled.docx')).out;
+    const text = py('opencms-document-import/scripts/extract_document.py', [out.path]).out;
+    expect(JSON.stringify(text.blocks)).toContain('Second release');
+    expect(JSON.stringify(text.blocks)).toContain('Filled in from the template.');
+  });
+
+  // The skill's own example (reference/drawio-xml.md), so it stays one draw.io can draw.
+  it.skipIf(!inject('drawio'))('draw diagrams into diagram and rich text fields, through opencms.py and the MCP server', async () => {
+    const doc = await readFile(path.join(ROOT, 'skills/opencms-diagrams/reference/drawio-xml.md'), 'utf8');
+    const example = /## A complete example[\s\S]*?```xml\n([\s\S]*?)```/.exec(doc)![1]!;
+    await writeFile(path.join(work, 'flow.drawio'), example);
+    await writeFile(path.join(work, 'notes.drawio'), '<notes/>');
+    opencms('create-content-type', 'Demo Project', JSON.stringify({ title: 'Procedure', schema: [
+      { uid: 'title', displayName: 'Title', type: 'text', required: true },
+      { uid: 'flow', displayName: 'Flow', type: 'diagram' },
+      { uid: 'notes', displayName: 'Notes', type: 'rich_text' },
+    ] }));
+
+    const rendered = opencms('render-diagram', 'Demo Project', 'flow.drawio', '--out', 'flow.png');
+    expect(rendered.code, rendered.stderr).toBe(0);
+    expect(rendered.out).toMatchObject({ id: expect.stringMatching(/^[a-f0-9]{64}$/), width: expect.any(Number), url: expect.stringContaining('/v1/diagrams/') });
+    expect((await readFile(path.join(work, 'flow.png'))).subarray(1, 4).toString()).toBe('PNG');
+    expect(opencms('render-diagram', 'Demo Project', 'notes.drawio')).toMatchObject({ code: 1, err: { error: expect.stringContaining('draw.io') } });
+
+    const entry = opencms('create-entry', 'Demo Project', 'procedure', '{"title": "Expenses"}').out;
+    const imported = opencms('import-diagram', 'Demo Project', entry.id, 'flow', 'flow.drawio').out;
+    expect(imported).toMatchObject({ entry: entry.id, field: 'flow', diagram: { id: rendered.out.id } });
+    const exported = opencms('export-diagram', 'Demo Project', entry.id, 'flow', '--out', work).out;
+    expect(exported).toMatchObject({ filename: 'Expenses - Flow.drawio', diagram: rendered.out.id });
+    expect(await readFile(exported.path, 'utf8')).toBe(example);
+
+    // Rich text: diagrams are added at the end of the text, replaced and exported by number.
+    expect(opencms('import-diagram', 'Demo Project', entry.id, 'notes', 'flow.drawio').out).toMatchObject({ number: 1, diagram: { id: rendered.out.id } });
+    expect(opencms('import-diagram', 'Demo Project', entry.id, 'notes', 'flow.drawio').out).toMatchObject({ number: 2 });
+    expect(opencms('import-diagram', 'Demo Project', entry.id, 'notes', 'flow.drawio', '--replace', '3')).toMatchObject({ code: 1, err: { error: expect.stringContaining('no diagram 3') } });
+    const notes = opencms('entry', 'Demo Project', entry.id).out.fields.notes;
+    expect(notes.content.map((n: { type: string }) => n.type)).toEqual(['diagram', 'diagram']);
+    const second = opencms('export-diagram', 'Demo Project', entry.id, 'notes', '--number', '2', '--out', work).out;
+    expect(second).toMatchObject({ filename: 'Expenses - Notes diagram 2.drawio', number: 2, count: 2, diagram: rendered.out.id });
+    expect(await readFile(second.path, 'utf8')).toBe(example);
+
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_render_diagram', arguments: { project: 'Demo Project', xml: example } } },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'opencms_import_diagram', arguments: { project: 'Demo Project', entry_id: entry.id, field: 'flow', path: path.join(work, 'notes.drawio') } } },
+      { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'opencms_export_diagram', arguments: { project: 'Demo Project', entry_id: entry.id, field: 'flow', out_dir: path.join(work, 'mcp-diagrams') } } },
+      { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'opencms_import_diagram', arguments: { project: 'Demo Project', entry_id: entry.id, field: 'notes', xml: example, replace: 1 } } },
+      { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'opencms_export_diagram', arguments: { project: 'Demo Project', entry_id: entry.id, field: 'notes', number: 1, out_dir: path.join(work, 'mcp-diagrams') } } },
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(JSON.parse(replies[1].result.content[0].text)).toMatchObject({ id: rendered.out.id, png: expect.stringContaining('-diagram.png') });
+    expect(replies[2].result.isError).toBe(true);
+    const mcpExport = JSON.parse(replies[3].result.content[0].text);
+    expect(await readFile(path.join(work, 'mcp-diagrams', 'Expenses - Flow.drawio'), 'utf8')).toBe(example);
+    expect(mcpExport).toMatchObject({ filename: 'Expenses - Flow.drawio', size: Buffer.byteLength(example) });
+    expect(JSON.parse(replies[4].result.content[0].text)).toMatchObject({ field: 'notes', number: 1, diagram: { id: rendered.out.id } });
+    expect(JSON.parse(replies[5].result.content[0].text)).toMatchObject({ filename: 'Expenses - Notes diagram 1.drawio', count: 2 });
+  });
+
+  it('write flexible documents page by page, and manage the team’s sections', async () => {
+    expect(opencms('sections', 'Demo Team').out.map((x: { uid: string }) => x.uid)).toEqual(expect.arrayContaining(['text', 'key_facts']));
+    const lessons = { title: 'Lessons', description: 'What we learned', titleField: 'title', fields: [
+      { uid: 'title', displayName: 'Page title', type: 'text', required: true },
+      { uid: 'lessons', displayName: 'Lessons', type: 'multiline', multiple: true },
+    ] };
+    expect(opencms('create-section', 'Demo Team', JSON.stringify(lessons)).out).toMatchObject({ uid: 'lessons', version: 1 });
+    expect(opencms('create-section', 'Demo Team', JSON.stringify({ title: 'Links', fields: [{ uid: 'to', displayName: 'To', type: 'reference', refTo: ['brief'] }] })))
+      .toMatchObject({ code: 1, err: { status: 400, details: { code: 'invalid_schema' } } });
+
+    opencms('create-content-type', 'Demo Project', JSON.stringify({ title: 'Brief', schema: [
+      { uid: 'title', displayName: 'Title', type: 'text', required: true },
+      { uid: 'pages', displayName: 'Pages', type: 'blocks', library: true, blocks: [] },
+    ] }));
+    const brief = opencms('create-entry', 'Demo Project', 'brief', '{"title": "Retro"}').out;
+    expect(opencms('add-page', 'Demo Project', brief.id, 'lessons', '--values', '{"title": "Wins", "lessons": ["Ship small"]}').out.fields.pages)
+      .toEqual([{ _block: 'lessons', title: 'Wins', lessons: ['Ship small'] }]);
+    expect(opencms('add-page', 'Demo Project', brief.id, 'text', '--values', '{"title": "Intro"}', '--position', '0').out.fields.pages.map((x: { title: string }) => x.title))
+      .toEqual(['Intro', 'Wins']);
+    expect(opencms('add-page', 'Demo Project', brief.id, 'nope')).toMatchObject({ code: 1, err: { status: 400, error: expect.stringContaining('lessons') } });
+
+    // A change that affects existing pages needs --acknowledge.
+    const required = JSON.stringify({ fields: [...lessons.fields, { uid: 'owner', displayName: 'Owner', type: 'text', required: true }] });
+    expect(opencms('update-section', 'Demo Team', 'lessons', required)).toMatchObject({ code: 1, err: { status: 409, details: { code: 'breaking_changes' } } });
+    expect(opencms('update-section', 'Demo Team', 'lessons', required, '--acknowledge').out).toMatchObject({ version: 2 });
+    expect(opencms('content-type', 'Demo Project', 'brief').out.schema[1].blocks.find((b: { uid: string }) => b.uid === 'lessons').fields).toHaveLength(3);
+
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_sections', arguments: { team: 'Demo Team', uid: 'lessons' } } },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'opencms_save_section', arguments: { team: 'Demo Team', uid: 'lessons', section: { description: 'Lessons learned' } } } },
+      { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'opencms_add_page', arguments: { project: 'Demo Project', entry_id: brief.id, section: 'key_facts', values: { title: 'Numbers', facts: [{ item: 'Sprints', detail: '6' }] } } } },
+      { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'opencms_delete_section', arguments: { team: 'Demo Team', uid: 'lessons' } } },
+      { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'opencms_delete_section', arguments: { team: 'Demo Team', uid: 'lessons', acknowledge_breaking_changes: true } } },
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(JSON.parse(replies[1].result.content[0].text)).toMatchObject({ uid: 'lessons', usedBy: expect.arrayContaining([expect.objectContaining({ uid: 'brief' })]) });
+    expect(JSON.parse(replies[2].result.content[0].text)).toMatchObject({ description: 'Lessons learned', version: 3 });
+    expect(JSON.parse(replies[3].result.content[0].text).fields.pages.map((x: { _block: string }) => x._block)).toEqual(['text', 'lessons', 'key_facts']);
+    expect(replies[4].result.isError).toBe(true);
+    expect(JSON.parse(replies[5].result.content[0].text)).toEqual({ deleted: 'lessons' });
+    expect(opencms('sections', 'Demo Team').out.map((x: { uid: string }) => x.uid)).not.toContain('lessons');
+
+    // Settled: a fixed content type with its shape. The "lessons" page's section is gone, so it's left out.
+    const fixed = opencms('content-type-from-entry', 'Demo Project', brief.id, 'Retro report');
+    expect(fixed.code, fixed.stderr).toBe(0);
+    expect(fixed.out.contentType.formLayout.steps.map((x: { title: string }) => x.title)).toEqual(['Details', 'Intro', 'Numbers']);
+    expect(fixed.out.skippedPages).toEqual(['Wins (removed section "lessons")']);
+    expect(opencms('entry', 'Demo Project', fixed.out.entry.id).out.fields).toMatchObject({ title: 'Retro', numbers: { facts: [{ item: 'Sprints', detail: '6' }] } });
+    const mcp = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_content_type_from_entry', arguments: { project: 'Demo Project', entry_id: brief.id, title: 'Retro shape', copy_entry: false } } },
+    ];
+    const out = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: mcp.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    expect(JSON.parse(out.stdout.trim().split('\n').map(l => JSON.parse(l))[1].result.content[0].text)).toMatchObject({ contentType: { uid: 'retro_shape' }, entry: null });
+  });
+
+  it('move the team library and sections between installations as files', async () => {
+    const exported = opencms('export-library', 'Demo Team', '--sections', 'key_facts', '--out', path.join(work, 'library.json'));
+    expect(exported.code, exported.stderr).toBe(0);
+    expect(exported.out.items).toEqual(['section:key_facts']);
+
+    // As if changed elsewhere: a required field affects the pages of "Brief" entries here.
+    const file = JSON.parse(await readFile(exported.out.path, 'utf8'));
+    file.items[0].fields.push({ uid: 'source', displayName: 'Source', type: 'text', required: true });
+    await writeFile(path.join(work, 'changed.json'), JSON.stringify(file));
+    expect(opencms('import-library', 'Demo Team', 'changed.json', '--preview').out.items).toEqual([expect.objectContaining({ key: 'section:key_facts', status: 'changed' })]);
+    expect(opencms('import-library', 'Demo Team', 'changed.json')).toMatchObject({ code: 1, err: { status: 409, details: { code: 'breaking_changes' } } });
+    expect(opencms('import-library', 'Demo Team', 'changed.json', '--only', 'section:nope')).toMatchObject({ code: 1, err: { error: 'Not in the file: section:nope' } });
+    expect(opencms('import-library', 'Demo Team', 'changed.json', '--acknowledge').out.items).toEqual([expect.objectContaining({ status: 'changed' })]);
+    expect(opencms('section', 'Demo Team', 'key_facts').out.fields.map((f: { uid: string }) => f.uid)).toEqual(['title', 'facts', 'source']);
+
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_export_library', arguments: { team: 'Demo Team', sections: ['text'], ids: [], out_dir: path.join(work, 'mcp-library') } } },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'opencms_import_library', arguments: { team: 'Demo Team', path: path.join(work, 'changed.json'), preview: true } } },
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(JSON.parse(replies[1].result.content[0].text)).toMatchObject({ items: ['section:text'], path: expect.stringContaining('mcp-library') });
+    expect(JSON.parse(replies[2].result.content[0].text).items).toEqual([expect.objectContaining({ key: 'section:key_facts', status: 'same' })]);
+  });
+
+  it('print a group as a table in Word, while it stays a form', async () => {
+    const wordXml = (file: string) => spawnSync(PYTHON, ['-c', 'import sys, zipfile; print(zipfile.ZipFile(sys.argv[1]).read("word/document.xml").decode())', file], { encoding: 'utf8' }).stdout;
+    const tableOf = (xml: string) => [...xml.matchAll(/<w:tbl>[\s\S]*?<\/w:tbl>/g)].map(t => [...t[0].matchAll(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g)].map(m => m[1]).join('|'));
+
+    expect(opencms('print-as-table', 'Demo Project', 'press_release', 'contacts').out.schema.find((f: { uid: string }) => f.uid === 'contacts')).toMatchObject({ printAs: 'table' });
+    expect(opencms('print-as-table', 'Demo Project', 'press_release', 'headline')).toMatchObject({ code: 1, err: { status: 400 } });
+    const word = opencms('export', 'Demo Project', entryId, '--format', 'docx', '--out', path.join(work, 'contacts-table.docx')).out;
+    expect(tableOf(wordXml(word.path))).toEqual(['Name|Email|Ada Lovelace|ada@example.com']);
+
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_print_as_table', arguments: { project: 'Demo Project', content_type: 'press_release', field: 'contacts', table: false } } },
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(JSON.parse(replies[1].result.content[0].text).schema.find((f: { uid: string }) => f.uid === 'contacts').printAs).toBeUndefined();
+  });
+
+  it('let a text field hold Markdown, which documents print formatted', async () => {
+    const summaryOf = (schema: { uid: string; options?: { markdown?: boolean } }[]) => schema.find(f => f.uid === 'summary')!;
+    expect(summaryOf(opencms('markdown-field', 'Demo Project', 'press_release', 'summary').out.schema).options).toMatchObject({ markdown: true });
+    expect(opencms('markdown-field', 'Demo Project', 'press_release', 'headline')).toMatchObject({ code: 1, err: { status: 400 } });
+    opencms('update-entry', 'Demo Project', entryId, '{"summary": "Claude **works** in the CMS."}');
+    const zip = opencms('export', 'Demo Project', entryId, '--format', 'md', '--out', path.join(work, 'markdown-field.zip')).out;
+    const md = spawnSync(PYTHON, ['-c', 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); print(next(z.read(n).decode() for n in z.namelist() if n.endswith(".md")))', zip.path], { encoding: 'utf8' }).stdout;
+    expect(md).toContain('Claude **works** in the CMS.');
+
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_markdown_field', arguments: { project: 'Demo Project', schema: 'press_release', field: 'summary', markdown: false } } },
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(summaryOf(JSON.parse(replies[1].result.content[0].text).schema).options?.markdown).toBeUndefined();
+  });
+
+  it('move fields into groups and out, with their values', async () => {
+    opencms('create-content-type', 'Demo Project', JSON.stringify({ title: 'Ticket', schema: [
+      { uid: 'title', displayName: 'Title', type: 'text', required: true },
+      { uid: 'owner', displayName: 'Owner', type: 'text' },
+      { uid: 'details', displayName: 'Details', type: 'group', fields: [{ uid: 'priority', displayName: 'Priority', type: 'text' }] },
+    ] }));
+    const ticket = opencms('create-entry', 'Demo Project', 'ticket', '{"title": "Leak", "owner": "Ada", "details": {"priority": "high"}}').out;
+
+    const moved = opencms('move-field', 'Demo Project', 'ticket', 'owner', '--into', 'details', '--after', 'priority');
+    expect(moved.code, moved.stderr).toBe(0);
+    expect(moved.out.schema.map((f: { uid: string }) => f.uid)).toEqual(['title', 'details']);
+    expect(opencms('entry', 'Demo Project', ticket.id).out.fields).toEqual({ title: 'Leak', details: { priority: 'high', owner: 'Ada' } });
+    expect(opencms('move-field', 'Demo Project', 'ticket', 'title', '--into', 'nope')).toMatchObject({ code: 1, err: { status: 400 } });
+
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_move_field', arguments: { project: 'Demo Project', content_type: 'ticket', field: 'details.owner', into: '' } } },
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(JSON.parse(replies[1].result.content[0].text).schema.map((f: { uid: string }) => f.uid)).toEqual(['title', 'details', 'owner']);
+    expect(opencms('entry', 'Demo Project', ticket.id).out.fields).toEqual({ title: 'Leak', details: { priority: 'high' }, owner: 'Ada' });
+
+    // Inside a global field: the values move in every content type using it.
+    opencms('create-global-field', 'Demo Project', JSON.stringify({ title: 'Site', schema: [
+      { uid: 'city', displayName: 'City', type: 'text' }, { uid: 'map', displayName: 'Map', type: 'group', fields: [{ uid: 'pin', displayName: 'Pin', type: 'text' }] },
+    ] }));
+    opencms('update-content-type', 'Demo Project', 'ticket', JSON.stringify({ schema: [
+      ...opencms('content-type', 'Demo Project', 'ticket').out.schema, { uid: 'site', displayName: 'Site', type: 'global_field', globalFieldUid: 'site' },
+    ] }));
+    opencms('update-entry', 'Demo Project', ticket.id, '{"site": {"city": "Oslo", "map": {"pin": "59.9,10.7"}}}');
+    const inside = opencms('move-field', 'Demo Project', 'site', 'city', '--into', 'map', '--global');
+    expect(inside.code, inside.stderr).toBe(0);
+    expect(opencms('entry', 'Demo Project', ticket.id).out.fields.site).toEqual({ map: { pin: '59.9,10.7', city: 'Oslo' } });
+  });
+
+  it('move fields inside a team section, with its pages’ values', async () => {
+    opencms('create-section', 'Demo Team', JSON.stringify({ title: 'Checks', titleField: 'title', fields: [
+      { uid: 'title', displayName: 'Page title', type: 'text', required: true },
+      { uid: 'owner', displayName: 'Owner', type: 'text' },
+      { uid: 'details', displayName: 'Details', type: 'group', fields: [{ uid: 'note', displayName: 'Note', type: 'text' }] },
+    ] }));
+    opencms('create-content-type', 'Demo Project', JSON.stringify({ title: 'Audit', schema: [
+      { uid: 'title', displayName: 'Title', type: 'text', required: true },
+      { uid: 'pages', displayName: 'Pages', type: 'blocks', library: true, blocks: [] },
+    ] }));
+    const audit = opencms('create-entry', 'Demo Project', 'audit', '{"title": "Q4"}').out;
+    opencms('add-page', 'Demo Project', audit.id, 'checks', '--values', '{"title": "Doors", "owner": "Ada"}');
+
+    const moved = opencms('move-section-field', 'Demo Team', 'checks', 'owner', '--into', 'details');
+    expect(moved.code, moved.stderr).toBe(0);
+    expect(opencms('entry', 'Demo Project', audit.id).out.fields.pages).toEqual([{ _block: 'checks', title: 'Doors', details: { owner: 'Ada' } }]);
+
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_move_section_field', arguments: { team: 'Demo Team', section: 'checks', field: 'details.owner', into: '' } } },
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    expect(JSON.parse(r.stdout.trim().split('\n').map(l => JSON.parse(l))[1].result.content[0].text)).toMatchObject({ uid: 'checks', version: 3 });
+    expect(opencms('entry', 'Demo Project', audit.id).out.fields.pages).toEqual([{ _block: 'checks', title: 'Doors', details: {}, owner: 'Ada' }]);
+  });
+
+  it('copy fields, with everything in them, within a schema and into others', async () => {
+    opencms('create-content-type', 'Demo Project', JSON.stringify({ title: 'Visit', schema: [
+      { uid: 'title', displayName: 'Title', type: 'text', required: true },
+      { uid: 'contacts', displayName: 'Contacts', type: 'group', multiple: true, fields: [{ uid: 'name', displayName: 'Name', type: 'text' }] },
+      { uid: 'parts', displayName: 'Parts', type: 'blocks', blocks: [
+        { uid: 'note', displayName: 'Note', type: 'group', titleField: 'text', fields: [{ uid: 'text', displayName: 'Text', type: 'text' }] },
+      ] },
+    ] }));
+    const uids = (schema: { uid: string }[]) => schema.map(f => f.uid);
+
+    // In place: a name and uid of its own, after the title.
+    const dup = opencms('copy-field', 'Demo Project', 'visit', 'contacts', '--after', 'title');
+    expect(dup.code, dup.stderr).toBe(0);
+    expect(dup.out).toMatchObject({ field: 'contacts_copy', displayName: 'Contacts (copy)', type: 'group' });
+    // A group pasted as a block type (no longer a list), and a block type as a group.
+    expect(opencms('copy-field', 'Demo Project', 'visit', 'contacts', '--into', 'parts').out).toMatchObject({ field: 'parts.contacts' });
+    expect(opencms('copy-field', 'Demo Project', 'visit', 'parts.note', '--into', 'contacts').out).toMatchObject({ field: 'contacts.note' });
+    const visit = opencms('content-type', 'Demo Project', 'visit').out;
+    expect(uids(visit.schema)).toEqual(['title', 'contacts_copy', 'contacts', 'parts']);
+    expect(visit.schema[1].fields).toEqual(visit.schema[2].fields.slice(0, 1));
+    expect(visit.schema[3].blocks[1]).toEqual({ uid: 'contacts', displayName: 'Contacts', type: 'group', fields: [{ uid: 'name', displayName: 'Name', type: 'text' }] });
+    expect(visit.schema[2].fields[1]).toEqual({ uid: 'note', displayName: 'Note', type: 'group', fields: [{ uid: 'text', displayName: 'Text', type: 'text' }] });
+    // Where the schema can't have it: a blocks field in a team section.
+    expect(opencms('copy-field', 'Demo Project', 'visit', 'parts', '--to', 'section:checks')).toMatchObject({ code: 1, err: { status: 400 } });
+
+    // Through MCP, into another content type and into a team section.
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_copy_field', arguments: { project: 'Demo Project', source: 'visit', field: 'contacts', to: 'ticket', after: 'title' } } },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'opencms_copy_field', arguments: { project: 'Demo Project', source: 'visit', field: 'contacts', to: 'section:checks' } } },
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(JSON.parse(replies[1].result.content[0].text)).toMatchObject({ field: 'contacts', into: 'content type "ticket"' });
+    expect(uids(opencms('content-type', 'Demo Project', 'ticket').out.schema).slice(0, 2)).toEqual(['title', 'contacts']);
+    expect(JSON.parse(replies[2].result.content[0].text)).toMatchObject({ field: 'contacts', into: 'section "checks"' });
+    expect(opencms('section', 'Demo Team', 'checks').out.fields.at(-1)).toMatchObject({ uid: 'contacts', multiple: true });
+  });
+
+  it('manage a team’s members and roles, picking people from the organization', async () => {
+    for (const name of ['Short Lived', 'Shorter Lived']) {
+      const team = opencms('api', 'POST', '/teams', '--data', JSON.stringify({ name }));
+      expect(team.code, team.stderr).toBe(0);
+      expect(opencms('create-project', team.out.id, `${name} Project`).code).toBe(0);
+    }
+    const roles = (r: { out: { user: { email: string }; teamRole: string }[] }) => Object.fromEntries(r.out.map(m => [m.user.email, m.teamRole]));
+
+    expect(opencms('people').out.map((u: { email: string }) => u.email)).toEqual(expect.arrayContaining(['admin@opencms.dev', 'user@opencms.dev']));
+    expect(roles(opencms('team-members', 'Short Lived'))).toEqual({ 'admin@opencms.dev': 'team_owner' });
+    expect(roles(opencms('add-team-member', 'Short Lived', 'user@opencms.dev'))).toEqual({ 'admin@opencms.dev': 'team_owner', 'user@opencms.dev': 'member' });
+    expect(roles(opencms('set-team-role', 'Short Lived', 'Demo User', 'team_admin'))['user@opencms.dev']).toBe('team_admin');
+    expect(opencms('add-team-member', 'Short Lived', 'nobody@example.com')).toMatchObject({ code: 1, err: { status: 404 } });
+
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_team_members', arguments: { team: 'Short Lived', action: 'set_role', person: 'user@opencms.dev', role: 'team_owner' } } },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'opencms_team_members', arguments: { team: 'Short Lived', action: 'remove', person: 'user@opencms.dev' } } },
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(roles({ out: JSON.parse(replies[1].result.content[0].text) })['user@opencms.dev']).toBe('team_owner');
+    expect(roles({ out: JSON.parse(replies[2].result.content[0].text) })).toEqual({ 'admin@opencms.dev': 'team_owner' });
+  });
+
+  it('manage a project’s roles and members', async () => {
+    // In a team and project made by the step above.
+    expect(opencms('add-team-member', 'Shorter Lived', 'user@opencms.dev').code).toBe(0);
+    const P = 'Shorter Lived Project';
+    const editor = opencms('set-role', P, 'editor', '--revoke', 'entries.delete.any', '--grant', 'templates.manage');
+    expect(editor.code, editor.stderr).toBe(0);
+    expect(editor.out.effective).toContain('templates.manage');
+    expect(editor.out.effective).not.toContain('entries.delete.any');
+    expect(opencms('limit-role', P, 'Editor', '--none').out).toMatchObject({ role: 'editor', contentTypes: [] });
+    expect(opencms('set-role', P, 'editor', '--reset').out.effective).toContain('entries.delete.any');
+    expect(opencms('set-role', P, 'admin', '--grant', 'project.delete')).toMatchObject({ code: 1, err: { status: 400 } });
+
+    expect(opencms('create-role', P, 'Legal reviewer', '--from', 'editor').out).toMatchObject({ name: 'Legal reviewer', custom: true });
+    const added = opencms('add-project-member', P, 'user@opencms.dev', '--role', 'Legal reviewer');
+    expect(added.code, added.stderr).toBe(0);
+    expect(added.out.find((m: { user: { email: string } }) => m.user.email === 'user@opencms.dev')).toMatchObject({ roleName: 'Legal reviewer' });
+    expect(opencms('delete-role', P, 'Legal reviewer')).toMatchObject({ code: 1, err: { status: 409, details: { code: 'role_in_use' } } });
+
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_project_members', arguments: { project: P, action: 'set_role', person: 'Demo User', role: 'author' } } },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'opencms_roles', arguments: { project: P, action: 'delete', role: 'Legal reviewer' } } },
+      { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'opencms_project_members', arguments: { project: P, action: 'remove', person: 'Demo User' } } },
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(JSON.parse(replies[1].result.content[0].text).find((m: { user: { name: string } }) => m.user.name === 'Demo User')).toMatchObject({ role: 'author' });
+    expect(JSON.parse(replies[2].result.content[0].text)).toEqual({ deleted: expect.stringMatching(/^custom:/), name: 'Legal reviewer' });
+    expect(JSON.parse(replies[3].result.content[0].text).map((m: { user: { name: string } }) => m.user.name)).toEqual(['Demo Admin']);
+  });
+
+  it('manage a project’s languages, removing one only once confirmed', async () => {
+    // In the project made by the steps above.
+    const P = 'Shorter Lived Project';
+    expect(opencms('add-language', P, 'fr-fr', 'French').out.locales.map((l: { code: string }) => l.code)).toEqual(['en-us', 'fr-fr']);
+    const ca = opencms('add-language', P, 'fr-ca', 'Canadian French', '--fallback', 'fr-fr');
+    expect(ca.code, ca.stderr).toBe(0);
+    expect(ca.out.locales.at(-1)).toEqual({ code: 'fr-ca', name: 'Canadian French', fallback: 'fr-fr' });
+    expect(opencms('set-language', P, 'fr-ca', '--no-fallback').out.locales.at(-1)).toEqual({ code: 'fr-ca', name: 'Canadian French' });
+    expect(opencms('remove-language', P, 'fr-ca').out).toMatchObject({ removed: false, language: { code: 'fr-ca' } });
+    expect(opencms('languages', P).out.locales).toHaveLength(3);
+
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_languages', arguments: { project: P, action: 'remove', code: 'fr-ca', confirm: 'fr-ca' } } },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'opencms_languages', arguments: { project: P } } },
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(JSON.parse(replies[1].result.content[0].text)).toMatchObject({ removed: true });
+    expect(JSON.parse(replies[2].result.content[0].text).locales.map((l: { code: string }) => l.code)).toEqual(['en-us', 'fr-fr']);
+  });
+
+  it('create projects and global fields, add blueprints and move entries along through the MCP server', async () => {
+    const call = (id: number, name: string, args: object) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      call(2, 'opencms_create_project', { team: 'Demo Team', name: 'Tool Project' }),
+      call(3, 'opencms_global_fields', { project: 'Tool Project', action: 'create', definition: { title: 'Address', schema: [{ uid: 'street', displayName: 'Street', type: 'text' }] } }),
+      call(4, 'opencms_blueprints', { project: 'Tool Project' }),
+      call(5, 'opencms_create_content_type', { project: 'Tool Project', definition: { title: 'Note', schema: [{ uid: 'title', displayName: 'Title', type: 'text', required: true }] } }),
+      call(6, 'opencms_create_entry', { project: 'Tool Project', content_type: 'note', fields: { title: 'Hello' } }),
+    ];
+    const run = (msgs: object[]) => {
+      const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: msgs.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+      return r.stdout.trim().split('\n').map(l => JSON.parse(l)).map(reply => reply.result?.content ? JSON.parse(reply.result.content[0].text) : reply.result);
+    };
+    const out = run(messages);
+    expect(out[1]).toMatchObject({ name: 'Tool Project', slug: 'tool-project' });
+    expect(out[2]).toMatchObject({ uid: 'address', version: 1 });
+    expect(out[3].map((b: { title: string }) => b.title).length).toBeGreaterThan(0);
+    const entry = out[5].id as string;
+
+    const more = run([messages[0]!,
+      call(2, 'opencms_move_entry', { project: 'Tool Project', entry_id: entry, to: 'in_review' }),
+      call(3, 'opencms_move_entry', { project: 'Tool Project', entry_id: entry, to: 'approved' }),
+      call(4, 'opencms_publish_entry', { project: 'Tool Project', entry_id: entry }),
+      call(5, 'opencms_templates', { project: 'Tool Project', content_type: 'note' }),
+    ]);
+    expect(more[2]).toMatchObject({ workflowStage: 'approved' });
+    expect(opencms('entry', 'Tool Project', entry).out.published.map((p: { environment: string }) => p.environment)).toEqual(['production']);
+    expect(more[4]).toEqual([]);
+  });
+
+  it('look through an entry’s history, restore a version, and delete what’s no longer needed', async () => {
+    // In the project made by the step above.
+    const P = 'Tool Project';
+    const made = opencms('create-entry', P, 'note', JSON.stringify({ title: 'Draft one' }));
+    expect(made.code, made.stderr).toBe(0);
+    const id = made.out.id as string;
+    expect(opencms('workflow', P, id, 'in_review').code).toBe(0);   // a version of its own
+    const history = opencms('history', P, id);
+    expect(history.out.map((v: { version: number }) => v.version)).toEqual([2, 1]);
+    expect(opencms('restore', P, id, '1').out).toMatchObject({ version: 3, title: 'Draft one' });
+    expect(opencms('delete-content-type', P, 'note')).toMatchObject({ code: 1, err: { status: 409, details: { code: 'has_entries' } } });
+
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_delete', arguments: { project: P, what: 'entry', id } } },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'opencms_delete', arguments: { project: P, what: 'global_field', id: 'address' } } },
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(JSON.parse(replies[1].result.content[0].text)).toEqual({ deleted: id, title: 'Draft one' });
+    expect(JSON.parse(replies[2].result.content[0].text)).toEqual({ deleted: 'address' });
+    // The step above's note is still there, so make one with no entries to delete.
+    expect(opencms('create-content-type', P, JSON.stringify({ title: 'Scratch', schema: [{ uid: 'title', displayName: 'Title', type: 'text', required: true }] })).code).toBe(0);
+    expect(opencms('delete-content-type', P, 'scratch').out).toEqual({ deleted: 'scratch' });
+  });
+
+  it('manage the project’s files and templates', async () => {
+    // In the project made by the steps above.
+    const P = 'Tool Project';
+    const photo = path.join(work, 'quay.png');   // a 1×1 PNG
+    await writeFile(photo, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64'));
+    expect(opencms('upload', P, photo).code).toBe(0);
+    expect(opencms('update-asset', P, 'quay.png', '--title', 'Quay', '--alt', 'The quay').out).toMatchObject({ title: 'Quay', alt: 'The quay' });
+    const saved = opencms('download-asset', P, 'Quay', '--format', 'webp', '--out', work);
+    expect(saved.code, saved.stderr).toBe(0);
+    expect(saved.out.filename).toBe('quay.webp');
+    expect((await readFile(saved.out.path)).subarray(8, 12).toString()).toBe('WEBP');
+    expect(opencms('delete-asset', P, 'Quay').out).toMatchObject({ title: 'Quay' });
+
+    expect(opencms('create-template', P, 'note', 'Handout').code).toBe(0);
+    expect(opencms('update-template', P, 'Handout', JSON.stringify({ name: 'Leaflet' })).out).toMatchObject({ name: 'Leaflet', version: 2 });
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_template', arguments: { project: P, template: 'Leaflet' } } },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'opencms_template', arguments: { project: P, template: 'Leaflet', action: 'delete' } } },
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(JSON.parse(replies[1].result.content[0].text)).toMatchObject({ name: 'Leaflet', kind: 'blocks' });
+    expect(JSON.parse(replies[2].result.content[0].text)).toMatchObject({ deleted: expect.any(String) });
+  });
+
+  it('set up delivery and look after the project, team and organization', async () => {
+    // In the project made by the steps above; the token is the seeded org admin's.
+    const P = 'Tool Project';
+    expect(opencms('add-environment', P, 'preview', 'Preview').out).toMatchObject({ uid: 'preview', name: 'Preview' });
+    expect(opencms('delete-environment', P, 'preview').out).toMatchObject({ deleted: false, publishedEntries: 0 });
+    expect(opencms('delete-environment', P, 'preview', '--confirm', 'preview').out).toMatchObject({ deleted: true });
+    const token = opencms('create-delivery-token', P, 'Site');
+    expect(token.out.token).toMatch(/^gdt_/);
+    expect(opencms('revoke-delivery-token', P, 'Site').out).toMatchObject({ name: 'Site' });
+    expect(opencms('create-webhook', P, 'Hook', 'https://example.com/hook', '--events', 'entry.published').out).toMatchObject({ name: 'Hook', secret: expect.any(String) });
+    expect(opencms('delete-webhook', P, 'Hook').out).toMatchObject({ name: 'Hook' });
+    const types = opencms('types', P, '--out', work);
+    expect(types.code, types.stderr).toBe(0);
+    expect(await readFile(types.out.path, 'utf8')).toContain('export interface Note');
+    expect(opencms('update-project', P, '--description', 'Made by Claude').out).toMatchObject({ description: 'Made by Claude' });
+    expect(opencms('audit-log', P, '--limit', '1').out[0]).toMatchObject({ action: 'project.updated' });
+    expect(opencms('save-to-library', P, 'content_type', 'note').out).toMatchObject({ uid: 'note' });
+    expect(opencms('remove-from-library', 'Demo Team', 'note').out).toMatchObject({ title: 'Note' });
+
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_users', arguments: {} } },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'opencms_environments', arguments: { project: P } } },
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(JSON.parse(replies[1].result.content[0].text).map((u: { email: string }) => u.email)).toContain('user@opencms.dev');
+    expect(JSON.parse(replies[2].result.content[0].text).map((e: { uid: string }) => e.uid)).toContain('production');
+  });
+
+  it('delete a project and everything in it, only once confirmed with its slug', async () => {
+    // In a team made by the step above.
+    const teamId = (opencms('teams').out as { id: string; slug: string }[]).find(t => t.slug === 'short-lived')!.id;
+    for (const name of ['Brief Project', 'Briefer Project']) expect(opencms('create-project', teamId, name).code).toBe(0);
+
+    const summary = opencms('delete-project', 'Brief Project');
+    expect(summary.code, summary.stderr).toBe(0);
+    expect(summary.out).toMatchObject({ deleted: false, project: { slug: 'brief-project' }, environments: 3 });
+    expect(opencms('delete-project', 'Brief Project', '--confirm', 'briefer-project')).toMatchObject({ code: 1, err: { status: 400, details: { code: 'confirmation_required' } } });
+    expect(opencms('delete-project', 'Brief Project', '--confirm', 'brief-project').out).toMatchObject({ deleted: true });
+    expect(opencms('projects').out.map((p: { name: string }) => p.name)).not.toContain('Brief Project');
+
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_delete_project', arguments: { project: 'Briefer Project' } } },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'opencms_delete_project', arguments: { project: 'Briefer Project', confirm: 'briefer-project' } } },
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(JSON.parse(replies[1].result.content[0].text)).toMatchObject({ deleted: false, project: { slug: 'briefer-project' } });
+    expect(JSON.parse(replies[2].result.content[0].text)).toMatchObject({ deleted: true });
+    expect(opencms('projects').out.map((p: { name: string }) => p.name)).not.toContain('Briefer Project');
+  });
+
+  it('delete a team and everything in it, only once confirmed with its slug', async () => {
+
+    // Without --confirm it only says what would go.
+    const summary = opencms('delete-team', 'Short Lived');
+    expect(summary.code, summary.stderr).toBe(0);
+    expect(summary.out).toMatchObject({ deleted: false, team: { slug: 'short-lived' }, projects: [{ name: 'Short Lived Project' }] });
+    expect(opencms('delete-team', 'Short Lived', '--confirm', 'shorter-lived')).toMatchObject({ code: 1, err: { status: 400, details: { code: 'confirmation_required' } } });
+    expect(opencms('delete-team', 'Short Lived', '--confirm', 'short-lived').out).toMatchObject({ deleted: true, team: { slug: 'short-lived' } });
+    expect(opencms('teams').out.map((t: { slug: string }) => t.slug)).not.toContain('short-lived');
+    expect(opencms('projects').out.map((p: { name: string }) => p.name)).not.toContain('Short Lived Project');
+
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_delete_team', arguments: { team: 'Shorter Lived' } } },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'opencms_delete_team', arguments: { team: 'Shorter Lived', confirm: 'shorter-lived' } } },
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(JSON.parse(replies[1].result.content[0].text)).toMatchObject({ deleted: false, projects: [{ name: 'Shorter Lived Project' }] });
+    expect(JSON.parse(replies[2].result.content[0].text)).toMatchObject({ deleted: true });
+    expect(opencms('teams').out.map((t: { slug: string }) => t.slug)).not.toContain('shorter-lived');
+  });
+
+  it('work as an MCP server for Claude Desktop', async () => {
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'opencms_list_entries', arguments: { project: 'Demo Project', content_type: 'press_release' } } },
+      { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'opencms_export_entry', arguments: { project: 'Demo Project', entry_id: entryId, format: 'docx' } } },
+      { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'opencms_create_entry', arguments: { project: 'Demo Project', content_type: 'press_release', fields: { contacts: [{ name: 'x', email: 'not an email' }] } } } },
+      { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'opencms_import_table', arguments: { project: 'Demo Project', entry_id: planId, field: 'budget', path: tableCsv, append: true } } },
+      { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'opencms_export_table', arguments: { project: 'Demo Project', entry_id: planId, field: 'budget', out_dir: path.join(work, 'mcp-tables') } } },
+      { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'opencms_export_entries', arguments: { project: 'Demo Project', content_type: 'budget_plan', search: 'q4', stage: 'draft', format: 'csv', out_dir: path.join(work, 'mcp-tables') } } },
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(replies.map(m => m.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);   // nothing for the notification
+    expect(replies[0].result).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { name: 'opencms' } });
+    expect(replies[1].result.tools.map((t: { name: string }) => t.name)).toEqual(expect.arrayContaining(['opencms_create_entry', 'opencms_export_entry', 'opencms_extract_document', 'opencms_import_table', 'opencms_export_table', 'opencms_entry_columns', 'opencms_export_entries', 'opencms_api']));
+    expect(JSON.parse(replies[2].result.content[0].text).total).toBe(docLibs ? 2 : 1);
+    expect(JSON.parse(replies[3].result.content[0].text).filename).toMatch(/\.docx$/);
+    expect(replies[4].result.isError).toBe(true);
+    expect(JSON.parse(replies[4].result.content[0].text)).toMatchObject({ status: 400, details: { errors: { 'contacts.0.email': expect.any(String) } } });
+    expect(JSON.parse(replies[5].result.content[0].text)).toMatchObject({ field: 'budget', rows: 4 });
+    expect(JSON.parse(replies[6].result.content[0].text)).toMatchObject({ filename: 'Q4 - Budget.xlsx', rows: 4 });
+    expect((await readFile(path.join(work, 'mcp-tables', 'Q4 - Budget.xlsx'))).subarray(0, 2).toString()).toBe('PK');
+    expect(JSON.parse(replies[7].result.content[0].text)).toMatchObject({ filename: 'Budget plan.csv', entries: 1, columns: ['Title'] });
+    expect(await readFile(path.join(work, 'mcp-tables', 'Budget plan.csv'), 'utf8')).toBe('\uFEFFTitle\r\nQ4\r\n');
+  });
+
+  it('stop working once the token is revoked', async () => {
+    await ui.goto('/account/tokens');
+    await (await ui.byLabel(page, 'Revoke Skills test')).click();
+    await ui.expectText('You have no tokens.');
+    expect(opencms('whoami')).toMatchObject({ code: 1, err: { status: 401 } });
+    expect(consoleErrors).toEqual([]);
+  });
+});

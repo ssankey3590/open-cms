@@ -1,0 +1,15 @@
+# The content model
+
+The **content model** decides what entries look like: which kinds of content there are, which
+fields they have, and how their forms are laid out. It's set up in the **Content model** tab,
+usually by admins ("Manage content types" and "Manage global fields" permissions).
+
+- **Content types** describe a kind of entry. See [Content types](01-content-types.md).
+- **Fields** are the pieces of a content type. See [Fields](02-fields/).
+- **Form steps** split a long form into pages. See [Form steps](03-form-steps.md).
+- **Global fields** are groups of fields you reuse across content types. See
+  [Global fields](04-global-fields.md).
+- **Flexible documents** let writers add pages as they write, from the team's sections. See
+  [Flexible documents](06-flexible-documents.md).
+- **Blueprints** and the **team library** copy ready-made content types between projects. See
+  [Sharing content models](05-sharing/).

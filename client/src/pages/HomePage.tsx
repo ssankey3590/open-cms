@@ -1,0 +1,97 @@
+import { useState, type SubmitEvent } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
+import { TEAM_ROLE_NAMES, isTeamAdmin } from '@opencms/shared';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Chip from '@mui/material/Chip';
+import Link from '@mui/material/Link';
+import List from '@mui/material/List';
+import ListItem from '@mui/material/ListItem';
+import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import { AppShell } from '../components/AppShell';
+import { Card, ErrorText, Loading, Muted } from '../components/ui';
+import { useAuth } from '../contexts/AuthContext';
+import type { Project, Team } from '../types/api';
+import { api, errorMessage } from '../utils/api';
+import { useApi } from '../utils/useApi';
+
+export function HomePage() {
+  const { user } = useAuth();
+  const teams = useApi<Team[]>('/teams');
+
+  return (
+    <AppShell>
+      <Typography variant="h4" component="h1" sx={{ mb: 3 }}>Your teams</Typography>
+
+      <Stack spacing={3}>
+        {teams.loading && <Loading />}
+        <ErrorText>{teams.error}</ErrorText>
+        {teams.data?.length === 0 && (
+          <Muted>You're not on any team yet. Ask an org admin or team admin to add you.</Muted>
+        )}
+        {teams.data?.map(team => <TeamCard key={team.id} team={team} />)}
+        {user?.orgRole === 'org_admin' && <CreateTeam onCreated={teams.reload} />}
+      </Stack>
+    </AppShell>
+  );
+}
+
+function TeamCard({ team }: { team: Team }) {
+  const projects = useApi<Project[]>(`/teams/${team.id}/projects`);
+
+  return (
+    <Card
+      title={<Link component={RouterLink} to={`/teams/${team.id}`} underline="hover" color="inherit">{team.name}</Link>}
+      actions={team.myRole && isTeamAdmin(team.myRole) && <Chip size="small" color="primary" variant="outlined" label={TEAM_ROLE_NAMES[team.myRole]} />}
+    >
+      {team.description && <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>{team.description}</Typography>}
+      {projects.loading && <Loading />}
+      <ErrorText>{projects.error}</ErrorText>
+      {projects.data?.length === 0 && <Muted>No projects you can access.</Muted>}
+      <List disablePadding>
+        {projects.data?.map(p => (
+          <ListItem key={p.id} divider disableGutters sx={{ justifyContent: 'space-between' }}>
+            <Link component={RouterLink} to={`/projects/${p.id}`} underline="hover" color="text.primary" sx={{ fontWeight: 500 }}>{p.name}</Link>
+            {p.myRole ? <Chip size="small" label={p.myRoleName} /> : <Chip size="small" color="primary" variant="outlined" label="Oversight" />}
+          </ListItem>
+        ))}
+      </List>
+    </Card>
+  );
+}
+
+function CreateTeam({ onCreated }: { onCreated: () => void }) {
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function handleSubmit(e: SubmitEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await api('/teams', 'POST', { name, description });
+      setName('');
+      setDescription('');
+      onCreated();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card title="New team">
+      <Box component="form" onSubmit={handleSubmit} sx={{ display: 'grid', gap: 2, alignItems: 'center', gridTemplateColumns: { xs: '1fr', sm: '1fr 2fr auto' } }}>
+        <TextField label="Name" value={name} onChange={e => setName(e.target.value)} required />
+        <TextField label="Description" value={description} onChange={e => setDescription(e.target.value)} />
+        <Button type="submit" variant="contained" disabled={busy || !name.trim()}>Create team</Button>
+      </Box>
+      <Box sx={{ mt: 1 }}><ErrorText>{error}</ErrorText></Box>
+    </Card>
+  );
+}

@@ -1,0 +1,138 @@
+import { useRef, useState, type DragEvent } from 'react';
+import { ASSET_TYPES, acceptedAssetTypes, type AssetKind } from '@opencms/shared';
+import type { Asset, AssetList } from '../../types/api';
+import { errorMessage, formatBytes, uploadFile } from '../../utils/api';
+import { useApi } from '../../utils/useApi';
+import { useDebounced } from '../../utils/useDebounced';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Card from '@mui/material/Card';
+import CardActionArea from '@mui/material/CardActionArea';
+import MenuItem from '@mui/material/MenuItem';
+import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import { ErrorText, Loading, Muted } from '../ui';
+
+const PAGE_SIZE = 48;
+
+// A small preview: the image itself (resized by the server), or the file type.
+export function AssetThumb({ asset, size = 160 }: { asset: Asset; size?: number }) {
+  if (asset.kind === 'image') {
+    return (
+      <Box component="img" src={`${asset.fileUrl}?w=${size * 2}&h=${size * 2}&fit=cover&format=webp`} alt={asset.alt || asset.title} loading="lazy"
+        sx={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }} />
+    );
+  }
+  return (
+    <Box component="span" sx={{ display: 'flex', width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center', bgcolor: 'action.hover', color: 'text.secondary', typography: 'body2', fontWeight: 600, textTransform: 'uppercase' }}>
+      {ASSET_TYPES[asset.contentType]?.ext ?? 'file'}
+    </Box>
+  );
+}
+
+// The project's assets as a grid, with search, a kind filter and uploading (button or
+// drag and drop). `onPick` is called with the asset clicked.
+export function AssetLibrary({ projectId, kind, canUpload, onPick, pickUploaded = false, reloadKey = 0 }: {
+  projectId: string;
+  kind?: AssetKind;                 // only this kind (an "images only" field)
+  canUpload: boolean;
+  onPick: (a: Asset) => void;
+  pickUploaded?: boolean;           // a single file uploaded here is picked at once (a field's picker)
+  reloadKey?: number;               // change it to reload the list
+}) {
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<AssetKind | ''>(kind ?? '');
+  const [offset, setOffset] = useState(0);
+  const [uploading, setUploading] = useState(0);
+  const [error, setError] = useState('');
+  const [dragging, setDragging] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const q = useDebounced(search.trim(), 300);
+
+  const query = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset), ...(q && { q }), ...(filter && { kind: filter }) });
+  const list = useApi<AssetList>(`/projects/${projectId}/assets?${query}&r=${reloadKey}`);
+
+  async function upload(files: FileList | File[]) {
+    setError('');
+    const all = [...files];
+    setUploading(n => n + all.length);
+    const results = await Promise.allSettled(all.map(f => uploadFile<Asset>(`/projects/${projectId}/assets`, f)));
+    setUploading(n => n - all.length);
+    const failed = results.flatMap((r, i) => (r.status === 'rejected' ? [`${all[i]!.name}: ${errorMessage(r.reason)}`] : []));
+    if (failed.length) setError(failed.join(' · '));
+    setOffset(0);
+    list.reload();
+    const done = results.filter((r): r is PromiseFulfilledResult<Asset> => r.status === 'fulfilled').map(r => r.value);
+    if (pickUploaded && done.length === 1 && all.length === 1 && (!kind || done[0]!.kind === kind)) onPick(done[0]!);
+  }
+
+  const onDrop = (e: DragEvent) => {
+    e.preventDefault();
+    setDragging(false);
+    if (canUpload && e.dataTransfer.files.length) void upload(e.dataTransfer.files);
+  };
+
+  const total = list.data?.total ?? 0;
+  return (
+    <Stack
+      spacing={2}
+      onDragOver={e => { if (canUpload) { e.preventDefault(); setDragging(true); } }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={onDrop}
+      // A dashed outline while files are dragged over (the border is always there, so nothing moves).
+      sx={{ border: 2, borderStyle: 'dashed', borderColor: dragging ? 'primary.main' : 'transparent', borderRadius: 1 }}
+    >
+      <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+        <TextField type="search" label="Search files" value={search} onChange={e => { setSearch(e.target.value); setOffset(0); }} />
+        {!kind && (
+          <TextField select label="Show" value={filter} onChange={e => { setFilter(e.target.value as AssetKind | ''); setOffset(0); }} sx={{ minWidth: 140 }}
+            slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+            <MenuItem value="">All files</MenuItem>
+            <MenuItem value="image">Images</MenuItem>
+            <MenuItem value="document">Documents</MenuItem>
+          </TextField>
+        )}
+        {canUpload && (
+          <>
+            <input ref={input} type="file" multiple hidden aria-label="Files to upload" accept={acceptedAssetTypes(kind)}
+              onChange={e => { if (e.target.files?.length) void upload(e.target.files); e.target.value = ''; }} />
+            <Button variant="contained" onClick={() => input.current?.click()} disabled={uploading > 0}>
+              {uploading ? `Uploading ${uploading}…` : 'Upload files'}
+            </Button>
+            <Muted>or drop files here</Muted>
+          </>
+        )}
+      </Stack>
+      <ErrorText>{error || list.error}</ErrorText>
+      {list.loading && !list.data && <Loading />}
+      {list.data?.total === 0 && <Muted>{q || filter ? 'No files match.' : 'No files yet.'}</Muted>}
+
+      <Box component="ul" sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 1.5, listStyle: 'none', m: 0, p: 0 }}>
+        {list.data?.items.map(a => (
+          <li key={a.id}>
+            <Card>
+              <CardActionArea onClick={() => onPick(a)} aria-label={`${a.title}, ${a.filename}`}>
+                <Box component="span" sx={{ display: 'block', height: 112 }}><AssetThumb asset={a} /></Box>
+                <Typography component="span" variant="body2" noWrap sx={{ display: 'block', fontWeight: 500, px: 1, pt: 0.75 }}>{a.title}</Typography>
+                <Typography component="span" variant="caption" color="text.secondary" noWrap sx={{ display: 'block', px: 1, pb: 0.75 }}>
+                  {a.width ? `${a.width}×${a.height} · ` : ''}{formatBytes(a.size)}
+                </Typography>
+              </CardActionArea>
+            </Card>
+          </li>
+        ))}
+      </Box>
+
+      {total > PAGE_SIZE && (
+        <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
+          <Typography variant="body2" color="text.secondary">{offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}</Typography>
+          <Stack direction="row" spacing={1}>
+            <Button variant="outlined" disabled={offset === 0} onClick={() => setOffset(o => Math.max(0, o - PAGE_SIZE))}>Previous</Button>
+            <Button variant="outlined" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(o => o + PAGE_SIZE)}>Next</Button>
+          </Stack>
+        </Stack>
+      )}
+    </Stack>
+  );
+}

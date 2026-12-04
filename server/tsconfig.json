@@ -1,0 +1,24 @@
+{
+  // Type-checking and the editor. Resolves @opencms/shared to its TypeScript source
+  // (the "source" export condition). The emitted build uses tsconfig.build.json.
+  "compilerOptions": {
+    // Environment Settings — Node.js, CommonJS (package.json "type": "commonjs")
+    "module": "nodenext",
+    "target": "es2023",
+    "lib": ["es2023"],
+    "types": ["node"],
+    "customConditions": ["source"],
+    "noEmit": true,
+
+    // Stricter Typechecking Options
+    "noUncheckedIndexedAccess": true,
+
+    // Recommended Options
+    "strict": true,
+    "esModuleInterop": true,
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "skipLibCheck": true
+  },
+  "include": ["src"]
+}

@@ -1,0 +1,56 @@
+# Teams and users
+
+## Users (organization administrators)
+
+**Users** in the top menu lists everyone in the organization. Under **Add a user**, enter the
+person's **Name**, **Email** and a **Temporary password**, choose their **Org role**, and select
+**Create user**. **Deactivate** blocks someone's access immediately; **Reactivate** restores it.
+
+Organization administrators also create teams, and act as an owner of every team. Whoever
+creates a team becomes its first **Team owner** and is listed on its Members tab.
+
+## Team roles
+
+| Team role | Can do |
+|---|---|
+| **Team owner** | Everything a team admin can, plus delete the team and appoint, change or remove other team owners |
+| **Team admin** | Add and remove members and team admins, create projects, oversee all the team's projects, manage the team's sections and library |
+| **Member** | See the team and the projects they've been added to |
+
+Team admins can't make anyone a team owner, or change or remove a team owner: only team owners
+(and organization administrators) can. A team always keeps at least one owner: to step down as
+its last owner, appoint another owner first.
+
+## Deleting a team (team owners)
+
+**Delete team** on a team's **Settings** tab deletes the team **and everything in it**: all its
+projects with their entries, history, content types, global fields, templates, exports, assets,
+environments, delivery tokens, webhooks and audit log, plus the team's sections and library.
+Websites using the projects' delivery tokens stop getting content at once. It can't be undone.
+
+Only team owners (and organization administrators) see the Settings tab. Deleting takes two
+confirmations. The first lists what will be deleted (the projects by name, and how many entries,
+content types, assets and so on). Select **Continue**, then type the team's slug (shown in the
+dialog) and select **Delete team permanently**. The team's members keep their accounts and their other teams.
+
+To keep a content type or section from the team, save it to a file first with the library's
+export (see [The team library](../05-content-model/05-sharing/02-team-library.md)).
+
+## Teams (team admins and owners)
+
+A team's page has these tabs:
+
+- **Projects**: the team's projects. Team admins create new ones under **New project**.
+- **Members**: the team's people and their team roles. Team admins add people by picking them
+  from the organization's users under **Add a member** (type part of a name or email; they join as
+  members), change team roles in the list, and **Remove** people. Removing someone from a team
+  also removes them from its projects. People who aren't in the organization yet need an
+  organization administrator to add them under **Users** first.
+- **Sections**: the pages of flexible documents (see
+  [Flexible documents](../05-content-model/06-flexible-documents.md)).
+- **Library**: the team library (see
+  [The team library](../05-content-model/05-sharing/02-team-library.md)).
+- **Settings** (team owners only): deleting the team (see above).
+
+Being on a team doesn't open its projects: people also need to be added to each project, except
+team admins and owners, who oversee them all.

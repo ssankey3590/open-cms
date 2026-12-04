@@ -1,0 +1,45 @@
+// Database documents → API responses: string ids, no password hashes, no internal counters.
+import { DEFAULT_PREFERENCES, type UserPreferences } from '@opencms/shared';
+import type { ProjectDoc, TeamDoc, UserDoc } from '../db/schema';
+import { projectLocales } from './locales';
+
+export function userDto(u: Pick<UserDoc, '_id' | 'email' | 'name' | 'orgRole'>) {
+  return { id: u._id.toHexString(), email: u.email, name: u.name, orgRole: u.orgRole };
+}
+
+// The signed-in person, with their own settings (not shown to anyone else).
+export function currentUserDto(u: Pick<UserDoc, '_id' | 'email' | 'name' | 'orgRole' | 'preferences'>) {
+  return { ...userDto(u), preferences: preferencesDto(u.preferences) };
+}
+
+export function preferencesDto(p: UserDoc['preferences']): UserPreferences {
+  return { ...DEFAULT_PREFERENCES, ...p };
+}
+
+// The org admin's user list also shows account status.
+export function adminUserDto(u: UserDoc) {
+  return { ...userDto(u), isActive: u.isActive, createdAt: u.createdAt };
+}
+
+export function teamDto(t: TeamDoc) {
+  return {
+    id: t._id.toHexString(),
+    name: t.name,
+    slug: t.slug,
+    description: t.description,
+    createdAt: t.createdAt,
+  };
+}
+
+export function projectDto(p: ProjectDoc) {
+  return {
+    id: p._id.toHexString(),
+    teamId: p.teamId.toHexString(),
+    name: p.name,
+    slug: p.slug,
+    description: p.description,
+    ...projectLocales(p),
+    createdAt: p.createdAt,
+    updatedAt: p.updatedAt,
+  };
+}

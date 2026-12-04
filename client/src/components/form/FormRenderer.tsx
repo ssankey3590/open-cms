@@ -1,0 +1,367 @@
+// Renders a form for any (resolved) schema: one control per field type, lists for
+// `multiple` fields, nested fieldsets for groups. Values follow the shape that
+// @opencms/shared's initialValues() and buildEntryValidator() use; errors are keyed
+// by dotted path ('contacts.0.email', see entryErrors()).
+import { BLOCK_KEY, initialBlock, initialItem, initialValues, isMarkdownField, markdownBlocks, type EntryValues, type FieldDef } from '@opencms/shared';
+import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
+import FormControlLabel from '@mui/material/FormControlLabel';
+import FormGroup from '@mui/material/FormGroup';
+import FormLabel from '@mui/material/FormLabel';
+import IconButton from '@mui/material/IconButton';
+import MenuItem from '@mui/material/MenuItem';
+import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
+import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
+import CloseIcon from '@mui/icons-material/Close';
+import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
+import { placeAfter } from '../../utils/reorder';
+import { dragRowSx, useDragReorder } from '../../utils/useDragReorder';
+import { AssetInput } from './AssetInput';
+import { DiagramInput } from './DiagramInput';
+import { ReferenceInput } from './ReferenceInput';
+import { RichTextView } from './RichTextView';
+import { TableInput } from './TableInput';
+
+// The rich text editor is a separate chunk, loaded when a form has a rich text field.
+const RichTextEditor = lazy(() => import('./RichTextEditor'));
+
+interface Props {
+  fields: FieldDef[];          // global fields already resolved (resolveSchema)
+  values: EntryValues;
+  onChange: (values: EntryValues) => void;
+  errors?: Record<string, string>;
+  disabled?: boolean;
+  pathPrefix?: string;
+}
+
+export function FormRenderer({ fields, values, onChange, errors = {}, disabled, pathPrefix = '' }: Props) {
+  return (
+    <Stack spacing={2.5}>
+      {fields.map((f, i) => {
+        const path = pathPrefix ? `${pathPrefix}.${f.uid}` : f.uid;
+        const value = f.uid in values ? values[f.uid] : initialValues([f])[f.uid];
+        return (
+          <FieldControl
+            key={`${i}:${f.uid}`}   // uids can briefly collide while a schema is being edited
+            field={f}
+            path={path}
+            value={value}
+            onChange={v => onChange({ ...values, [f.uid]: v })}
+            errors={errors}
+            disabled={disabled}
+          />
+        );
+      })}
+    </Stack>
+  );
+}
+
+interface ControlProps {
+  field: FieldDef;
+  path: string;
+  value: unknown;
+  onChange: (value: unknown) => void;
+  errors: Record<string, string>;
+  disabled?: boolean;
+}
+
+const inputId = (path: string) => `field-${path.replace(/\./g, '-')}`;
+
+// A group's fields (or a list item that's a group) sit in a box of their own.
+const groupBox = { border: 1, borderColor: 'divider', borderRadius: 1, p: 2 } as const;
+
+function FieldControl(props: ControlProps) {
+  const { field, path, errors } = props;
+  const error = errors[path];
+  const isFieldset = field.type === 'group' || field.type === 'blocks' || field.type === 'rich_text' || field.type === 'asset' || field.type === 'table' || field.type === 'diagram' || (field.multiple && field.type !== 'reference') || field.type === 'boolean';
+
+  return (
+    <Stack spacing={0.75}>
+      {field.type !== 'boolean' && (
+        <Label htmlFor={isFieldset ? undefined : inputId(path)} field={field} />
+      )}
+      {field.type === 'rich_text' ? (
+        <Suspense fallback={<Typography variant="body2" color="text.secondary">Loading the editor…</Typography>}>
+          <RichTextEditor value={props.value} onChange={props.onChange} label={field.displayName} disabled={props.disabled} invalid={!!error} />
+        </Suspense>
+      ) : field.type === 'blocks' ? (
+        <BlocksControl {...props} />
+      ) : field.type === 'table' ? (
+        <TableInput field={field} path={path} value={props.value} onChange={props.onChange} errors={errors} disabled={props.disabled} />
+      ) : field.type === 'diagram' ? (
+        <DiagramInput field={field} value={props.value} onChange={props.onChange} disabled={props.disabled} />
+      ) : field.type === 'asset' ? (
+        <AssetInput field={field} value={props.value} onChange={props.onChange} disabled={props.disabled} />
+      ) : field.type === 'reference' ? (
+        <ReferenceInput field={field} value={props.value} onChange={props.onChange} disabled={props.disabled} id={inputId(path)} invalid={!!error} />
+      ) : field.multiple ? (
+        field.type === 'select' ? <MultiSelect {...props} /> : <ListControl {...props} />
+      ) : field.type === 'group' ? (
+        <Box sx={groupBox}>
+          <FormRenderer
+            fields={field.fields}
+            values={asObject(props.value)}
+            onChange={props.onChange}
+            errors={errors}
+            disabled={props.disabled}
+            pathPrefix={path}
+          />
+        </Box>
+      ) : (
+        <ScalarInput {...props} id={inputId(path)} invalid={!!error} />
+      )}
+      {field.helpText && <Typography variant="caption" color="text.secondary">{field.helpText}</Typography>}
+      {error && <Typography role="alert" variant="caption" color="error">{error}</Typography>}
+    </Stack>
+  );
+}
+
+// The label's id names a select's combobox (MUI's Select points `htmlFor`'s id at a hidden input).
+function Label({ field, htmlFor }: { field: FieldDef; htmlFor?: string }) {
+  const sx = { fontWeight: 500, color: 'text.primary' } as const;
+  return htmlFor
+    ? <FormLabel htmlFor={htmlFor} id={`${htmlFor}-label`} required={field.required} sx={sx}>{field.displayName}</FormLabel>
+    : <FormLabel component="span" required={field.required} sx={sx}>{field.displayName}</FormLabel>;
+}
+
+// A Markdown field's input, with a box to show it formatted below as it's typed: what
+// documents print (markdownBlocks). Other fields' inputs as they are.
+function WithMarkdownPreview({ field, value, children }: { field: FieldDef; value: unknown; children: ReactNode }) {
+  const [preview, setPreview] = useState(false);
+  const text = asString(value);
+  const blocks = useMemo(() => (preview ? markdownBlocks(text, { inline: field.type === 'text' }) : []), [preview, text, field.type]);
+  if (!isMarkdownField(field)) return children;
+  return (
+    <Stack spacing={0.5}>
+      {children}
+      <FormControlLabel
+        label="Preview Markdown"
+        control={<Checkbox size="small" checked={preview} onChange={e => setPreview(e.target.checked)}
+          slotProps={{ input: { 'aria-label': `Preview Markdown for ${field.displayName}` } }} />}
+        sx={{ alignSelf: 'flex-start', '& .MuiFormControlLabel-label': { typography: 'body2' } }}
+      />
+      {preview && <RichTextView blocks={blocks} label={`${field.displayName} preview`} />}
+    </Stack>
+  );
+}
+
+// `label` names an input that has no <label> of its own (a list item).
+function ScalarInput({ field, value, onChange, disabled, id, invalid, label }: ControlProps & { id: string; invalid: boolean; label?: string }) {
+  const common = { id, disabled, error: invalid, fullWidth: true };
+  const htmlInput = { 'aria-label': label };
+  switch (field.type) {
+    case 'text':
+      return (
+        <WithMarkdownPreview field={field} value={value}>
+          <TextField
+            {...common}
+            type={field.options?.format === 'email' ? 'email' : field.options?.format === 'url' ? 'url' : 'text'}
+            slotProps={{ htmlInput: { ...htmlInput, maxLength: field.options?.maxLength } }}
+            value={asString(value)}
+            onChange={e => onChange(e.target.value)}
+          />
+        </WithMarkdownPreview>
+      );
+    case 'multiline':
+      return (
+        <WithMarkdownPreview field={field} value={value}>
+          <TextField {...common} multiline minRows={4} slotProps={{ htmlInput: { ...htmlInput, maxLength: field.options?.maxLength } }} value={asString(value)} onChange={e => onChange(e.target.value)} />
+        </WithMarkdownPreview>
+      );
+    case 'number':
+      return (
+        <TextField
+          {...common}
+          type="number"
+          slotProps={{ htmlInput: { ...htmlInput, step: field.options?.integer ? 1 : 'any', min: field.options?.min, max: field.options?.max } }}
+          value={typeof value === 'number' ? value : ''}
+          onChange={e => onChange(e.target.value === '' ? null : Number(e.target.value))}
+        />
+      );
+    case 'date':
+      return (
+        <TextField {...common} type="date" slotProps={{ htmlInput: { ...htmlInput, min: field.options?.min, max: field.options?.max } }} value={asString(value)} onChange={e => onChange(e.target.value)} />
+      );
+    case 'select':
+      return (
+        <TextField {...common} select value={asString(value)} onChange={e => onChange(e.target.value)}
+          slotProps={{ htmlInput, select: { displayEmpty: true, labelId: label ? undefined : `${id}-label` } }}>
+          <MenuItem value="">—</MenuItem>
+          {field.options.choices.map(c => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+        </TextField>
+      );
+    case 'boolean':
+      return (
+        <FormControlLabel
+          label={field.displayName}
+          disabled={disabled}
+          control={<Checkbox id={id} size="small" checked={value === true} onChange={e => onChange(e.target.checked)} />}
+          sx={{ '& .MuiFormControlLabel-label': { fontWeight: 500 } }}
+        />
+      );
+    default:
+      return null;
+  }
+}
+
+function MultiSelect({ field, value, onChange, disabled }: ControlProps) {
+  if (field.type !== 'select') return null;
+  const selected = asArray(value).map(String);
+  return (
+    <FormGroup row role="group" aria-label={field.displayName} sx={{ columnGap: 2 }}>
+      {field.options.choices.map(c => (
+        <FormControlLabel
+          key={c.value}
+          label={c.label}
+          disabled={disabled}
+          control={
+            <Checkbox
+              size="small"
+              checked={selected.includes(c.value)}
+              onChange={e => onChange(e.target.checked ? [...selected, c.value] : selected.filter(v => v !== c.value))}
+            />
+          }
+        />
+      ))}
+    </FormGroup>
+  );
+}
+
+// Keys for a list's items (values, groups or blocks) that move with their item when it
+// moves, so its controls go with it (a rich text editor reads its value only when it
+// mounts). Items added or removed from outside (another tab's save) fall back to keys
+// by position, and those items remount.
+let nextItemKey = 0;
+const newItemKey = () => `k${nextItemKey++}`;
+
+function useItemKeys(count: number): [string[], (keys: string[]) => void] {
+  const [keys, setKeys] = useState<string[]>(() => Array.from({ length: count }, newItemKey));
+  return [keys.length === count ? keys : Array.from({ length: count }, (_, i) => `i${i}`), setKeys];
+}
+
+// A `multiple` field: a list of values (or of groups) with add / remove / reorder.
+// Items are dragged by the grip on their left, or moved with the arrows.
+function ListControl({ field, path, value, onChange, errors, disabled }: ControlProps) {
+  const items = asArray(value);
+  const [rowKeys, setKeys] = useItemKeys(items.length);
+  const change = (next: unknown[], nextKeys: string[]) => { setKeys(nextKeys); onChange(next); };
+  const set = (i: number, v: unknown) => onChange(items.map((x, j) => (j === i ? v : x)));
+  const place = (i: number, after: number) => {
+    const placed = placeAfter(items, i, after);
+    if (placed.index !== i) change(placed.list, placeAfter(rowKeys, i, after).list);
+  };
+  const drag = useDragReorder(([i], after) => place(i!, after), !disabled);
+  const single: FieldDef = { ...field, multiple: false, required: false, helpText: undefined };
+
+  return (
+    <Stack spacing={1} role="group" aria-label={field.displayName}>
+      {items.map((item, i) => {
+        const itemPath = `${path}.${i}`;
+        const itemError = errors[itemPath];
+        return (
+          <Stack key={rowKeys[i]} direction="row" spacing={1} data-drag-row {...drag.targetProps([i])}
+            sx={{ ...dragRowSx(drag.dropSide([i]), drag.isDragged([i]), 5), alignItems: 'flex-start' }}>
+            {!disabled && (
+              <Box component="span" {...drag.handleProps([i])} aria-hidden title="Drag to move"
+                sx={{ display: 'inline-flex', alignSelf: 'center', color: 'text.disabled', cursor: 'grab' }}>
+                <DragIndicatorIcon fontSize="small" />
+              </Box>
+            )}
+            <Stack spacing={0.5} sx={{ flex: 1, minWidth: 0 }}>
+              {field.type === 'group' ? (
+                <Box sx={groupBox}>
+                  <FormRenderer fields={field.fields} values={asObject(item)} onChange={v => set(i, v)} errors={errors} disabled={disabled} pathPrefix={itemPath} />
+                </Box>
+              ) : (
+                <ScalarInput field={single} path={itemPath} value={item} onChange={v => set(i, v)} errors={errors} disabled={disabled} id={inputId(itemPath)} invalid={!!itemError} label={`${field.displayName} ${i + 1}`} />
+              )}
+              {itemError && <Typography role="alert" variant="caption" color="error">{itemError}</Typography>}
+            </Stack>
+            {!disabled && (
+              <Stack direction="row">
+                <IconButton size="small" aria-label={`Move item ${i + 1} up`} title="Move up" disabled={i === 0} onClick={() => place(i, i - 2)}><ArrowUpwardIcon fontSize="small" /></IconButton>
+                <IconButton size="small" aria-label={`Move item ${i + 1} down`} title="Move down" disabled={i === items.length - 1} onClick={() => place(i, i + 1)}><ArrowDownwardIcon fontSize="small" /></IconButton>
+                <IconButton size="small" color="error" aria-label={`Remove item ${i + 1}`} title="Remove"
+                  onClick={() => change(items.filter((_, j) => j !== i), rowKeys.filter((_, j) => j !== i))}><CloseIcon fontSize="small" /></IconButton>
+              </Stack>
+            )}
+          </Stack>
+        );
+      })}
+      {!disabled && (
+        <Box>
+          <Button variant="outlined" onClick={() => change([...items, initialItem(field)], [...rowKeys, newItemKey()])}>
+            + Add {field.type === 'group' ? field.displayName.toLowerCase() : 'item'}
+          </Button>
+        </Box>
+      )}
+    </Stack>
+  );
+}
+
+// A modular blocks field: a list of blocks, each with the fields of its block type.
+// Blocks are dragged by their header, or moved with its arrows.
+function BlocksControl({ field, path, value, onChange, errors, disabled }: ControlProps) {
+  const items = asArray(value).map(asObject);
+  const [rowKeys, setKeys] = useItemKeys(items.length);
+  const change = (next: EntryValues[], nextKeys: string[]) => { setKeys(nextKeys); onChange(next); };
+  const place = (i: number, after: number) => {
+    const placed = placeAfter(items, i, after);
+    if (placed.index !== i) change(placed.list, placeAfter(rowKeys, i, after).list);
+  };
+  const drag = useDragReorder(([i], after) => place(i!, after), !disabled);
+  if (field.type !== 'blocks') return null;
+  const set = (i: number, v: EntryValues) => onChange(items.map((x, j) => (j === i ? { ...v, [BLOCK_KEY]: x[BLOCK_KEY] } : x)));
+
+  return (
+    <Stack spacing={1.5} role="group" aria-label={field.displayName}>
+      {items.map((item, i) => {
+        const def = field.blocks.find(b => b.uid === item[BLOCK_KEY]);
+        const name = def?.displayName ?? `Unknown block "${String(item[BLOCK_KEY])}"`;
+        const itemError = errors[`${path}.${i}`];
+        return (
+          <Box component="section" key={rowKeys[i]} aria-label={`${name} ${i + 1}`} {...drag.targetProps([i])}
+            sx={{ ...dragRowSx(drag.dropSide([i]), drag.isDragged([i]), 7), border: 1, borderColor: 'divider', borderRadius: 1 }}>
+            <Stack component="header" direction="row" spacing={1} {...drag.handleProps([i])}
+              sx={{ alignItems: 'center', justifyContent: 'space-between', borderBottom: 1, borderColor: 'divider', bgcolor: 'action.hover', px: 1.5, py: 0.5, ...(!disabled && { cursor: 'grab' }) }}>
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center', minWidth: 0 }}>
+                {!disabled && <DragIndicatorIcon fontSize="small" aria-hidden sx={{ color: 'text.disabled' }} />}
+                <Typography variant="body2" sx={{ fontWeight: 500 }}>{name}</Typography>
+              </Stack>
+              {!disabled && (
+                <Stack direction="row" sx={{ cursor: 'auto' }}>
+                  <IconButton size="small" aria-label={`Move ${name} ${i + 1} up`} title="Move up" disabled={i === 0} onClick={() => place(i, i - 2)}><ArrowUpwardIcon fontSize="small" /></IconButton>
+                  <IconButton size="small" aria-label={`Move ${name} ${i + 1} down`} title="Move down" disabled={i === items.length - 1} onClick={() => place(i, i + 1)}><ArrowDownwardIcon fontSize="small" /></IconButton>
+                  <IconButton size="small" color="error" aria-label={`Remove ${name} ${i + 1}`} title="Remove"
+                    onClick={() => change(items.filter((_, j) => j !== i), rowKeys.filter((_, j) => j !== i))}><CloseIcon fontSize="small" /></IconButton>
+                </Stack>
+              )}
+            </Stack>
+            <Box sx={{ p: 2 }}>
+              {def
+                ? <FormRenderer fields={def.fields} values={item} onChange={v => set(i, v)} errors={errors} disabled={disabled} pathPrefix={`${path}.${i}`} />
+                : <Typography variant="body2" color="text.secondary">This block type was removed from the content type. Its values are kept, but remove the block before submitting or publishing.</Typography>}
+              {itemError && <Typography role="alert" variant="caption" color="error" component="p" sx={{ mt: 1 }}>{itemError}</Typography>}
+            </Box>
+          </Box>
+        );
+      })}
+      {!disabled && (
+        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+          {field.blocks.map(b => (
+            <Button key={b.uid} variant="outlined" onClick={() => change([...items, initialBlock(field, b.uid)], [...rowKeys, newItemKey()])}>+ {b.displayName}</Button>
+          ))}
+        </Stack>
+      )}
+    </Stack>
+  );
+}
+
+const asString = (v: unknown) => (typeof v === 'string' ? v : '');
+const asArray = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const asObject = (v: unknown): EntryValues => (v && typeof v === 'object' && !Array.isArray(v) ? (v as EntryValues) : {});

@@ -1,0 +1,48 @@
+# Builds the app image on every pipeline (so MRs prove the Dockerfile still
+# builds) and pushes it only from the default branch and version tags.
+#
+# The shared runner mounts the host's /var/run/docker.sock into job containers
+# (staging-server phase 09), so `docker` here talks to the host daemon — no
+# Docker-in-Docker service needed, and the host keeps the layer cache between runs.
+
+package:
+  stage: build
+  image: docker:27
+  # Runs only after every non-advisory job in `test` passes. SAST and secret
+  # detection report findings without failing, so they don't block this.
+  needs:
+    - lint
+    - typecheck
+    - test
+    - bdd
+    - e2e
+  variables:
+    PUSH: "false"
+  rules:
+    # The scheduled draw.io update pipeline runs on the default branch but builds nothing.
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_COMMIT_TAG'
+      variables:
+        PUSH: "true"
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      variables:
+        PUSH: "true"
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  before_script:
+    - apk add --no-cache git
+    # The runner checks out as a different user than the repo owner.
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - |
+      if [ "$PUSH" = "true" ]; then
+        echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+      fi
+  script:
+    - sh .build/package.sh
+  after_script:
+    - docker logout "$CI_REGISTRY" || true
+  artifacts:
+    # APP_VERSION and IMAGE_TAG for a future deploy job (`needs: [package]`).
+    reports:
+      dotenv: build.env
+    expire_in: 30 days

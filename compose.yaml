@@ -1,0 +1,207 @@
+# OpenCMS stack — the same file runs on local machines and on the
+# construct / staging / prod servers, with `docker compose` (on Windows, from WSL).
+#
+#   Servers:     docker compose pull && docker compose up -d --no-build
+#   Local dev:   docker compose -f compose.yaml -f compose.dev.yaml up -d [--build]
+#
+# No ports are published here. Nginx reaches the app over proxy-network as
+# http://opencms:3001; everything else talks over the private opencms-network.
+# compose.dev.yaml adds loopback-only ports for local development.
+#
+# Prerequisites: `docker network create proxy-network` (once per host) and the
+# secret files under ./secrets/ — see scripts/init-secrets.sh and README.
+
+name: opencms
+
+services:
+  mongo:
+    image: docker.io/library/mongo:8.0
+    container_name: opencms-mongo
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    # The image drops to the mongodb user (uid 999) before reading *_FILE secrets, and
+    # mongod needs the replica-set keyfile owned by that user with mode 400. Bind-mounted
+    # secrets keep the host's owner and mode, so copy them (as root) first.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        install -d -m 700 -o mongodb -g mongodb /run/mongo-secrets
+        install -m 400 -o mongodb -g mongodb /run/secrets/opencms_mongo_keyfile /run/mongo-secrets/keyfile
+        install -m 400 -o mongodb -g mongodb /run/secrets/opencms_mongo_root_password /run/mongo-secrets/root_password
+        exec docker-entrypoint.sh "$$@"
+      - --
+    # Single-node replica set: transactions (and later change streams) need one.
+    # mongo-setup below initiates it and creates the app's database user.
+    command: ["mongod", "--replSet", "rs0", "--keyFile", "/run/mongo-secrets/keyfile", "--bind_ip_all"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD_FILE: /run/mongo-secrets/root_password
+    secrets:
+      - opencms_mongo_root_password
+      - opencms_mongo_keyfile
+    volumes:
+      - mongo_data:/data/db
+      - mongo_config:/data/configdb
+    networks:
+      - opencms-network
+    # ping needs no authentication and works before the replica set is initiated.
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+    # Slow queries, connections, replication state — modest volume.
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  # One-shot, idempotent: initiates the replica set and creates the app's user
+  # (readWrite + dbAdmin on the opencms database only). Runs on every `up`; exits 0.
+  mongo-setup:
+    image: docker.io/library/mongo:8.0
+    container_name: opencms-mongo-setup
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      mongo:
+        condition: service_healthy
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        ROOT_URI="mongodb://root:$$(cat /run/secrets/opencms_mongo_root_password)@mongo:27017/admin?directConnection=true"
+        # The first start runs a temporary localhost-only mongod while it creates the root user.
+        for i in $$(seq 1 30); do
+          mongosh "$$ROOT_URI" --quiet --eval 'db.adminCommand("ping")' > /dev/null 2>&1 && break
+          sleep 2
+        done
+        mongosh "$$ROOT_URI" --quiet --eval '
+          try { rs.status(); } catch (e) {
+            if (e.codeName !== "NotYetInitialized") throw e;
+            rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "mongo:27017" }] });
+            print("replica set initiated");
+          }
+          while (!db.hello().isWritablePrimary) sleep(500);
+          const pwd = require("fs").readFileSync("/run/secrets/opencms_mongo_app_password", "utf8");
+          if (!db.getUser("opencms")) {
+            db.createUser({ user: "opencms", pwd, roles: [{ role: "readWrite", db: "opencms" }, { role: "dbAdmin", db: "opencms" }] });
+            print("app user created");
+          }
+          print("mongo ready");
+        '
+    secrets:
+      - opencms_mongo_root_password
+      - opencms_mongo_app_password
+    networks:
+      - opencms-network
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "1"
+
+  garage:
+    image: docker.io/dxflrs/garage:v1.0.1
+    container_name: opencms-garage
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: /garage server
+    environment:
+      GARAGE_CONFIG_FILE: /etc/garage.toml
+    volumes:
+      - ./garage.toml:/etc/garage.toml:ro
+      - garage_meta:/var/lib/garage/meta
+      - garage_data:/var/lib/garage/data
+    networks:
+      - opencms-network
+    # No healthcheck: the Garage image is distroless (no shell/curl to probe with).
+    # Logs one line per S3 request — only exports/downloads, so modest volume.
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  opencms:
+    image: ${OPENCMS_IMAGE:-localhost/opencms:local}
+    build: .
+    container_name: opencms
+    restart: unless-stopped
+    init: true   # reaps Chromium child processes spawned by Puppeteer
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      mongo-setup:
+        condition: service_completed_successfully
+      garage:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      GARAGE_ENDPOINT: http://garage:3900
+      GARAGE_REGION: garage
+      GARAGE_BUCKET: opencms-files
+      # *_FILE values are read into the matching variable by the image entrypoint.
+      MONGODB_URI_FILE: /run/secrets/opencms_mongodb_uri
+      JWT_SECRET_FILE: /run/secrets/opencms_jwt_secret
+      GARAGE_ACCESS_KEY_ID_FILE: /run/secrets/opencms_garage_access_key_id
+      GARAGE_SECRET_ACCESS_KEY_FILE: /run/secrets/opencms_garage_secret_access_key
+    secrets:
+      - opencms_mongodb_uri
+      - opencms_jwt_secret
+      - opencms_garage_access_key_id
+      - opencms_garage_secret_access_key
+    networks:
+      - proxy-network
+      - opencms-network
+    # The same check as the Dockerfile's HEALTHCHECK; this one takes precedence.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3001/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    # Request errors, migrations and Chromium output — the main log source.
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+volumes:
+  mongo_data:
+  mongo_config:
+  garage_meta:
+  garage_data:
+
+networks:
+  proxy-network:
+    external: true
+  opencms-network:
+    driver: bridge
+
+# Files are created by scripts/init-secrets.sh and scripts/init-garage.sh
+secrets:
+  opencms_mongo_root_password:
+    file: ./secrets/opencms_mongo_root_password.txt
+  opencms_mongo_app_password:
+    file: ./secrets/opencms_mongo_app_password.txt
+  opencms_mongo_keyfile:
+    file: ./secrets/opencms_mongo_keyfile.txt
+  opencms_mongodb_uri:
+    file: ./secrets/opencms_mongodb_uri.txt
+  opencms_jwt_secret:
+    file: ./secrets/opencms_jwt_secret.txt
+  opencms_garage_access_key_id:
+    file: ./secrets/opencms_garage_access_key_id.txt
+  opencms_garage_secret_access_key:
+    file: ./secrets/opencms_garage_secret_access_key.txt

@@ -1,0 +1,53 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+
+# Environment variables
+.env
+.env.*.local
+
+# TypeScript
+*.tsbuildinfo
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Test coverage
+coverage/
+
+# mongodb-memory-server binaries (CI cache)
+.cache/
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Vite
+*.local
+
+# Editor
+.vscode/*
+!.vscode/extensions.json
+
+# Docker secrets (see scripts/init-secrets.sh)
+secrets/
+
+# CI outputs (.build/package.sh, .build/test.sh)
+build.env
+junit.xml
+
+# Local Files
+.local/*
+# Python
+__pycache__/
+*.pyc
+# draw.io webapp copied out of the pinned image (scripts/drawio.sh; CI's drawio-files job)
+/drawio/
+/drawio.tmp.*/

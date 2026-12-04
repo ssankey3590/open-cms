@@ -1,0 +1,12 @@
+{
+  // Emits dist/. Resolves @opencms/shared to its compiled dist/ (build it first),
+  // which is also what `node dist/index.js` loads at runtime.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "customConditions": [],
+    "noEmit": false,
+    "rootDir": "./src",
+    "outDir": "./dist",
+    "sourceMap": true
+  }
+}

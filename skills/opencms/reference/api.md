@@ -1,0 +1,109 @@
+# API reference
+
+All paths are under `/api` and need `Authorization: Bearer gpat_…` (opencms.py adds both).
+`P` = `/projects/:projectId`. Bodies are JSON unless noted. Errors: `{ "error", "details"? }`.
+Ids in paths are 24-hex strings; an unknown id or no access gives 404.
+
+## You, teams and projects
+
+| | |
+|---|---|
+| `GET /auth/me` | the token's owner |
+| `GET /teams` · `POST /teams {name, slug?, description?, ownerId?}` (org admins) | teams (the first team owner defaults to you) |
+| `GET /teams/:t` · `PATCH /teams/:t {name?, description?}` | a team |
+| `GET /teams/:t/deletion` · `DELETE /teams/:t {confirm: <team slug>}` (team owners) | what deleting the team would delete (`projects`, counts of `entries`, `contentTypes`, `assets`…); deleting it with all its projects, content and files (400 `confirmation_required` without the right slug; can't be undone) |
+| `GET /teams/:t/members` · `POST /teams/:t/members {userId, teamRole?}` · `PATCH …/members/:userId {teamRole}` · `DELETE …/members/:userId` | team members; `teamRole` is `team_owner`, `team_admin` or `member` (changes: team admins and owners; only owners give, change or remove `team_owner`; find the userId with `/users/directory` or `/users/lookup`) |
+| `GET /teams/:t/projects` · `POST /teams/:t/projects {name, slug?, description?, ownerId?}` | projects (creating: team admins; the owner defaults to you) |
+| `GET /users` · `POST /users {name, email, password, orgRole?}` · `PATCH /users/:id {name?, orgRole?, isActive?}` | people (org admins) |
+| `GET /users/directory` · `GET /users/lookup?email=` | the organization's active users / find one by email (org admins, team admins and owners) |
+
+## A project
+
+| | |
+|---|---|
+| `GET P` · `PATCH P {name?, description?}` | the project |
+| `GET P/deletion` · `DELETE P {confirm: <project slug>}` (owners: `project.delete`) | what deleting the project would delete (counts of `entries`, `contentTypes`, `assets`, `environments`…); deleting it with all its content and files (400 `confirmation_required` without the right slug; can't be undone) |
+| `GET P/me` | your role and permissions here |
+| `GET P/members` · `POST P/members {userId, role}` · `PATCH P/members/:userId {role}` · `DELETE P/members/:userId` | members |
+| `GET P/roles` · `PUT P/roles/:role {permissions, contentTypes?, permissionsVersion}` · `POST P/roles {name, from, permissionsVersion}` · `PATCH P/roles/:role {name, permissionsVersion}` · `DELETE P/roles/:role?permissionsVersion=` | roles (changes: owners). `permissions` is the role's whole set of permission keys (the owner role's `effective` lists them all; never the owner-only `roles.manage` and `project.delete`, and the owner role can't change); `contentTypes` the content type uids its entry permissions apply to (`null`: all; `[]`: none, entries read only). Custom roles are `custom:…` keys; `DELETE` is 409 `role_in_use` while members hold one. A stale `permissionsVersion`: 409 `stale_version` |
+| `PUT P/locales {locales: [{code, name, fallback?}]}` | languages (`settings.manage`): the whole list, read from `GET P` (`locales`, `defaultLocale`). The default language stays and can't fall back; a removed language's translations are deleted from every entry, published ones too; 400 `invalid_locales` (codes like `fr-fr`, fallbacks in the list, no loops) |
+| `GET P/audit?limit=` | audit log |
+| `GET P/types` | TypeScript types for the Delivery API (text) |
+
+## Content model
+
+| | |
+|---|---|
+| `GET P/content-types` · `POST P/content-types {title, uid?, description?, titleField?, schema?, formLayout?}` | content types |
+| `GET P/content-types/:uid` · `PUT … {title, description, titleField, schema, formLayout?, version, acknowledgeBreakingChanges?, moves?: [{from: [uids], to: [uids]}]}` · `DELETE` | one content type; `moves`: fields the save moves, whose values move along (400 `invalid_moves`) |
+| `GET P/content-types/:uid/versions` | its history |
+| `GET P/global-fields` · `POST {title, uid?, description?, schema}` · `GET`/`PUT {title, description, schema, version, acknowledgeBreakingChanges?, moves?}`/`DELETE P/global-fields/:uid` | global fields; `moves` as for content types, made wherever it's used |
+| `GET P/blueprints` · `POST P/blueprints/:id` | blueprints (built-in `boss`, and the team library) |
+| `POST P/library {kind: "content_type" \| "global_field", uid}` | save to the team library (team admins) |
+| `GET /teams/:t/library` · `GET …/library/export[?ids=&sections=]` · `POST …/library/import[/preview][?acknowledgeBreakingChanges=true]` (file as text body) · `DELETE …/library/:id` | the team library and its sections, to and from files (`ids`: library items; `sections`: section uids; neither: everything) |
+| `GET /teams/:t/sections` · `POST {title, uid?, description?, titleField?, fields?, acknowledgeBreakingChanges?}` | the team's sections (pages of flexible documents); changes by team admins |
+| `GET /teams/:t/sections/:uid` (team admins also get `usedBy`) · `PUT {title, description, titleField, fields, version, acknowledgeBreakingChanges?, moves?}` · `DELETE …?acknowledgeBreakingChanges=true` | one section; changes update every flexible content type of the team; `moves` as for content types, made in its pages |
+| `GET P/sections` | the team's sections as the block types a `library` blocks field gets |
+| `POST P/entries/:id/content-type {title, uid?, description?, copyEntry? (default true)}` | a fixed content type shaped like a flexible entry (one group and form step per page), and a draft copy of the entry; → `{contentType, entry: {id, title} \| null, skippedPages}` |
+
+409s: `breaking_changes` (resend with `acknowledgeBreakingChanges: true` once the user agrees),
+a stale `version`, `has_entries`, `referenced`. A section change that would make a flexible content
+type invalid (e.g. over the field limit) is a 400 `invalid_sections`.
+
+## Entries
+
+| | |
+|---|---|
+| `GET P/entries?contentType=&stage=&q=&mine=&limit=&offset=` | `{items, total}` (`limit` 1–1000, default 25) |
+| `POST P/entries {contentType, fields}` | a draft |
+| `GET P/entries/:id` | the entry: `fields`, `version`, `workflowStage`, `actions`, `contentType` (schema) |
+| `PUT P/entries/:id {fields, version}` · `DELETE` | save / delete |
+| `PUT P/entries/:id/translations/:locale {fields, version}` · `DELETE …?version=` | a translation |
+| `POST P/entries/:id/workflow {to: "in_review" \| "approved" \| "draft", version, comment?}` | stage |
+| `POST P/entries/:id/publish {environments, version}` · `POST …/unpublish {environments}` | publishing |
+| `GET P/entries/:id/versions` · `GET …/versions/:n` | history |
+| `GET P/entries/spreadsheet-columns?contentType=` | `{contentType, columns: [{key, label}], tree}`: what its entries can be exported with. Keys are uid paths (`contacts.email`; a block's fields include the block type: `pages.quote.author`) or the entry's details (`$id`, `$stage`, `$publishedIn`, `$updatedAt`); files, tables and diagrams have none |
+| `POST P/entries/spreadsheet {contentType, entryIds?, columns?, format?: "xlsx" \| "csv", locale?, stage?, mine?, q?}` | the file, as the entries list's "Export…" / "Export all…" make it: a row per entry (all of `contentType`, newest change first; without `entryIds`, every one of it matching the list's filters `stage`, `mine` (true: created by you) and `q` (in titles), up to 1000; not both), a column per key (default: every field's); `X-Entry-Count` header. 400 `mixed_content_types`, `unknown_columns` (with `available`), `entries_not_found`, `too_many_entries` |
+
+Invalid values: 400 `details.code = "invalid_entry"`, `details.errors = { "contacts.0.email": "…" }`.
+A stale `version`: 409 `stale_version` (entries, content types, global fields, templates, sections and role permissions alike).
+
+## Files
+
+| | |
+|---|---|
+| `GET P/assets?kind=&q=` · `GET P/assets/:id` · `PATCH {title?, alt?}` · `DELETE` | assets |
+| `POST P/assets` (raw file body; `Content-Type`, `X-Filename`) · `PUT P/assets/:id/file` | upload / replace |
+| `GET P/assets/:id/file` | the file |
+| `POST P/spreadsheets/read` (raw .xlsx / .csv / .tsv body; `X-Filename`) | `{sheets: [{name, rows, hidden?, truncated?}]}`: cells as text, for table fields; nothing is stored (400 `invalid_spreadsheet`) |
+| `POST P/spreadsheets/write?format=xlsx\|csv&name=…` (a table `{header, rows}` as a `text/plain` JSON body) | the file, as the app's "Export spreadsheet…" makes it (`name`: the sheet and file name); needs `entries.read`; nothing is stored |
+| `POST P/diagrams` (raw draw.io XML body) | `{id, width, height, url}`: the diagram drawn as documents print it (`url` is a public PNG); 400 if draw.io can't draw it, 503 if draw.io isn't installed |
+| `GET P/diagrams?ids=a,b` | `{id: {url, width, height}}` for diagrams this project has drawn |
+
+## Templates and exports
+
+| | |
+|---|---|
+| `GET P/templates?contentType=` · `POST P/templates {contentType, name, copyFrom?}` | templates |
+| `GET`/`PUT P/templates/:id {name, layout, theme, page, version}`/`DELETE` | one template |
+| `GET P/templates/default?contentType=` | the generated default |
+| `POST P/templates/docx?contentType=&name=` (raw .docx body) · `PUT P/templates/:id/file?version=` · `GET …/file` | Word templates |
+| `POST P/templates/markdown?contentType=&name=` (raw UTF-8 .md body, ≤ 1 MB; 400 `invalid_markdown`) · same `PUT`/`GET …/file` | Markdown templates (`kind: "markdown"`) |
+| `GET P/templates/starter?contentType=[&format=md]` | a starter .docx (or .md) |
+| `POST P/entries/:id/exports {format: "pdf" \| "docx" \| "md", templateId: id \| null, locale?}` | 202, then poll |
+| `GET P/exports/:id` → `status: queued \| running \| done \| failed` · `GET P/exports/:id/download` | the file |
+
+Word templates export `docx` only, Markdown templates `md` only (400 `format_unavailable` for the
+others). An `md` export is a zip (`application/zip`, `<title> - <template>.zip`): `<entry>.md` and
+an `<entry>_images/` folder (`image-N.png|jpg`, `diagram-N.png|svg`) that the Markdown links to.
+
+## Delivery settings
+
+| | |
+|---|---|
+| `GET`/`POST P/environments {name, uid}` · `PATCH`/`DELETE P/environments/:uid` | environments |
+| `GET`/`POST P/tokens {name, environment, expiresAt?}` · `DELETE P/tokens/:id` | delivery tokens (for websites) |
+| `GET`/`POST P/webhooks` · `PUT`/`DELETE P/webhooks/:id` · `POST …/test` · `POST …/rotate-secret` · `GET …/deliveries` | webhooks |
+
+The public Delivery API (`/v1/delivery/…`, read-only, delivery tokens `gdt_…`) is separate; see
+the app's README.

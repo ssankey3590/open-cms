@@ -1,0 +1,46 @@
+# OpenCMS pipeline.
+#   test  — lint, typecheck, unit/API tests, BDD features, browser (e2e) tests, npm audit (advisory),
+#           SAST, secret detection
+#   build — build the app image; push it to the GitLab registry on the default branch
+#           and on version tags (vX.Y.Z)
+# Scheduled pipelines with DRAWIO_UPDATE=true run only `drawio-update` (README "Keeping
+# draw.io up to date").
+# Job logic lives in .build/*.sh so every step can be run locally too (see README "CI/CD").
+#
+# SAST customization: https://docs.gitlab.com/user/application_security/sast/#available-cicd-variables
+# Secret Detection customization: https://docs.gitlab.com/user/application_security/secret_detection/pipeline/configure/
+
+stages:
+  - test
+  - build
+
+# One pipeline per change: merge requests, the default branch, and version tags.
+# (Plain pushes to other branches don't run — open an MR to get checks.)
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $DRAWIO_UPDATE == "true"'
+      variables:
+        SAST_DISABLED: "true"
+        SECRET_DETECTION_DISABLED: "true"
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+variables:
+  SECRET_DETECTION_ENABLED: 'true'
+  # Node image for the check jobs — keep in sync with NODE_IMAGE in the Dockerfile.
+  NODE_IMAGE: "node:22-bookworm-slim"
+  # draw.io, for diagram fields: the same as DRAWIO_IMAGE in the Dockerfile (lint checks).
+  # .build/drawio-update.sh moves both to a new release.
+  DRAWIO_IMAGE: "docker.io/jgraph/drawio:32.6.9@sha256:77bf6d04657320efc972575327461b5e3acc04a123182faf907f13fc7d75200b"
+  # Full history + tags, needed for `git describe` in .build/package.sh.
+  GIT_DEPTH: "0"
+  # Chromium isn't needed for checks (the image installs it via apt).
+  PUPPETEER_SKIP_DOWNLOAD: "true"
+
+include:
+  - template: Jobs/SAST.gitlab-ci.yml
+  - template: Jobs/Secret-Detection.gitlab-ci.yml
+  - local: .gitlab/ci/test.gitlab-ci.yml
+  - local: .gitlab/ci/build.gitlab-ci.yml
+  - local: .gitlab/ci/drawio-update.gitlab-ci.yml

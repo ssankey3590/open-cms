@@ -1,0 +1,675 @@
+Feature: Claude Desktop's connector
+  Claude Desktop can't reach an app running on your computer from its cloud sandbox, so it
+  starts a small local connector (an MCP server, skills/mcp/opencms_mcp.py) that gives it the
+  same abilities as the skills, as tools. The connector uses the token saved by
+  `opencms.py configure` and acts as its owner. A tool that fails reports the problem to
+  Claude as its result, so Claude can read it and try again.
+
+  Background:
+    Given a team "Harbor" with members:
+      | name        | role  |
+      | Olive Owner | owner |
+    And a project "Harbor Site" in team "Harbor" with members:
+      | name        | role  |
+      | Olive Owner | owner |
+    And the project has a content type "Press release" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Headline", "type": "text", "required": true },
+        { "uid": "contacts", "displayName": "Contacts", "type": "group", "multiple": true, "fields": [
+          { "uid": "name", "displayName": "Name", "type": "text", "required": true },
+          { "uid": "email", "displayName": "Email", "type": "text", "options": { "format": "email" } }
+        ] }
+      ]
+      """
+    And "Olive Owner" has given Claude a personal access token
+
+  Scenario Outline: Claude Desktop starts the connector
+    When Claude Desktop starts the OpenCMS connector asking for protocol "<asked>"
+    Then the connector introduces itself as "opencms-cms" speaking protocol "<spoken>"
+    And the connector answers only the request, not the notification
+
+    Examples:
+      | asked      | spoken     |
+      | 2025-06-18 | 2025-06-18 |
+      | 2024-11-05 | 2024-11-05 |
+      | 1999-01-01 | 2025-06-18 |
+
+  Scenario: The connector offers Claude the skills' abilities as tools
+    When Claude Desktop asks the OpenCMS connector for its tools
+    Then the connector offers the tools:
+      | opencms_whoami          |
+      | opencms_list_projects   |
+      | opencms_reference       |
+      | opencms_content_types   |
+      | opencms_create_entry    |
+      | opencms_update_entry    |
+      | opencms_list_entries    |
+      | opencms_copy_field      |
+      | opencms_markdown_field  |
+      | opencms_import_table    |
+      | opencms_export_table    |
+      | opencms_export_entries  |
+      | opencms_team_members    |
+      | opencms_project_members |
+      | opencms_roles           |
+      | opencms_languages       |
+      | opencms_create_project  |
+      | opencms_global_fields   |
+      | opencms_translate_entry |
+      | opencms_move_entry      |
+      | opencms_publish_entry   |
+      | opencms_templates       |
+      | opencms_upload_markdown_template |
+      | opencms_blueprints      |
+      | opencms_entry_history   |
+      | opencms_entry_exports   |
+      | opencms_delete          |
+      | opencms_assets          |
+      | opencms_template        |
+      | opencms_environments    |
+      | opencms_delivery_tokens |
+      | opencms_webhooks        |
+      | opencms_types           |
+      | opencms_settings        |
+      | opencms_library         |
+      | opencms_users           |
+      | opencms_delete_project  |
+      | opencms_api             |
+    And every tool says what it does and which arguments it needs
+
+  Scenario: The connector acts as the token's owner
+    When Claude Desktop calls the tool "opencms_whoami"
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "name": "Olive Owner", "email": "olive.owner@example.com" }
+      """
+
+  Scenario: Creating an entry with a tool, which then shows in the app
+    When Claude Desktop calls the tool "opencms_create_entry" with:
+      """
+      { "project": "Harbor Site", "content_type": "press_release", "fields": { "title": "Harbor opens", "contacts": [{ "name": "Ada Lovelace" }] } }
+      """
+    Then the tool call succeeds
+    And the tool's result "id" is remembered as "entry"
+    When "Olive Owner" sends GET "/api/projects/{project}/entries/{var:entry}"
+    Then the response contains:
+      """
+      { "title": "Harbor opens", "workflowStage": "draft", "fields": { "contacts": [{ "name": "Ada Lovelace" }] } }
+      """
+
+  Scenario: Listing entries with a tool
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And "Olive Owner" has created a "Press release" entry titled "Ferry timetable"
+    When Claude Desktop calls the tool "opencms_list_entries" with:
+      """
+      { "project": "harbor-site", "content_type": "press_release", "query": "ferry" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "total": 1, "items": [{ "title": "Ferry timetable" }] }
+      """
+
+  Scenario: Exporting entries to a spreadsheet on this computer
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    When Claude Desktop calls the tool "opencms_export_entries" with:
+      """
+      { "project": "Harbor Site", "content_type": "press_release", "columns": ["title"], "format": "csv", "out_dir": "{folder}" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "filename": "Press release.csv", "entries": 1, "columns": ["Headline"] }
+      """
+    And the spreadsheet "Press release.csv" the tool saved has the rows:
+      | Headline     |
+      | Harbor opens |
+
+  Scenario: Changing a team's members with a tool
+    Given a user "Pat Person"
+    When Claude Desktop calls the tool "opencms_team_members" with:
+      """
+      { "team": "Harbor", "action": "add", "person": "pat.person@example.com", "role": "team_admin" }
+      """
+    Then the tool call succeeds
+    And in the app, "Pat Person" is a team admin of "Harbor"
+
+  Scenario: Making a custom role and giving it to a project member with tools
+    Given "Pat Person" is a team member of "Harbor"
+    When Claude Desktop calls the tool "opencms_roles" with:
+      """
+      { "project": "Harbor Site", "action": "create", "name": "Fact checker", "from": "author" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_roles" with:
+      """
+      { "project": "Harbor Site", "action": "limit", "role": "Fact checker", "content_types": ["press_release"] }
+      """
+    Then the tool call succeeds
+    And in the app, the "Fact checker" role's entries are limited to "press_release"
+    When Claude Desktop calls the tool "opencms_project_members" with:
+      """
+      { "project": "Harbor Site", "action": "add", "person": "pat.person@example.com", "role": "Fact checker" }
+      """
+    Then the tool call succeeds
+    And in the app, "Pat Person" holds the project role "Fact checker"
+
+  Scenario: Adding a language with a tool, and removing it in two steps
+    When Claude Desktop calls the tool "opencms_languages" with:
+      """
+      { "project": "Harbor Site", "action": "add", "code": "de-de", "name": "German" }
+      """
+    Then the tool call succeeds
+    And the project's languages are:
+      | code  | name    | fallback |
+      | en-us | English |          |
+      | de-de | German  |          |
+    When Claude Desktop calls the tool "opencms_languages" with:
+      """
+      { "project": "Harbor Site", "action": "remove", "code": "de-de" }
+      """
+    Then the tool's result contains:
+      """
+      { "removed": false }
+      """
+    When Claude Desktop calls the tool "opencms_languages" with:
+      """
+      { "project": "Harbor Site", "action": "remove", "code": "de-de", "confirm": "de-de" }
+      """
+    Then the tool call succeeds
+    And the project's languages are:
+      | code  | name    | fallback |
+      | en-us | English |          |
+
+  Scenario: Creating a project with a tool
+    When Claude Desktop calls the tool "opencms_create_project" with:
+      """
+      { "team": "Harbor", "name": "Harbor Intranet", "description": "For staff" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "name": "Harbor Intranet", "slug": "harbor-intranet", "description": "For staff" }
+      """
+
+  Scenario: Letting a text field hold Markdown with a tool
+    When Claude Desktop calls the tool "opencms_markdown_field" with:
+      """
+      { "project": "Harbor Site", "schema": "press_release", "field": "contacts.name" }
+      """
+    Then the tool call succeeds
+    When "Olive Owner" sends GET "/api/projects/{project}/content-types/press_release"
+    Then the response contains:
+      """
+      { "schema": [{ "uid": "title" }, { "uid": "contacts", "fields": [{ "uid": "name", "options": { "markdown": true } }, { "uid": "email" }] }] }
+      """
+    When Claude Desktop calls the tool "opencms_markdown_field" with:
+      """
+      { "project": "Harbor Site", "schema": "press_release", "field": "title" }
+      """
+    Then the tool call fails saying "The title field can’t be Markdown"
+
+  Scenario: Making a global field and changing it with tools
+    When Claude Desktop calls the tool "opencms_global_fields" with:
+      """
+      { "project": "Harbor Site", "action": "create", "definition": { "title": "Address", "schema": [
+        { "uid": "street", "displayName": "Street", "type": "text" }
+      ] } }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_global_fields" with:
+      """
+      { "project": "Harbor Site", "action": "update", "uid": "address", "changes": { "schema": [
+        { "uid": "street", "displayName": "Street", "type": "text" },
+        { "uid": "city", "displayName": "City", "type": "text" }
+      ] } }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_global_fields" with:
+      """
+      { "project": "Harbor Site", "uid": "address" }
+      """
+    Then the tool's result contains:
+      """
+      { "uid": "address", "version": 2, "schema": [{ "uid": "street" }, { "uid": "city" }] }
+      """
+
+  Scenario: Taking an entry through review and publishing it with tools
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And a delivery token for the "production" environment
+    When Claude Desktop calls the tool "opencms_move_entry" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "to": "in_review", "comment": "Ready" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_move_entry" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "to": "approved" }
+      """
+    Then the entry "Harbor opens" has the stage "approved"
+    When Claude Desktop calls the tool "opencms_publish_entry" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}" }
+      """
+    Then the tool call succeeds
+    And the entry "Harbor opens" is live in "production"
+    When Claude Desktop calls the tool "opencms_publish_entry" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "unpublish": true }
+      """
+    Then the entry "Harbor opens" isn't live anywhere
+
+  Scenario: Translating an entry with a tool
+    Given the project has a content type "Notice" with fields:
+      | uid   | name  | type | required | localized |
+      | title | Title | text | yes      | yes       |
+    And the project's languages are set to:
+      | code  | name    | fallback |
+      | en-us | English |          |
+      | fr-fr | French  |          |
+    And "Olive Owner" has created a "Notice" entry titled "Closed today"
+    When Claude Desktop calls the tool "opencms_translate_entry" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Closed today}", "locale": "fr-fr", "fields": { "title": "Fermé aujourd'hui" } }
+      """
+    Then the tool call succeeds
+    And the entry "Closed today" has the "fr-fr" translation:
+      """
+      { "title": "Fermé aujourd'hui" }
+      """
+
+  Scenario: Listing templates and saving a starter Word file with a tool
+    When Claude Desktop calls the tool "opencms_create_template" with:
+      """
+      { "project": "Harbor Site", "content_type": "press_release", "name": "Press kit" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_templates" with:
+      """
+      { "project": "Harbor Site", "content_type": "press_release" }
+      """
+    Then the tool's result contains:
+      """
+      [{ "name": "Press kit" }]
+      """
+    When Claude Desktop calls the tool "opencms_templates" with:
+      """
+      { "project": "Harbor Site", "content_type": "press_release", "starter_path": "{folder}/press-release.docx" }
+      """
+    Then the tool call succeeds
+    And the Word file "press-release.docx" the tool saved mentions "{{title}}"
+
+  Scenario: Making a Markdown template and exporting an entry with it, with tools
+    Given the job worker is running
+    And "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    When Claude Desktop calls the tool "opencms_templates" with:
+      """
+      { "project": "Harbor Site", "content_type": "press_release", "starter_path": "{folder}/press-release.md" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_upload_markdown_template" with:
+      """
+      { "project": "Harbor Site", "content_type": "press_release", "name": "Press notes", "path": "{folder}/press-release.md" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "name": "Press notes", "kind": "markdown", "warnings": [] }
+      """
+    When Claude Desktop calls the tool "opencms_export_entry" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "format": "md", "template": "Press notes", "out_dir": "{folder}" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "filename": "Harbor opens - Press notes.zip" }
+      """
+    When Claude Desktop calls the tool "opencms_template" with:
+      """
+      { "project": "Harbor Site", "template": "Press notes", "action": "download_file", "out_dir": "{folder}" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "filename": "press-release.md" }
+      """
+
+  Scenario: Numbering a template's headings with tools
+    Given the job worker is running
+    And "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    When Claude Desktop calls the tool "opencms_create_template" with:
+      """
+      { "project": "Harbor Site", "content_type": "press_release", "name": "Numbered" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_template" with:
+      """
+      { "project": "Harbor Site", "template": "Numbered", "action": "update", "changes": { "layout": [
+        { "type": "heading", "level": 2, "text": "{{title}}", "numbered": true, "numbering": { "start": "4.1", "style": "lower-roman", "format": "Part #" } }
+      ] } }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_export_entry" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "format": "md", "template": "Numbered", "out_dir": "{folder}" }
+      """
+    Then the tool call succeeds
+    And the Markdown in "Harbor opens - Numbered.zip" Claude saved shows:
+      """
+      ## Part 4.i Harbor opens
+      """
+
+  Scenario: Adding a blueprint to the project with a tool
+    When Claude Desktop calls the tool "opencms_blueprints" with:
+      """
+      { "project": "Harbor Site" }
+      """
+    Then the tool call succeeds
+    And the tool's result "0.title" is remembered as "first blueprint"
+    When Claude Desktop calls the tool "opencms_blueprints" with:
+      """
+      { "project": "Harbor Site", "install": "{var:first blueprint}" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "kind": "content_type" }
+      """
+
+  Scenario: Restoring an earlier version of an entry with a tool
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And 11 minutes go by before the next save
+    And "Olive Owner" saves the entry "Harbor opens" with:
+      """
+      { "title": "Harbor opens today" }
+      """
+    When Claude Desktop calls the tool "opencms_entry_history" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens today}" }
+      """
+    Then the tool's result contains:
+      """
+      [{ "version": 2 }, { "version": 1 }]
+      """
+    When Claude Desktop calls the tool "opencms_entry_history" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens today}", "restore": 1 }
+      """
+    Then the tool's result contains:
+      """
+      { "title": "Harbor opens", "version": 3 }
+      """
+
+  Scenario: Saving an entry's export again with a tool
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And "Olive Owner" exports the entry "Harbor opens" as Word
+    And the job worker runs
+    When Claude Desktop calls the tool "opencms_entry_exports" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}" }
+      """
+    Then the tool's result "0.id" is remembered as "export"
+    When Claude Desktop calls the tool "opencms_entry_exports" with:
+      """
+      { "project": "Harbor Site", "export_id": "{var:export}", "out_dir": "{folder}" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "filename": "Harbor opens - Default.docx" }
+      """
+
+  Scenario: Deleting an entry and an unused content type with a tool
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    When Claude Desktop calls the tool "opencms_delete" with:
+      """
+      { "project": "Harbor Site", "what": "content_type", "id": "press_release" }
+      """
+    Then the tool call fails saying "entries"
+    When Claude Desktop calls the tool "opencms_delete" with:
+      """
+      { "project": "Harbor Site", "what": "entry", "id": "{entry:Harbor opens}" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_delete" with:
+      """
+      { "project": "Harbor Site", "what": "content_type", "id": "press_release" }
+      """
+    Then the tool call succeeds
+    When "Olive Owner" sends GET "/api/projects/{project}/content-types/press_release"
+    Then the request is refused with status 404
+
+  Scenario: Describing and downloading a file with a tool
+    Given "Olive Owner" has uploaded the file "harbor.png", 400 by 300 pixels
+    When Claude Desktop calls the tool "opencms_assets" with:
+      """
+      { "project": "Harbor Site", "action": "update", "asset": "harbor.png", "title": "Harbor", "alt": "Boats at the quay" }
+      """
+    Then the tool's result contains:
+      """
+      { "title": "Harbor", "alt": "Boats at the quay" }
+      """
+    When Claude Desktop calls the tool "opencms_assets" with:
+      """
+      { "project": "Harbor Site", "action": "download", "asset": "Harbor", "out_dir": "{folder}", "width": 40, "format": "webp" }
+      """
+    Then the tool call succeeds
+    And the image "harbor.webp" Claude saved is 40 by 30 pixels
+    When Claude Desktop calls the tool "opencms_assets" with:
+      """
+      { "project": "Harbor Site", "asset": "Harbor" }
+      """
+    Then the tool's result contains:
+      """
+      { "filename": "harbor.png", "usedBy": [] }
+      """
+
+  Scenario: Changing and deleting a template with a tool
+    Given the project has a document template "Press kit" for "Press release"
+    When Claude Desktop calls the tool "opencms_template" with:
+      """
+      { "project": "Harbor Site", "template": "Press kit", "action": "update", "changes": { "name": "Media kit" } }
+      """
+    Then the tool's result contains:
+      """
+      { "name": "Media kit", "version": 2 }
+      """
+    When Claude Desktop calls the tool "opencms_template" with:
+      """
+      { "project": "Harbor Site", "template": "Media kit", "action": "delete" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_templates" with:
+      """
+      { "project": "Harbor Site" }
+      """
+    Then the tool's result contains:
+      """
+      []
+      """
+
+  Scenario: Deleting an environment with a tool, only once confirmed
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    When Claude Desktop calls the tool "opencms_environments" with:
+      """
+      { "project": "Harbor Site", "action": "create", "uid": "preview", "name": "Preview" }
+      """
+    Then the tool call succeeds
+    Given the entry "Harbor opens" has been published to "preview"
+    When Claude Desktop calls the tool "opencms_environments" with:
+      """
+      { "project": "Harbor Site", "action": "delete", "uid": "preview" }
+      """
+    Then the tool's result contains:
+      """
+      { "deleted": false, "publishedEntries": 1 }
+      """
+    And the entry "Harbor opens" is live in "preview"
+    When Claude Desktop calls the tool "opencms_environments" with:
+      """
+      { "project": "Harbor Site", "action": "delete", "uid": "preview", "confirm": "preview" }
+      """
+    Then the entry "Harbor opens" isn't live anywhere
+
+  Scenario: Making and revoking a delivery token with a tool
+    When Claude Desktop calls the tool "opencms_delivery_tokens" with:
+      """
+      { "project": "Harbor Site", "action": "create", "name": "Harbor website" }
+      """
+    Then the tool's result contains:
+      """
+      { "name": "Harbor website", "environment": "production" }
+      """
+    And the tool's result "token" is remembered as "delivery token"
+    When the website requests "/content-types"
+    Then the request succeeds
+    When Claude Desktop calls the tool "opencms_delivery_tokens" with:
+      """
+      { "project": "Harbor Site", "action": "revoke", "token": "Harbor website" }
+      """
+    Then the tool call succeeds
+    When the website requests "/content-types"
+    Then the request is refused with status 401
+
+  Scenario: Setting up and testing a webhook with a tool
+    Given a webhook receiver is listening
+    When Claude Desktop calls the tool "opencms_webhooks" with:
+      """
+      { "project": "Harbor Site", "action": "create", "name": "Search index", "url": "{var:receiver url}", "events": ["entry.published"] }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_webhooks" with:
+      """
+      { "project": "Harbor Site", "action": "test", "webhook": "Search index" }
+      """
+    And the job worker runs
+    Then the receiver has received 1 request
+    When Claude Desktop calls the tool "opencms_webhooks" with:
+      """
+      { "project": "Harbor Site", "action": "deliveries", "webhook": "Search index" }
+      """
+    Then the tool's result contains:
+      """
+      [{ "event": "ping", "status": "succeeded" }]
+      """
+
+  Scenario: Project settings, the audit log, the library and TypeScript types with tools
+    When Claude Desktop calls the tool "opencms_settings" with:
+      """
+      { "action": "update_project", "project": "Harbor Site", "description": "The public site" }
+      """
+    Then the tool's result contains:
+      """
+      { "description": "The public site" }
+      """
+    When Claude Desktop calls the tool "opencms_settings" with:
+      """
+      { "action": "audit_log", "project": "Harbor Site", "limit": 1 }
+      """
+    Then the tool's result contains:
+      """
+      [{ "action": "project.updated" }]
+      """
+    When Claude Desktop calls the tool "opencms_library" with:
+      """
+      { "action": "save", "project": "Harbor Site", "kind": "content_type", "uid": "press_release" }
+      """
+    Then the tool's result contains:
+      """
+      { "uid": "press_release", "version": 1 }
+      """
+    When Claude Desktop calls the tool "opencms_types" with:
+      """
+      { "project": "Harbor Site", "out_dir": "{folder}" }
+      """
+    Then the tool call succeeds
+    And Claude's folder has the file "harbor-site-types.ts"
+
+  Scenario: Only org admins manage accounts, with a tool too
+    When Claude Desktop calls the tool "opencms_users"
+    Then the tool call fails saying "403"
+    Given an org admin "Ada Admin"
+    And "Ada Admin" has given Claude a personal access token
+    When Claude Desktop calls the tool "opencms_users" with:
+      """
+      { "action": "create", "name": "Pat Person", "email": "pat.person@example.com", "password": "N3w-Password!" }
+      """
+    Then the tool's result contains:
+      """
+      { "name": "Pat Person", "orgRole": "member", "isActive": true }
+      """
+
+  Scenario: Reference documents for writing schemas and values
+    When Claude Desktop calls the tool "opencms_reference" with:
+      """
+      { "topic": "content-model" }
+      """
+    Then the tool call succeeds
+    And the tool's text starts with "# "
+
+  Scenario: Invalid values come back to Claude as the tool's error, field by field
+    When Claude Desktop calls the tool "opencms_create_entry" with:
+      """
+      { "project": "Harbor Site", "content_type": "press_release", "fields": { "title": "Harbor opens", "contacts": [{ "name": "Ada", "email": "not an email" }] } }
+      """
+    Then the tool call fails with:
+      """
+      { "status": 400, "details": { "code": "invalid_entry" } }
+      """
+    When "Olive Owner" sends GET "/api/projects/{project}/entries"
+    Then the response contains:
+      """
+      { "total": 0 }
+      """
+
+  Scenario: A project the token's owner isn't in can't be found
+    Given a team "Elsewhere"
+    And a project "Secret Plans" in team "Elsewhere"
+    When Claude Desktop calls the tool "opencms_content_types" with:
+      """
+      { "project": "Secret Plans" }
+      """
+    Then the tool call fails with:
+      """
+      { "status": 404 }
+      """
+
+  Scenario: A token that isn't valid is refused
+    Given Claude has the token "gpat_not-a-real-token"
+    When Claude Desktop calls the tool "opencms_list_projects"
+    Then the tool call fails with:
+      """
+      { "status": 401 }
+      """
+
+  Scenario: A revoked token stops working at once
+    Given "Olive Owner" has revoked Claude's token
+    When Claude Desktop calls the tool "opencms_whoami"
+    Then the tool call fails with:
+      """
+      { "status": 401 }
+      """
+
+  Scenario: Before setup, Claude is told how to get a token
+    Given Claude has no token
+    When Claude Desktop calls the tool "opencms_whoami"
+    Then the tool call fails saying "Access tokens"
+
+  Scenario: A tool the connector doesn't have
+    When Claude Desktop calls the tool "opencms_make_coffee"
+    Then the connector replies with the error -32602 "Unknown tool: opencms_make_coffee"
+
+  Scenario: Messages the connector doesn't understand
+    When Claude Desktop sends the OpenCMS connector the line:
+      """
+      { "jsonrpc": "2.0", "id": 7, "method": "resources/list" }
+      """
+    Then the connector replies with the error -32601 "Method not found: resources/list"
+    When Claude Desktop sends the OpenCMS connector the line:
+      """
+      this isn't JSON
+      """
+    Then the connector replies with the error -32700 "Parse error"

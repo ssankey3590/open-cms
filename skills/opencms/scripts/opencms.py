@@ -1,0 +1,1983 @@
+#!/usr/bin/env python3
+"""OpenCMS API client and command line, for Claude and other scripts.
+
+Talks to the management API (/api/...) with a personal access token, acting as
+the person who created it. Standard library only.
+
+Configuration, first match wins:
+  --url / --token flags, OPENCMS_URL / OPENCMS_TOKEN, or the file written by
+  `opencms.py configure` (~/.opencms/config.json, or OPENCMS_CONFIG).
+
+  python3 opencms.py configure --url http://localhost:3001 --token gpat_...
+  python3 opencms.py projects
+  python3 opencms.py api GET /projects/<id>/content-types
+  python3 opencms.py import-table <project> <entry id> budget costs.xlsx --sheet Q4
+  python3 opencms.py export-table <project> <entry id> budget --format xlsx --out ./out/
+  python3 opencms.py export-entries <project> product --columns title,price,parts.name --out ./out/
+  python3 opencms.py import-diagram <project> <entry id> process_flow flow.drawio --out flow.png
+  python3 opencms.py export-diagram <project> <entry id> process_flow --out ./out/
+  python3 opencms.py import-diagram <project> <entry id> body flow.drawio        # a rich text field: adds it at the end
+
+Every command prints JSON. On an error it prints {"error", "status", "details"}
+to stderr and exits 1; details carry validation issues to fix.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import mimetypes
+import os
+import re
+import stat
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+DEFAULT_URL = "http://localhost:3001"
+CONFIG_PATH = Path(os.environ.get("OPENCMS_CONFIG", Path.home() / ".opencms" / "config.json"))
+DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+MARKDOWN_TYPE = "text/markdown"
+# Templates uploaded as files: {{placeholders}} in a Word document or a Markdown file.
+FILE_TEMPLATES = {"docx": ("Word", DOCX_TYPE, ".docx"), "markdown": ("Markdown", MARKDOWN_TYPE, ".md")}
+# Table fields (packages/shared/src/tables.ts): the server refuses tables past these.
+TABLE_LIMITS = {"maxColumns": 30, "maxRows": 1000, "maxCellLength": 2000, "maxHeaderLength": 200}
+
+
+class OpenCMSError(Exception):
+    def __init__(self, status: int, message: str, details: Any = None):
+        super().__init__(message)
+        self.status, self.message, self.details = status, message, details
+
+    def to_json(self) -> dict:
+        return {"error": self.message, "status": self.status, **({"details": self.details} if self.details is not None else {})}
+
+
+def load_config() -> dict:
+    try:
+        return json.loads(CONFIG_PATH.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+class OpenCMS:
+    """A client for one OpenCMS, acting as the token's owner."""
+
+    def __init__(self, url: str | None = None, token: str | None = None, timeout: float = 60):
+        config = load_config()
+        self.url = (url or os.environ.get("OPENCMS_URL") or config.get("url") or DEFAULT_URL).rstrip("/")
+        self.token = token or os.environ.get("OPENCMS_TOKEN") or config.get("token")
+        self.timeout = timeout
+        if not self.token:
+            raise OpenCMSError(0, "No personal access token. Create one in OpenCMS (your name in the menu → Access tokens), "
+                                 "then run: opencms.py configure --url <address> --token gpat_...")
+
+    # ── HTTP ──────────────────────────────────────────────────────────────────
+
+    def request(self, method: str, path: str, body: Any = None, *, data: bytes | None = None,
+                content_type: str | None = None, headers: dict | None = None, query: dict | None = None,
+                raw: bool = False, response_headers: dict | None = None) -> Any:
+        """Calls /api<path>. JSON in and out, unless data= (a raw body) or raw=True (bytes back).
+        response_headers: a dict to fill with the response's headers (lower-case names)."""
+        url = f"{self.url}/api{path if path.startswith('/') else '/' + path}"
+        if query:
+            url += "?" + urllib.parse.urlencode({k: v for k, v in query.items() if v is not None})
+        h = {"Authorization": f"Bearer {self.token}", "Accept": "application/json", **(headers or {})}
+        if body is not None:
+            data = json.dumps(body).encode()
+            content_type = "application/json"
+        if content_type:
+            h["Content-Type"] = content_type
+        req = urllib.request.Request(url, data=data, method=method.upper(), headers=h)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as res:
+                payload = res.read()
+                if response_headers is not None:
+                    response_headers.update({k.lower(): v for k, v in res.headers.items()})
+                if raw:
+                    return payload
+                return json.loads(payload) if payload else None
+        except urllib.error.HTTPError as e:
+            text = e.read().decode(errors="replace")
+            try:
+                err = json.loads(text)
+            except ValueError:
+                err = {"error": text[:500] or e.reason}
+            raise OpenCMSError(e.code, err.get("error", str(e.reason)), err.get("details")) from None
+        except urllib.error.URLError as e:
+            raise OpenCMSError(0, f"Can't reach OpenCMS at {self.url}: {e.reason}. Is it running, and is the address right?") from None
+
+    def get(self, path: str, **query: Any) -> Any:
+        return self.request("GET", path, query=query or None)
+
+    def post(self, path: str, body: Any = None) -> Any:
+        return self.request("POST", path, body if body is not None else {})
+
+    def put(self, path: str, body: Any) -> Any:
+        return self.request("PUT", path, body)
+
+    def patch(self, path: str, body: Any) -> Any:
+        return self.request("PATCH", path, body)
+
+    def delete(self, path: str) -> Any:
+        return self.request("DELETE", path)
+
+    def upload(self, path: str, file: str | Path, content_type: str | None = None, method: str = "POST", query: dict | None = None) -> Any:
+        """Sends a file as the raw request body (assets, Word templates)."""
+        p = Path(file)
+        ctype = content_type or mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+        return self.request(method, path, data=p.read_bytes(), content_type=ctype,
+                            headers={"X-Filename": urllib.parse.quote(p.name)}, query=query)
+
+    # ── People, teams, projects ───────────────────────────────────────────────
+
+    def me(self) -> dict:
+        return self.get("/auth/me")["user"]
+
+    def teams(self) -> list:
+        return self.get("/teams")
+
+    def projects(self, team_id: str | None = None) -> list:
+        teams = [t for t in self.teams() if not team_id or t["id"] == team_id]
+        return [{**p, "team": {"id": t["id"], "name": t["name"]}} for t in teams for p in self.get(f"/teams/{t['id']}/projects")]
+
+    def create_project(self, team: str, name: str, description: str = "") -> dict:
+        """A new project in a team (id, slug or name; team admins), owned by you."""
+        return self.post(f"/teams/{self.find_team(team)['id']}/projects", {"name": name, "description": description})
+
+    def delete_project(self, pid: str, confirm: str | None = None) -> dict:
+        """Deletes a project and everything in it: entries, content types, templates, assets, files, environments,
+        tokens and webhooks (project owners; can't be undone). Two steps: without confirm, only returns what would be
+        deleted; with confirm (the project's slug, which the user has typed or agreed to after seeing that summary),
+        deletes it."""
+        summary = self.get(f"/projects/{pid}/deletion")
+        if confirm is None:
+            return {"deleted": False, **summary,
+                    "next": f'Nothing was deleted. Show this to the user; to delete, confirm with the project\'s slug "{summary["project"]["slug"]}".'}
+        self.request("DELETE", f"/projects/{pid}", {"confirm": confirm})
+        return {"deleted": True, "project": summary["project"]}
+
+    def find_project(self, ref: str) -> dict:
+        """A project by id, slug or name."""
+        for p in self.projects():
+            if ref in (p["id"], p.get("slug"), p["name"]):
+                return p
+        raise OpenCMSError(404, f'No project "{ref}" that you can open')
+
+    # ── Content model ─────────────────────────────────────────────────────────
+
+    def content_types(self, pid: str) -> list:
+        return self.get(f"/projects/{pid}/content-types")
+
+    def content_type(self, pid: str, uid: str) -> dict:
+        return self.get(f"/projects/{pid}/content-types/{uid}")
+
+    def create_content_type(self, pid: str, definition: dict) -> dict:
+        return self.post(f"/projects/{pid}/content-types", definition)
+
+    def update_content_type(self, pid: str, uid: str, changes: dict, acknowledge: bool = False) -> dict:
+        """Saves changes over the current version (title, description, titleField, schema, formLayout)."""
+        cur = self.content_type(pid, uid)
+        body = {k: cur.get(k) for k in ("title", "description", "titleField", "schema", "formLayout")}
+        body.update(changes)
+        body["version"] = cur["version"]
+        if acknowledge:
+            body["acknowledgeBreakingChanges"] = True
+        return self.put(f"/projects/{pid}/content-types/{uid}", body)
+
+    def delete_content_type(self, pid: str, uid: str) -> dict:
+        """Deletes a content type with its templates (content_types.manage). Refused while it has entries (409 has_entries) or
+        other content types link to it (409 referenced). Ask the user first: it can't be undone."""
+        self.delete(f"/projects/{pid}/content-types/{uid}")
+        return {"deleted": uid}
+
+    def content_type_versions(self, pid: str, uid: str) -> list:
+        """[{version, reason, createdBy, createdAt}], newest first: every save of a content type's schema."""
+        return self.get(f"/projects/{pid}/content-types/{uid}/versions")
+
+    def delete_global_field(self, pid: str, uid: str) -> dict:
+        """Deletes a global field (global_fields.manage). Refused (409) while a content type uses it."""
+        self.delete(f"/projects/{pid}/global-fields/{uid}")
+        return {"deleted": uid}
+
+    def global_fields(self, pid: str) -> list:
+        return self.get(f"/projects/{pid}/global-fields")
+
+    def global_field(self, pid: str, uid: str) -> dict:
+        """One global field with its schema and version."""
+        return self.get(f"/projects/{pid}/global-fields/{uid}")
+
+    def create_global_field(self, pid: str, definition: dict) -> dict:
+        return self.post(f"/projects/{pid}/global-fields", definition)
+
+    def update_global_field(self, pid: str, uid: str, changes: dict, acknowledge: bool = False) -> dict:
+        cur = self.get(f"/projects/{pid}/global-fields/{uid}")
+        body = {k: cur.get(k) for k in ("title", "description", "schema")}
+        body.update(changes)
+        body["version"] = cur["version"]
+        if acknowledge:
+            body["acknowledgeBreakingChanges"] = True
+        return self.put(f"/projects/{pid}/global-fields/{uid}", body)
+
+    # ── Team sections: the pages of flexible documents ───────────────────────
+
+    def find_team(self, ref: str) -> dict:
+        """A team by id, slug or name."""
+        for t in self.teams():
+            if ref in (t["id"], t.get("slug"), t["name"]):
+                return t
+        raise OpenCMSError(404, f'No team "{ref}" that you belong to')
+
+    # ── Team members and roles ────────────────────────────────────────────────
+
+    def team_members(self, tid: str) -> list:
+        """[{user: {id, name, email}, teamRole, joinedAt}]; teamRole is team_owner, team_admin or member."""
+        return self.get(f"/teams/{tid}/members")
+
+    def people(self) -> list:
+        """The organization's active users, to add to a team (team admins and owners)."""
+        return self.get("/users/directory")
+
+    def find_person(self, ref: str) -> dict:
+        """An active user of the organization by id, email or name."""
+        matches = [u for u in self.people() if ref in (u["id"], u["name"]) or ref.lower() == u["email"]]
+        if len(matches) != 1:
+            raise OpenCMSError(404, f'No one in the organization is "{ref}"' if not matches else f'More than one person is "{ref}": use their email')
+        return matches[0]
+
+    def add_team_member(self, tid: str, person: str, role: str = "member") -> dict:
+        """Adds someone from the organization (id, email or name) to the team. Team admins add admins and members;
+        only team owners add owners."""
+        return self.post(f"/teams/{tid}/members", {"userId": self.find_person(person)["id"], "teamRole": role})
+
+    def set_team_role(self, tid: str, person: str, role: str) -> dict:
+        """Changes a member's team role (team_owner, team_admin or member); owners' roles are for owners to change."""
+        return self.patch(f"/teams/{tid}/members/{self._team_member(tid, person)}", {"teamRole": role})
+
+    def remove_team_member(self, tid: str, person: str) -> None:
+        """Removes someone from the team and all its projects."""
+        self.delete(f"/teams/{tid}/members/{self._team_member(tid, person)}")
+
+    def _team_member(self, tid: str, ref: str) -> str:
+        matches = [m["user"]["id"] for m in self.team_members(tid) if ref in (m["user"]["id"], m["user"]["name"]) or ref.lower() == m["user"]["email"]]
+        if len(matches) != 1:
+            raise OpenCMSError(404, f'No team member "{ref}"' if not matches else f'More than one team member is "{ref}": use their email')
+        return matches[0]
+
+    # ── Project members and roles ─────────────────────────────────────────────
+
+    def my_access(self, pid: str) -> dict:
+        """Your role in the project and what it lets you do: {role, roleName, isTeamAdmin, permissions, contentTypes}
+        (contentTypes: the content types your entry permissions are limited to, or null for all)."""
+        return self.get(f"/projects/{pid}/me")
+
+    def project_members(self, pid: str) -> list:
+        """[{user: {id, name, email}, role, roleName, addedAt}], owners first; role is a default role's key or a custom role's
+        (custom:…), roleName what the app shows."""
+        return self.get(f"/projects/{pid}/members")
+
+    def add_project_member(self, pid: str, person: str, role: str = "contributor") -> list:
+        """Adds a member of the project's team (email, name or id) with a role: owner, admin, publisher, editor, author,
+        contributor, subscriber or a custom role (key or name). Needs members.manage; only owners and team admins add owners."""
+        tid = self.find_project(pid)["teamId"]
+        self.post(f"/projects/{pid}/members", {"userId": self._team_member(tid, person), "role": self.find_role(pid, role)["role"]})
+        return self.project_members(pid)
+
+    def set_project_role(self, pid: str, person: str, role: str) -> list:
+        """Gives a member another role (key or name). A project always keeps an owner."""
+        self.patch(f"/projects/{pid}/members/{self._project_member(pid, person)}", {"role": self.find_role(pid, role)["role"]})
+        return self.project_members(pid)
+
+    def remove_project_member(self, pid: str, person: str) -> list:
+        """Removes someone from the project (they stay on the team). Members may always remove themselves."""
+        self.delete(f"/projects/{pid}/members/{self._project_member(pid, person)}")
+        return self.project_members(pid)
+
+    def _project_member(self, pid: str, ref: str) -> str:
+        matches = [m["user"]["id"] for m in self.project_members(pid)
+                   if ref in (m["user"]["id"], m["user"]["name"]) or ref.lower() == m["user"]["email"]]
+        if len(matches) != 1:
+            raise OpenCMSError(404, f'No project member "{ref}"' if not matches else f'More than one project member is "{ref}": use their email')
+        return matches[0]
+
+    # ── Teams, projects and the organization ──────────────────────────────────
+
+    def create_team(self, name: str, description: str = "", owner: str | None = None) -> dict:
+        """A new team (org admins). Its first owner is you, or owner (an active user: email, name or id); it starts with the
+        built-in sections."""
+        body: dict = {"name": name, "description": description}
+        if owner:
+            body["ownerId"] = self.find_person(owner)["id"]
+        return self.post("/teams", body)
+
+    def update_team(self, team: str, name: str | None = None, description: str | None = None) -> dict:
+        """Renames a team or changes its description (team admins); its slug stays."""
+        changes = {k: v for k, v in (("name", name), ("description", description)) if v is not None}
+        return self.patch(f"/teams/{self.find_team(team)['id']}", changes)
+
+    def update_project(self, pid: str, name: str | None = None, description: str | None = None) -> dict:
+        """Renames a project or changes its description (settings.manage); its slug stays."""
+        changes = {k: v for k, v in (("name", name), ("description", description)) if v is not None}
+        return self.patch(f"/projects/{pid}", changes)
+
+    def audit_log(self, pid: str, limit: int = 50, before: str | None = None) -> list:
+        """The project's audit log, newest first (audit.read): [{action, actor, target, details, createdAt}]. For older
+        entries, pass the last one's createdAt as before."""
+        return self.get(f"/projects/{pid}/audit", limit=limit, before=before)
+
+    def library(self, team: str) -> list:
+        """The team library: content types (with their templates and global fields) and global fields saved for the
+        team's projects to add (opencms.py blueprints / install-blueprint)."""
+        return self.get(f"/teams/{self.find_team(team)['id']}/library")
+
+    def save_to_library(self, pid: str, kind: str, uid: str) -> dict:
+        """Saves a project's content type (kind content_type, with its templates and global fields) or global field (kind
+        global_field) to its team's library, replacing an earlier copy with the same uid (team admins). Word templates
+        aren't copied."""
+        return self.post(f"/projects/{pid}/library", {"kind": kind, "uid": uid})
+
+    def remove_from_library(self, team: str, ref: str) -> dict:
+        """Removes an item (id, uid or title) from the team library (team admins); projects keep their copies."""
+        tid = self.find_team(team)["id"]
+        found = [i for i in self.library(tid) if ref in (i["id"], i["uid"]) or ref.strip().lower() == i["title"].lower()]
+        if len(found) != 1:
+            raise OpenCMSError(404, f'No library item "{ref}"' if not found else f'More than one library item is "{ref}": use its id')
+        self.delete(f"/teams/{tid}/library/{found[0]['id']}")
+        return {"removed": found[0]["id"], "title": found[0]["title"]}
+
+    def users(self) -> list:
+        """Everyone in the organization, active or not (org admins): [{id, name, email, orgRole, isActive, createdAt}]."""
+        return self.get("/users")
+
+    def _user(self, ref: str) -> dict:
+        found = [u for u in self.users() if ref in (u["id"], u["name"]) or ref.lower() == u["email"]]
+        if len(found) != 1:
+            raise OpenCMSError(404, f'No user "{ref}"' if not found else f'More than one user is "{ref}": use their email')
+        return found[0]
+
+    def create_user(self, name: str, email: str, password: str, org_role: str = "member") -> dict:
+        """A new account (org admins), with the temporary password the person is given (the password rules apply);
+        org_role member or org_admin."""
+        return self.post("/users", {"name": name, "email": email, "password": password, "orgRole": org_role})
+
+    def update_user(self, person: str, name: str | None = None, org_role: str | None = None, active: bool | None = None) -> dict:
+        """Renames someone, changes their org role (member, org_admin) or deactivates / reactivates their account (org
+        admins; not your own role or account). Deactivated people can't sign in, and their tokens stop working at once."""
+        changes = {k: v for k, v in (("name", name), ("orgRole", org_role), ("isActive", active)) if v is not None}
+        return self.patch(f"/users/{self._user(person)['id']}", changes)
+
+    # ── Delivery: environments, tokens, webhooks, types ───────────────────────
+
+    def environments(self, pid: str) -> list:
+        """[{uid, name, publishedCount, createdAt}]: where entries can be published."""
+        return self.get(f"/projects/{pid}/environments")
+
+    def create_environment(self, pid: str, uid: str, name: str) -> dict:
+        """A new environment (settings.manage): uid like preview (lowercase letters, numbers, hyphens), name like Preview."""
+        return self.post(f"/projects/{pid}/environments", {"uid": uid, "name": name})
+
+    def rename_environment(self, pid: str, uid: str, name: str) -> dict:
+        return self.patch(f"/projects/{pid}/environments/{uid}", {"name": name})
+
+    def delete_environment(self, pid: str, uid: str, confirm: str | None = None) -> dict:
+        """Deletes an environment, which unpublishes everything in it and revokes its delivery tokens (websites using it
+        stop getting content). Two steps: without confirm, only says what would go; with confirm (its uid, once the user
+        agrees), deletes it."""
+        env = next((e for e in self.environments(pid) if e["uid"] == uid), None)
+        if not env:
+            raise OpenCMSError(404, f'No environment "{uid}"')
+        tokens = [t for t in self.delivery_tokens(pid) if t["environment"] == uid]
+        if confirm is None:
+            return {"deleted": False, "environment": env, "publishedEntries": env["publishedCount"], "deliveryTokens": len(tokens),
+                    "next": f'Nothing was deleted. Deleting {env["name"]} unpublishes its {env["publishedCount"]} entries and revokes its '
+                            f'{len(tokens)} delivery tokens. Show this to the user; to delete it, confirm with its uid "{uid}".'}
+        if confirm != uid:
+            raise OpenCMSError(400, f'To delete {env["name"]}, confirm with its uid "{uid}"')
+        self.delete(f"/projects/{pid}/environments/{uid}")
+        return {"deleted": True, "environment": env, "publishedEntries": env["publishedCount"], "deliveryTokens": len(tokens)}
+
+    def delivery_tokens(self, pid: str) -> list:
+        """[{id, name, environment, display, createdBy, createdAt, expiresAt?, lastUsedAt?}]: the tokens websites read
+        published content with (display: the token's first characters only)."""
+        return self.get(f"/projects/{pid}/tokens")
+
+    def create_delivery_token(self, pid: str, name: str, environment: str = "production", expires_at: str | None = None) -> dict:
+        """A Delivery API token for one environment (settings.manage). The response's token is shown only this once: create
+        one only when the user asks, give it to them, and don't repeat it elsewhere."""
+        return self.post(f"/projects/{pid}/tokens", {"name": name, "environment": environment, **({"expiresAt": expires_at} if expires_at else {})})
+
+    def revoke_delivery_token(self, pid: str, ref: str) -> dict:
+        """Revokes a delivery token (id or name) at once: websites using it stop getting content."""
+        found = [t for t in self.delivery_tokens(pid) if ref in (t["id"], t["name"])]
+        if len(found) != 1:
+            raise OpenCMSError(404, f'No delivery token "{ref}"' if not found else f'More than one delivery token is "{ref}": use its id')
+        self.delete(f"/projects/{pid}/tokens/{found[0]['id']}")
+        return {"revoked": found[0]["id"], "name": found[0]["name"]}
+
+    def webhooks(self, pid: str) -> list:
+        """[{id, name, url, events, environments, enabled}]: URLs OpenCMS POSTs signed events to."""
+        return self.get(f"/projects/{pid}/webhooks")
+
+    def _webhook(self, pid: str, ref: str) -> dict:
+        found = [w for w in self.webhooks(pid) if ref in (w["id"], w["name"])]
+        if len(found) != 1:
+            raise OpenCMSError(404, f'No webhook "{ref}"' if not found else f'More than one webhook is "{ref}": use its id')
+        return found[0]
+
+    def create_webhook(self, pid: str, name: str, url: str, events: list[str], environments: list[str] | None = None,
+                       enabled: bool = True) -> dict:
+        """A webhook (settings.manage): url (public https), events (entry.published, entry.unpublished, entry.deleted, ...),
+        environments (only their publishes; default all). The response's secret, for checking signatures, is shown only this
+        once: create one only when the user asks, and give it to them."""
+        return self.post(f"/projects/{pid}/webhooks", {"name": name, "url": url, "events": events, "environments": environments or [],
+                                                       "enabled": enabled})
+
+    def update_webhook(self, pid: str, ref: str, changes: dict) -> dict:
+        """Changes a webhook: any of name, url, events, environments, enabled."""
+        cur = self._webhook(pid, ref)
+        body = {k: cur[k] for k in ("name", "url", "events", "environments", "enabled")}
+        body.update(changes)
+        return self.put(f"/projects/{pid}/webhooks/{cur['id']}", body)
+
+    def rotate_webhook_secret(self, pid: str, ref: str) -> dict:
+        """A new signing secret (the old one stops working); shown only this once, like a new webhook's."""
+        return self.post(f"/projects/{pid}/webhooks/{self._webhook(pid, ref)['id']}/rotate-secret")
+
+    def delete_webhook(self, pid: str, ref: str) -> dict:
+        w = self._webhook(pid, ref)
+        self.delete(f"/projects/{pid}/webhooks/{w['id']}")
+        return {"deleted": w["id"], "name": w["name"]}
+
+    def test_webhook(self, pid: str, ref: str) -> dict:
+        """Sends a test event (ping) now; see webhook_deliveries for how it went."""
+        return self.post(f"/projects/{pid}/webhooks/{self._webhook(pid, ref)['id']}/test")
+
+    def webhook_deliveries(self, pid: str, ref: str) -> list:
+        """The webhook's recent deliveries, newest first: [{id, event, status, attempts, responseStatus?, error?, ...}]."""
+        return self.get(f"/projects/{pid}/webhooks/{self._webhook(pid, ref)['id']}/deliveries")
+
+    def types(self, pid: str, out: str | Path | None = None) -> dict:
+        """Saves the TypeScript types of what the Delivery API returns for this project's content (a .ts file)."""
+        headers: dict = {}
+        data = self.request("GET", f"/projects/{pid}/types", raw=True, response_headers=headers)
+        m = re.search(r'filename="?([^";]+)"?', headers.get("content-disposition", ""))
+        name = m.group(1) if m else "opencms-types.ts"
+        path = Path(out) if out else Path(name)
+        if path.is_dir():
+            path = path / name
+        path.write_bytes(data)
+        return {"path": str(path.resolve()), "filename": path.name, "size": len(data)}
+
+    # ── Languages ─────────────────────────────────────────────────────────────
+
+    def languages(self, pid: str) -> dict:
+        """{defaultLocale, locales: [{code, name, fallback?}]}: the project's languages. The default one is fixed (entries'
+        main values are in it); the others are translations, each falling back to another, then to the default."""
+        p = self.get(f"/projects/{pid}")
+        return {"defaultLocale": p["defaultLocale"], "locales": p["locales"]}
+
+    def _save_languages(self, pid: str, locales: list[dict]) -> dict:
+        p = self.put(f"/projects/{pid}/locales", {"locales": locales})
+        return {"defaultLocale": p["defaultLocale"], "locales": p["locales"]}
+
+    def add_language(self, pid: str, code: str, name: str, fallback: str | None = None) -> dict:
+        """Adds a language (code such as fr-fr, name such as French), optionally falling back to another of the project's
+        languages (settings.manage). Returns the languages."""
+        current = self.languages(pid)["locales"]
+        if any(l["code"] == code.lower() for l in current):
+            raise OpenCMSError(409, f'The project already has the language "{code}"')
+        return self._save_languages(pid, [*current, {"code": code, "name": name, **({"fallback": fallback} if fallback else {})}])
+
+    def update_language(self, pid: str, code: str, name: str | None = None, fallback: Any = ...) -> dict:
+        """Renames a language or changes what it falls back to (fallback None: straight to the default language)."""
+        current = self.languages(pid)["locales"]
+        if not any(l["code"] == code.lower() for l in current):
+            raise OpenCMSError(404, f'The project has no language "{code}"')
+        out = []
+        for l in current:
+            if l["code"] == code.lower():
+                l = {**l, **({"name": name} if name is not None else {})}
+                if fallback is not ...:
+                    l.pop("fallback", None)
+                    if fallback:
+                        l["fallback"] = fallback
+            out.append(l)
+        return self._save_languages(pid, out)
+
+    def remove_language(self, pid: str, code: str, confirm: str | None = None) -> dict:
+        """Removes a language, which deletes its translations of every entry, published ones too (can't be undone). Two
+        steps: without confirm, only says what would go; with confirm (the language's code, which the user has agreed to),
+        removes it. The default language can't be removed."""
+        langs = self.languages(pid)
+        lang = next((l for l in langs["locales"] if l["code"] == code.lower()), None)
+        if not lang:
+            raise OpenCMSError(404, f'The project has no language "{code}"')
+        if lang["code"] == langs["defaultLocale"]:
+            raise OpenCMSError(400, "The default language can't be removed")
+        if confirm is None:
+            return {"removed": False, "language": lang,
+                    "next": f'Nothing was removed. Removing {lang["name"]} deletes its translations of every entry, published ones '
+                            f'too. Show this to the user; to remove it, confirm with its code "{lang["code"]}".'}
+        if confirm.lower() != lang["code"]:
+            raise OpenCMSError(400, f'To remove {lang["name"]}, confirm with its code "{lang["code"]}"')
+        return {"removed": True, "language": lang, **self._save_languages(pid, [l for l in langs["locales"] if l["code"] != lang["code"]])}
+
+    def roles(self, pid: str) -> dict:
+        """{permissionsVersion, maxCustomRoles, roles: [{role, name, custom, customizable, members, defaults, effective,
+        contentTypes}]}: the default roles, then the project's custom roles. effective is what the role may do; defaults the
+        default role's own set (null for a custom role); contentTypes the content types its entry permissions are limited to
+        (null: all; []: none, so entries are read only). The owner role's effective set lists every permission key."""
+        return self.get(f"/projects/{pid}/roles")
+
+    def find_role(self, pid: str, ref: str, roles: dict | None = None) -> dict:
+        """A role by key (editor, custom:…) or name ("Legal reviewer"), with the project's permissionsVersion."""
+        data = roles or self.roles(pid)
+        for r in data["roles"]:
+            if ref == r["role"] or ref.strip().lower() == r["name"].lower():
+                return {**r, "permissionsVersion": data["permissionsVersion"]}
+        raise OpenCMSError(404, f'No role "{ref}" in this project: one of {", ".join(r["name"] for r in data["roles"])}')
+
+    def _save_role(self, pid: str, r: dict, permissions: list[str], content_types: Any = ...) -> dict:
+        body: dict = {"permissions": sorted(set(permissions)), "permissionsVersion": r["permissionsVersion"]}
+        if content_types is not ...:
+            body["contentTypes"] = content_types
+        return self.find_role(pid, r["role"], self.put(f"/projects/{pid}/roles/{r['role']}", body))
+
+    def set_role_permissions(self, pid: str, role: str, grant: list[str] | None = None, revoke: list[str] | None = None,
+                             permissions: list[str] | None = None, reset: bool = False) -> dict:
+        """Changes what a role may do (owners; not the owner role, never owner-only permissions): grant and revoke permission
+        keys, or give the whole set (permissions), or go back to a default role's defaults (reset). Members get it at once.
+        Returns the role."""
+        r = self.find_role(pid, role)
+        if reset:
+            if r["defaults"] is None:
+                raise OpenCMSError(400, f'"{r["name"]}" is a custom role: it has no defaults to go back to')
+            perms = r["defaults"]
+        elif permissions is not None:
+            perms = permissions
+        else:
+            perms = (set(r["effective"]) | set(grant or [])) - set(revoke or [])
+        return self._save_role(pid, r, list(perms))
+
+    def limit_role(self, pid: str, role: str, content_types: list[str] | None) -> dict:
+        """Limits a role's entry permissions (create, edit, delete, review, publish) to some content types (uids); entries of
+        the others stay readable and exportable. None lifts the limit; [] makes its entries read only everywhere (owners)."""
+        r = self.find_role(pid, role)
+        return self._save_role(pid, r, r["effective"], content_types)
+
+    def create_role(self, pid: str, name: str, from_role: str = "contributor") -> dict:
+        """A custom role (owners), starting as a copy of another role's permissions and content type limit (never owner-only
+        permissions). Returns the new role; members get it with set_project_role."""
+        r = self.find_role(pid, from_role)
+        data = self.post(f"/projects/{pid}/roles", {"name": name, "from": r["role"], "permissionsVersion": r["permissionsVersion"]})
+        return self.find_role(pid, name, data)
+
+    def rename_role(self, pid: str, role: str, name: str) -> dict:
+        """Renames a custom role; its key, and who holds it, stay the same."""
+        r = self.find_role(pid, role)
+        return self.find_role(pid, r["role"], self.patch(f"/projects/{pid}/roles/{r['role']}", {"name": name, "permissionsVersion": r["permissionsVersion"]}))
+
+    def delete_role(self, pid: str, role: str) -> dict:
+        """Deletes a custom role. Refused (409 role_in_use) while members hold it: give them another role first."""
+        r = self.find_role(pid, role)
+        self.request("DELETE", f"/projects/{pid}/roles/{r['role']}", query={"permissionsVersion": r["permissionsVersion"]})
+        return {"deleted": r["role"], "name": r["name"]}
+
+    def team_deletion(self, tid: str) -> dict:
+        """What deleting the team would delete: {team, projects, members, entries, contentTypes, ...} (team owners)."""
+        return self.get(f"/teams/{tid}/deletion")
+
+    def delete_team(self, tid: str, confirm: str | None = None) -> dict:
+        """Deletes a team and everything in it: its projects with all their content and files, its library and sections
+        (team owners, and org admins; can't be undone). Two steps: without confirm, only returns what would be deleted; with confirm (the
+        team's slug, which the user has typed or agreed to after seeing that summary), deletes it."""
+        summary = self.team_deletion(tid)
+        if confirm is None:
+            return {"deleted": False, **summary,
+                    "next": f'Nothing was deleted. Show this to the user; to delete, confirm with the team\'s slug "{summary["team"]["slug"]}".'}
+        self.request("DELETE", f"/teams/{tid}", {"confirm": confirm})
+        return {"deleted": True, "team": summary["team"], "projects": summary["projects"]}
+
+    def sections(self, tid: str) -> list:
+        return self.get(f"/teams/{tid}/sections")
+
+    def section(self, tid: str, uid: str) -> dict:
+        return self.get(f"/teams/{tid}/sections/{uid}")
+
+    def create_section(self, tid: str, definition: dict, acknowledge: bool = False) -> dict:
+        """A new section {title, uid?, description?, titleField?, fields?} (team admins)."""
+        return self.post(f"/teams/{tid}/sections", {**definition, **({"acknowledgeBreakingChanges": True} if acknowledge else {})})
+
+    def update_section(self, tid: str, uid: str, changes: dict, acknowledge: bool = False) -> dict:
+        """Saves changes over the current version (title, description, titleField, fields). Updates every flexible content type."""
+        cur = self.section(tid, uid)
+        body = {k: cur.get(k) for k in ("title", "description", "titleField", "fields")}
+        body.update(changes)
+        body["version"] = cur["version"]
+        if acknowledge:
+            body["acknowledgeBreakingChanges"] = True
+        return self.put(f"/teams/{tid}/sections/{uid}", body)
+
+    def delete_section(self, tid: str, uid: str, acknowledge: bool = False) -> dict:
+        self.request("DELETE", f"/teams/{tid}/sections/{uid}", query={"acknowledgeBreakingChanges": "true"} if acknowledge else None)
+        return {"deleted": uid}
+
+    def add_page(self, pid: str, eid: str, section: str, values: dict | None = None, position: int | None = None) -> dict:
+        """Adds a page (one of the team's sections) to a flexible document's entry and saves it."""
+        cur = self.entry(pid, eid)
+        ct = cur["contentType"]
+        field = next((f for f in ct["schema"] if f.get("type") == "blocks" and f.get("library")), None)
+        if not field:
+            raise OpenCMSError(400, f'"{ct["title"]}" isn\'t a flexible document: no blocks field of it uses the team\'s sections')
+        if not any(b["uid"] == section for b in field["blocks"]):
+            raise OpenCMSError(400, f'No section "{section}". The team\'s sections are: {", ".join(b["uid"] for b in field["blocks"]) or "none"}')
+        pages = list(cur["fields"].get(field["uid"]) or [])
+        pages.insert(len(pages) if position is None else position, {**(values or {}), "_block": section})
+        return self.put(f"/projects/{pid}/entries/{eid}", {"fields": {**cur["fields"], field["uid"]: pages}, "version": cur["version"]})
+
+    def content_type_from_entry(self, pid: str, eid: str, title: str, uid: str | None = None, copy_entry: bool = True) -> dict:
+        """A fixed content type shaped like a flexible document's entry: its fixed fields, then one group and form
+        step per page; and unless copy_entry=False a draft copy of the entry in it. The entry stays as it is.
+        Returns {contentType, entry: {id, title} | None, skippedPages}."""
+        body = {"title": title, "copyEntry": copy_entry, **({"uid": uid} if uid else {})}
+        return self.post(f"/projects/{pid}/entries/{eid}/content-type", body)
+
+    # ── Team library files (between installations) ────────────────────────────
+
+    def export_library(self, tid: str, out: str | Path | None = None, ids: list[str] | None = None, sections: list[str] | None = None) -> dict:
+        """Saves the team's library and sections (or only `ids` of library items / `sections` uids) as a file
+        to import into a team elsewhere. out: a file or folder (default: the app's file name, here)."""
+        query = {"ids": ",".join(ids) if ids is not None else None, "sections": ",".join(sections) if sections is not None else None}
+        data = self.request("GET", f"/teams/{tid}/library/export", query=query, raw=True)
+        file = json.loads(data)
+        team = next((t for t in self.teams() if t["id"] == tid), {"slug": "team"})
+        filename = f'{team.get("slug") or "team"}-library-{file["exportedAt"][:10]}.json'
+        path = Path(out) if out else Path(filename)
+        if path.is_dir():
+            path = path / filename
+        path.write_bytes(data)
+        return {"path": str(path.resolve()), "items": [f'{i["kind"]}:{i["uid"]}' for i in file["items"]]}
+
+    def import_library(self, tid: str, file: str | Path, preview: bool = False, only: list[str] | None = None, acknowledge: bool = False) -> dict:
+        """Imports a library file (team admins): adds new items and replaces changed ones; preview=True only says
+        what it would do. only: the items to import, as "kind:uid". Sections that would change existing pages
+        are refused (409 breaking_changes) until acknowledge=True."""
+        data = json.loads(Path(file).read_text(encoding="utf-8"))
+        if only is not None:
+            missing = [k for k in only if not any(f'{i.get("kind")}:{i.get("uid")}' == k for i in data.get("items", []))]
+            if missing:
+                raise OpenCMSError(400, f'Not in the file: {", ".join(missing)}')
+            data = {**data, "items": [i for i in data.get("items", []) if f'{i.get("kind")}:{i.get("uid")}' in only]}
+        body = json.dumps(data).encode()
+        path = f"/teams/{tid}/library/import" + ("/preview" if preview else "")
+        return self.request("POST", path, data=body, content_type="text/plain; charset=utf-8",
+                            query={"acknowledgeBreakingChanges": "true"} if acknowledge and not preview else None)
+
+    def move_field(self, pid: str, content_type: str, field: str, into: str = "", after: str | None = None, acknowledge: bool = False,
+                   global_field: bool = False) -> dict:
+        """Moves a field (its uid path, e.g. "phase" or "contacts.email"; through blocks, "sections.hero.heading")
+        into a group (`into`, a path; "" for the top level), after the field `after` there (default: last).
+        Every entry's values move with it, also its history and published copies. Moving out of a list
+        (a multiple group) moves only its first item's value: that needs acknowledge=True. With
+        global_field=True, `content_type` is a global field's uid: the move is inside it, and the values
+        move in every content type using it, wherever they do."""
+        cur = self.get(f"/projects/{pid}/global-fields/{content_type}") if global_field else self.content_type(pid, content_type)
+        schema, moves = moved_in_schema(cur["schema"], field, into, after, content_type)
+        update = self.update_global_field if global_field else self.update_content_type
+        return update(pid, content_type, {"schema": schema, "moves": moves}, acknowledge)
+
+    def move_section_field(self, tid: str, section: str, field: str, into: str = "", after: str | None = None, acknowledge: bool = False) -> dict:
+        """Moves a field inside one of the team's sections (paths as for move_field, from the section's fields);
+        its values move along in that section's pages, in the entries of every flexible content type of the
+        team's projects (team admins)."""
+        cur = self.section(tid, section)
+        fields, moves = moved_in_schema(cur["fields"], field, into, after, section)
+        return self.update_section(tid, section, {"fields": fields, "moves": moves}, acknowledge)
+
+    def copy_field(self, pid: str, source: str, field: str, to: str | None = None, to_pid: str | None = None, into: str = "",
+                   after: str | None = None, acknowledge: bool = False) -> dict:
+        """Copies a field with everything in it (a group's fields, a blocks field's block types), as the builder's Copy and
+        Paste do. source and to name a schema: a content type's uid, "global:<uid>" for a global field or "section:<uid>"
+        for one of the project's team's sections; `to` defaults to the source, to_pid to the project. field is a uid path
+        (contacts.email; through blocks, sections.hero is a block type and sections.hero.heading a field of it); into is
+        the list it goes in ("" the top level, a group's path, or a blocks field's path to paste a group or block type as
+        a block type); after, the uid there to put it after (default: last). A taken uid gets a new one, a taken name
+        " (copy)". Adding a required field to a content type with entries needs acknowledge=True."""
+        src = self._schema_doc(pid, source)
+        dst = src if to in (None, source) and to_pid in (None, pid) else self._schema_doc(to_pid or pid, to or source)
+        chain = [x for x in field.split(".") if x]
+        items, parent = list_at(src["schema"], chain[:-1])
+        f = next((x for x in items or [] if x.get("uid") == chain[-1]), None) if chain else None
+        if f is None:
+            raise OpenCMSError(400, f'There\'s no field "{field}" in {src["name"]}')
+        schema = copy.deepcopy(dst["schema"])
+        target_chain = [x for x in into.split(".") if x]
+        targets, target = list_at(schema, target_chain)
+        if targets is None:
+            raise OpenCMSError(400, f'"{into}" isn\'t a group or modular blocks field of {dst["name"]}')
+        problem = paste_problem(schema, f, target_chain, dst["kind"])
+        if problem:
+            raise OpenCMSError(400, f'Can\'t paste "{field}" into {into or "the top level"} of {dst["name"]}: {problem}')
+        at = len(targets) if after is None else next((i + 1 for i, x in enumerate(targets) if x.get("uid") == after), None)
+        if at is None:
+            raise OpenCMSError(400, f'There\'s no field "{after}" in "{into or "the top level"}"')
+        pasted = pasted_field(targets, f, bool(target_chain), dst["kind"], into_blocks=bool(target) and target["type"] == "blocks")
+        targets.insert(at, pasted)
+        changes: dict = {dst["key"]: schema}
+        # A top-level field put after another joins that one's form step (the server puts unplaced ones in the last).
+        layout = dst["doc"].get("formLayout")
+        if dst["kind"] == "content-type" and not target_chain and after is not None and layout:
+            changes["formLayout"] = {**layout, "steps": [{**st, "fields": [u for x in st["fields"] for u in ([x, pasted["uid"]] if x == after else [x])]}
+                                                        for st in layout["steps"]]}
+        saved = dst["save"](changes, acknowledge)
+        return {"field": ".".join(target_chain + [pasted["uid"]]), "displayName": pasted["displayName"], "type": pasted["type"],
+                "into": dst["name"], "version": saved.get("version")}
+
+    def markdown_field(self, pid: str, schema_ref: str, field: str, markdown: bool = True) -> dict:
+        """Lets a single-line or multi-line text field hold Markdown (markdown=False: plain text again). schema_ref names
+        the schema as for copy_field (a content type's uid, global:<uid> or section:<uid>); field is a uid path (contacts.name,
+        through blocks pages.quote.text). Forms then offer a Markdown preview, and documents print it formatted where the
+        template prints formatted text (the default template, a richText block), as plain text in {{placeholders}}. Not for
+        a field with a format (email, URL…), a list of values or the title field: the save is refused (400, invalid_schema)."""
+        doc = self._schema_doc(pid, schema_ref)
+        schema = copy.deepcopy(doc["schema"])
+        chain = [x for x in field.split(".") if x]
+        items, _ = list_at(schema, chain[:-1])
+        f = next((x for x in items or [] if x.get("uid") == chain[-1]), None) if chain else None
+        if f is None or f.get("type") not in ("text", "multiline"):
+            raise OpenCMSError(400, f'"{field}" isn\'t a single-line or multi-line text field of {doc["name"]}')
+        options = {k: v for k, v in (f.get("options") or {}).items() if k != "markdown"}
+        if markdown:
+            options["markdown"] = True
+        if options:
+            f["options"] = options
+        else:
+            f.pop("options", None)
+        return doc["save"]({doc["key"]: schema}, False)
+
+    def _schema_doc(self, pid: str, ref: str) -> dict:
+        """A content type, global field ("global:<uid>") or section of the project's team ("section:<uid>"): its fields
+        and how to save them."""
+        kind, _, uid = ref.rpartition(":")
+        if kind == "global":
+            doc = self.get(f"/projects/{pid}/global-fields/{uid}")
+            return {"kind": "global-field", "name": f'global field "{uid}"', "doc": doc, "schema": doc["schema"], "key": "schema",
+                    "save": lambda changes, ack: self.update_global_field(pid, uid, changes, ack)}
+        if kind == "section":
+            tid = self.find_project(pid)["team"]["id"]
+            doc = self.section(tid, uid)
+            return {"kind": "section", "name": f'section "{uid}"', "doc": doc, "schema": doc["fields"], "key": "fields",
+                    "save": lambda changes, ack: self.update_section(tid, uid, changes, ack)}
+        if kind:
+            raise OpenCMSError(400, f'"{ref}": use a content type\'s uid, global:<uid> or section:<uid>')
+        doc = self.content_type(pid, uid)
+        return {"kind": "content-type", "name": f'content type "{uid}"', "doc": doc, "schema": doc["schema"], "key": "schema",
+                "save": lambda changes, ack: self.update_content_type(pid, uid, changes, ack)}
+
+    def print_as_table(self, pid: str, content_type: str, field: str, table: bool = True) -> dict:
+        """Shows a group field (uid, or group.uid inside a group) as a table in generated Word and PDF
+        documents (table=False: as headings and values again). The entry form doesn't change."""
+        cur = self.content_type(pid, content_type)
+        schema = json.loads(json.dumps(cur["schema"]))
+        f = find_field(schema, field)
+        if not f or f.get("type") not in ("group", "global_field"):
+            raise OpenCMSError(400, f'"{field}" isn\'t a group or global field of {content_type}')
+        if table:
+            f["printAs"] = "table"
+        else:
+            f.pop("printAs", None)
+        return self.update_content_type(pid, content_type, {"schema": schema})
+
+    # ── Entries ───────────────────────────────────────────────────────────────
+
+    def entries(self, pid: str, content_type: str | None = None, q: str | None = None, limit: int = 100, offset: int = 0) -> dict:
+        return self.get(f"/projects/{pid}/entries", contentType=content_type, q=q, limit=limit, offset=offset)
+
+    def entry(self, pid: str, eid: str) -> dict:
+        return self.get(f"/projects/{pid}/entries/{eid}")
+
+    def create_entry(self, pid: str, content_type: str, fields: dict) -> dict:
+        return self.post(f"/projects/{pid}/entries", {"contentType": content_type, "fields": fields})
+
+    def update_entry(self, pid: str, eid: str, fields: dict, merge: bool = True) -> dict:
+        """Saves field values over the current version; merge=True keeps fields not given."""
+        cur = self.entry(pid, eid)
+        values = {**cur["fields"], **fields} if merge else fields
+        return self.put(f"/projects/{pid}/entries/{eid}", {"fields": values, "version": cur["version"]})
+
+    def delete_entry(self, pid: str, eid: str) -> dict:
+        """Deletes an entry, with its history, and takes it off every environment (entries.delete.own / .any). Links to it
+        then show as missing. Ask the user first: it can't be undone."""
+        entry = self.entry(pid, eid)
+        self.delete(f"/projects/{pid}/entries/{eid}")
+        return {"deleted": eid, "title": entry["title"]}
+
+    def entry_history(self, pid: str, eid: str) -> list:
+        """[{version, reason, workflowStage, createdBy, createdAt, ...}], newest first: the entry's saved versions (saves by
+        one person within 10 minutes share one), stage changes and restores."""
+        return self.get(f"/projects/{pid}/entries/{eid}/versions")
+
+    def entry_version(self, pid: str, eid: str, version: int) -> dict:
+        """One saved version of an entry, with its field values."""
+        return self.get(f"/projects/{pid}/entries/{eid}/versions/{version}")
+
+    def restore_entry(self, pid: str, eid: str, version: int) -> dict:
+        """Restores an earlier version: its field values are saved as a new version (as the history panel does), so
+        nothing is lost. An approved entry goes back to draft."""
+        old = self.entry_version(pid, eid, version)
+        cur = self.entry(pid, eid)
+        return self.put(f"/projects/{pid}/entries/{eid}", {"fields": old["fields"], "version": cur["version"], "restoredFrom": version})
+
+    def remove_translation(self, pid: str, eid: str, locale: str) -> dict:
+        """Removes an entry's translation into one language (an edit of the entry). Returns the entry."""
+        cur = self.entry(pid, eid)
+        return self.request("DELETE", f"/projects/{pid}/entries/{eid}/translations/{locale}", query={"version": cur["version"]})
+
+    def entry_exports(self, pid: str, eid: str) -> list:
+        """The entry's last 20 exports, newest first: [{id, format, status, filename, createdBy, createdAt, ...}]."""
+        return self.get(f"/projects/{pid}/entries/{eid}/exports")
+
+    def download_export(self, pid: str, export_id: str, out: str | Path | None = None) -> dict:
+        """Saves a finished export's file (out: a file or folder; default: its name here). Returns {path, filename, size}."""
+        exp = self.get(f"/projects/{pid}/exports/{export_id}")
+        if exp["status"] != "done":
+            raise OpenCMSError(409, f"The export isn't ready: it's {exp['status']}")
+        data = self.request("GET", f"/projects/{pid}/exports/{export_id}/download", raw=True)
+        path = Path(out) if out else Path(exp["filename"])
+        if path.is_dir():
+            path = path / exp["filename"]
+        path.write_bytes(data)
+        return {"path": str(path.resolve()), "filename": exp["filename"], "size": len(data)}
+
+    def translate_entry(self, pid: str, eid: str, locale: str, fields: dict) -> dict:
+        cur = self.entry(pid, eid)
+        return self.put(f"/projects/{pid}/entries/{eid}/translations/{locale}", {"fields": fields, "version": cur["version"]})
+
+    def move_entry(self, pid: str, eid: str, to: str, comment: str | None = None) -> dict:
+        """Workflow: to = in_review | approved | draft."""
+        cur = self.entry(pid, eid)
+        return self.post(f"/projects/{pid}/entries/{eid}/workflow", {"to": to, "version": cur["version"], **({"comment": comment} if comment else {})})
+
+    def publish(self, pid: str, eid: str, environments: list[str]) -> dict:
+        cur = self.entry(pid, eid)
+        return self.post(f"/projects/{pid}/entries/{eid}/publish", {"environments": environments, "version": cur["version"]})
+
+    def unpublish(self, pid: str, eid: str, environments: list[str]) -> dict:
+        return self.post(f"/projects/{pid}/entries/{eid}/unpublish", {"environments": environments})
+
+    # ── Assets ────────────────────────────────────────────────────────────────
+
+    def upload_asset(self, pid: str, file: str | Path) -> dict:
+        return self.upload(f"/projects/{pid}/assets", file)
+
+    def assets(self, pid: str, q: str | None = None, kind: str | None = None, limit: int = 48, offset: int = 0) -> dict:
+        """{items: [{id, filename, title, alt, contentType, kind, size, width?, height?, version, publicUrl, ...}], total}, newest
+        first; q searches titles and file names, kind is image or document."""
+        return self.get(f"/projects/{pid}/assets", q=q, kind=kind, limit=limit, offset=offset)
+
+    def find_asset(self, pid: str, ref: str) -> str:
+        """An asset id by id, or by its exact title or file name."""
+        if re.fullmatch(r"[0-9a-f]{24}", ref):
+            return ref
+        found = [a for a in self.assets(pid, q=ref, limit=100)["items"] if ref in (a["title"], a["filename"])]
+        if len(found) != 1:
+            raise OpenCMSError(404, f'No file "{ref}" in this project' if not found else f'More than one file is "{ref}": use its id')
+        return found[0]["id"]
+
+    def asset(self, pid: str, ref: str) -> dict:
+        """One asset, with usedBy (entries using it) and publishedUses (published entries using it)."""
+        return self.get(f"/projects/{pid}/assets/{self.find_asset(pid, ref)}")
+
+    def update_asset(self, pid: str, ref: str, title: str | None = None, alt: str | None = None) -> dict:
+        """Changes an asset's title and/or alt text (the description read out for an image)."""
+        cur = self.asset(pid, ref)
+        return self.patch(f"/projects/{pid}/assets/{cur['id']}", {"title": title if title is not None else cur["title"],
+                                                                  "alt": alt if alt is not None else cur["alt"]})
+
+    def replace_asset(self, pid: str, ref: str, file: str | Path) -> dict:
+        """Replaces an asset's file (an image with an image, a document with a document): entries using it get the new one,
+        and its version goes up."""
+        return self.upload(f"/projects/{pid}/assets/{self.find_asset(pid, ref)}/file", file, method="PUT")
+
+    def download_asset(self, pid: str, ref: str, out: str | Path | None = None, width: int | None = None,
+                       height: int | None = None, fmt: str | None = None) -> dict:
+        """Saves an asset's file (out: a file or folder); for images, optionally resized (width, height) or converted
+        (fmt: jpeg, png, webp or avif). Returns {path, filename, size}."""
+        a = self.asset(pid, ref)
+        headers: dict = {}
+        data = self.request("GET", f"/projects/{pid}/assets/{a['id']}/file", raw=True, response_headers=headers,
+                            query={"w": width, "h": height, "format": fmt})
+        name = a["filename"] if not fmt else f"{Path(a['filename']).stem}.{'jpg' if fmt == 'jpeg' else fmt}"
+        path = Path(out) if out else Path(name)
+        if path.is_dir():
+            path = path / name
+        path.write_bytes(data)
+        return {"path": str(path.resolve()), "filename": path.name, "size": len(data)}
+
+    def delete_asset(self, pid: str, ref: str) -> dict:
+        """Deletes an asset (your own with assets.upload, anyone's with assets.delete.any). Refused (409 asset_in_use) while
+        published content uses it; drafts using it then show it as missing. Ask the user first."""
+        a = self.asset(pid, ref)
+        self.delete(f"/projects/{pid}/assets/{a['id']}")
+        return {"deleted": a["id"], "title": a["title"], "usedBy": a["usedBy"]}
+
+    # ── Templates and exports ─────────────────────────────────────────────────
+
+    def blueprints(self, pid: str) -> list:
+        """[{id, source, kind, uid, title, description, version}]: the built-in blueprints and the team library's items this
+        project can add (content_types.manage or global_fields.manage)."""
+        return self.get(f"/projects/{pid}/blueprints")
+
+    def install_blueprint(self, pid: str, ref: str) -> dict:
+        """Adds a blueprint (id, uid or title) to the project as a copy: a content type with its templates and the global
+        fields it needs, or a global field. 409 if the project already has one with that uid. Returns {kind, uid}."""
+        found = [b for b in self.blueprints(pid) if ref in (b["id"], b["uid"]) or ref.strip().lower() == b["title"].lower()]
+        if len(found) != 1:
+            raise OpenCMSError(404, f'No blueprint "{ref}"' if not found else f'More than one blueprint is "{ref}": use its id')
+        return self.post(f"/projects/{pid}/blueprints/{found[0]['id']}")
+
+    def templates(self, pid: str, content_type: str | None = None) -> list:
+        return self.get(f"/projects/{pid}/templates", contentType=content_type)
+
+    def find_template(self, pid: str, content_type: str, ref: str | None) -> str | None:
+        """A template id by id or name; None for the generated default."""
+        if not ref or ref.lower() in ("default", "default (all fields)"):
+            return None
+        for t in self.templates(pid, content_type):
+            if ref in (t["id"], t["name"]):
+                return t["id"]
+        raise OpenCMSError(404, f'No template "{ref}" for content type "{content_type}"')
+
+    def create_template(self, pid: str, content_type: str, name: str, definition: dict | None = None) -> dict:
+        """A block template; definition = {layout, theme, page} replaces the starting copy of the default."""
+        t = self.post(f"/projects/{pid}/templates", {"contentType": content_type, "name": name})
+        if definition:
+            t = self.put(f"/projects/{pid}/templates/{t['id']}", {"name": name, **definition, "version": t["version"]})
+        return t
+
+    def upload_word_template(self, pid: str, content_type: str, name: str, file: str | Path) -> dict:
+        return self.upload(f"/projects/{pid}/templates/docx", file, DOCX_TYPE, query={"contentType": content_type, "name": name})
+
+    def upload_markdown_template(self, pid: str, content_type: str, name: str, file: str | Path) -> dict:
+        """A .md with the same {{placeholders}} as Word templates; it makes Markdown exports (a zip with its pictures)."""
+        return self.upload(f"/projects/{pid}/templates/markdown", file, MARKDOWN_TYPE, query={"contentType": content_type, "name": name})
+
+    def _template_id(self, pid: str, ref: str) -> str:
+        found = [t for t in self.templates(pid) if ref in (t["id"], t["name"])]
+        if len(found) != 1:
+            raise OpenCMSError(404, f'No template "{ref}"' if not found else f'More than one template is "{ref}": use its id')
+        return found[0]["id"]
+
+    def template(self, pid: str, ref: str) -> dict:
+        """One template (id or name): a block template's {layout, theme, page}, or a Word or Markdown template's file and placeholder
+        count, with warnings about paths the content type doesn't have."""
+        return self.get(f"/projects/{pid}/templates/{self._template_id(pid, ref)}")
+
+    def update_template(self, pid: str, ref: str, changes: dict) -> dict:
+        """Saves changes to a template: any of name, layout, theme, page (block templates; a Word or Markdown template only takes a
+        new name: replace its file with replace_word_template / replace_markdown_template)."""
+        cur = self.template(pid, ref)
+        body = {"name": cur["name"], **({k: cur[k] for k in ("layout", "theme", "page") if k in cur} if cur.get("kind") not in FILE_TEMPLATES else {})}
+        body.update(changes)
+        body["version"] = cur["version"]
+        return self.put(f"/projects/{pid}/templates/{cur['id']}", body)
+
+    def delete_template(self, pid: str, ref: str) -> dict:
+        """Deletes a template (templates.manage); earlier exports keep their files. Ask the user first."""
+        tid = self._template_id(pid, ref)
+        self.delete(f"/projects/{pid}/templates/{tid}")
+        return {"deleted": tid}
+
+    def _file_template(self, pid: str, ref: str, kind: str | None) -> dict:
+        t = self.template(pid, ref)
+        if t.get("kind") not in FILE_TEMPLATES or (kind and t["kind"] != kind):
+            raise OpenCMSError(400, f'"{t["name"]}" isn\'t a {FILE_TEMPLATES[kind][0] if kind else "Word or Markdown"} template')
+        return t
+
+    def download_template_file(self, pid: str, ref: str, out: str | Path | None = None, kind: str | None = None) -> dict:
+        """Saves a Word template's .docx or a Markdown template's .md (out: a file or folder). Returns {path, filename, size}."""
+        t = self._file_template(pid, ref, kind)
+        data = self.request("GET", f"/projects/{pid}/templates/{t['id']}/file", raw=True)
+        name = (t.get("file") or {}).get("filename") or f"{t['name']}{FILE_TEMPLATES[t['kind']][2]}"
+        path = Path(out) if out else Path(name)
+        if path.is_dir():
+            path = path / name
+        path.write_bytes(data)
+        return {"path": str(path.resolve()), "filename": path.name, "size": len(data)}
+
+    def replace_template_file(self, pid: str, ref: str, file: str | Path, kind: str | None = None) -> dict:
+        """Replaces a Word or Markdown template's file (checked like an upload); exports from then on use the new file."""
+        t = self._file_template(pid, ref, kind)
+        return self.upload(f"/projects/{pid}/templates/{t['id']}/file", file, FILE_TEMPLATES[t["kind"]][1], method="PUT", query={"version": t["version"]})
+
+    def download_word_template(self, pid: str, ref: str, out: str | Path | None = None) -> dict:
+        """Saves a Word template's .docx (out: a file or folder). Returns {path, filename, size}."""
+        return self.download_template_file(pid, ref, out, "docx")
+
+    def replace_word_template(self, pid: str, ref: str, file: str | Path) -> dict:
+        """Replaces a Word template's .docx (checked like an upload); exports from then on use the new file."""
+        return self.replace_template_file(pid, ref, file, "docx")
+
+    def download_markdown_template(self, pid: str, ref: str, out: str | Path | None = None) -> dict:
+        """Saves a Markdown template's .md (out: a file or folder). Returns {path, filename, size}."""
+        return self.download_template_file(pid, ref, out, "markdown")
+
+    def replace_markdown_template(self, pid: str, ref: str, file: str | Path) -> dict:
+        """Replaces a Markdown template's .md (checked like an upload); exports from then on use the new file."""
+        return self.replace_template_file(pid, ref, file, "markdown")
+
+    def export(self, pid: str, eid: str, fmt: str = "docx", template: str | None = None, locale: str | None = None,
+               out: str | Path | None = None, wait: float = 120) -> dict:
+        """Exports an entry as PDF, Word or Markdown (fmt pdf, docx or md), waits for it, and saves the file. Returns
+        {path, filename, size}. A Markdown export is a zip: "<entry>.md" and a "<entry>_images/" folder of its pictures."""
+        entry = self.entry(pid, eid)
+        template_id = self.find_template(pid, entry["contentType"]["uid"], template)
+        exp = self.post(f"/projects/{pid}/entries/{eid}/exports", {"format": fmt, "templateId": template_id, **({"locale": locale} if locale else {})})
+        deadline = time.time() + wait
+        while exp["status"] in ("queued", "running"):
+            if time.time() > deadline:
+                raise OpenCMSError(0, f"The export is still being made after {wait:.0f} s (export {exp['id']})")
+            time.sleep(1)
+            exp = self.get(f"/projects/{pid}/exports/{exp['id']}")
+        if exp["status"] != "done":
+            raise OpenCMSError(0, f"The export failed: {exp.get('error', 'unknown error')}")
+        data = self.request("GET", f"/projects/{pid}/exports/{exp['id']}/download", raw=True)
+        path = Path(out) if out else Path(exp["filename"])
+        if path.is_dir():
+            path = path / exp["filename"]
+        path.write_bytes(data)
+        return {"path": str(path.resolve()), "filename": exp["filename"], "size": len(data), "export": exp["id"]}
+
+    # ── Tables and spreadsheets ───────────────────────────────────────────────
+
+    def read_spreadsheet(self, pid: str, file: str | Path) -> list:
+        """An .xlsx (every sheet), .csv or .tsv file, read by the server as the app reads it:
+        [{name, rows: [[cell text]], hidden?, truncated?}]."""
+        return self.upload(f"/projects/{pid}/spreadsheets/read", file)["sheets"]
+
+    def read_table(self, pid: str, file: str | Path, sheet: str | int | None = None, cells: str | None = None,
+                   header: bool = True, columns: list[str] | None = None, max_rows: int | None = None) -> dict:
+        """A table field value from a spreadsheet: {table: {header, rows} | None, sheet, truncated}.
+        sheet: name or 1-based number (default: the first visible sheet with data); cells: a range
+        such as "A1:D20" or "B:D"; columns: a field's fixed columns, matched by name."""
+        sheets = self.read_spreadsheet(pid, file)
+        chosen = pick_sheet(sheets, sheet)
+        grid = slice_range(chosen["rows"], cells) if cells else chosen["rows"]
+        table, truncated = table_from_grid(grid, header, columns, max_rows)
+        if chosen.get("truncated"):
+            truncated["sheet"] = True
+        return {"table": table, "sheet": chosen["name"], "truncated": truncated}
+
+    def import_table(self, pid: str, eid: str, field: str, file: str | Path, sheet: str | int | None = None,
+                     cells: str | None = None, header: bool = True, append: bool = False) -> dict:
+        """Reads a spreadsheet into an entry's table field (a uid, or group.uid) and saves the entry.
+        append=True adds the rows after the table's own (columns matched by name)."""
+        cur = self.entry(pid, eid)
+        f = find_field(cur["contentType"]["schema"], field)
+        if not f or f.get("type") != "table":
+            raise OpenCMSError(400, f'"{field}" isn\'t a table field of this entry\'s content type ({cur["contentType"]["uid"]})')
+        options = f.get("options") or {}
+        existing = get_path(cur["fields"], field)
+        keep = existing if append and isinstance(existing, dict) and existing.get("rows") else None
+        max_rows = options.get("maxRows", TABLE_LIMITS["maxRows"]) - (len(keep["rows"]) if keep else 0)
+        read = self.read_table(pid, file, sheet, cells, header, options.get("columns") or (keep["header"] if keep and header else None), max_rows)
+        if not read["table"]:
+            raise OpenCMSError(400, f'There\'s nothing to import in sheet "{read["sheet"]}"' + (f" ({cells})" if cells else ""))
+        table = read["table"]
+        if keep:
+            table = {"header": keep["header"], "rows": keep["rows"] + conform_table(table, keep["header"])["rows"]}
+        fields = set_path(dict(cur["fields"]), field, table)
+        saved = self.put(f"/projects/{pid}/entries/{eid}", {"fields": fields, "version": cur["version"]})
+        return {"entry": eid, "version": saved["version"], "field": field, "sheet": read["sheet"], "columns": table["header"],
+                "rows": len(table["rows"]), "truncated": read["truncated"]}
+
+    def export_table(self, pid: str, eid: str, field: str, fmt: str = "xlsx", out: str | Path | None = None) -> dict:
+        """Saves an entry's table field (a uid, or group.uid) as an .xlsx or .csv file, written by the
+        server exactly as the table's "Export spreadsheet…" makes it. out: a file or a folder (default:
+        "<entry title> - <field name>.<fmt>" in the current folder). Returns {path, filename, size, columns, rows}."""
+        if fmt not in ("xlsx", "csv"):
+            raise OpenCMSError(400, f'Export as "xlsx" or "csv", not "{fmt}"')
+        cur = self.entry(pid, eid)
+        f = find_field(cur["contentType"]["schema"], field)
+        if not f or f.get("type") != "table":
+            raise OpenCMSError(400, f'"{field}" isn\'t a table field of this entry\'s content type ({cur["contentType"]["uid"]})')
+        table = get_path(cur["fields"], field)
+        if not isinstance(table, dict) or not table.get("header"):
+            raise OpenCMSError(400, f'The entry\'s "{field}" table is empty: there\'s nothing to export')
+        columns = (f.get("options") or {}).get("columns")
+        if columns and table["header"] != columns:   # as the editor shows it
+            table = conform_table(table, columns)
+        data = self.request("POST", f"/projects/{pid}/spreadsheets/write", data=json.dumps({"header": table["header"], "rows": table["rows"]}).encode(),
+                            content_type="text/plain; charset=utf-8", query={"format": fmt, "name": f.get("displayName") or field}, raw=True)
+        filename = safe_filename(f'{cur.get("title") or "Untitled"} - {f.get("displayName") or field}', fmt)
+        path = Path(out) if out else Path(filename)
+        if path.is_dir():
+            path = path / filename
+        path.write_bytes(data)
+        return {"path": str(path.resolve()), "filename": path.name, "size": len(data), "columns": table["header"], "rows": len(table["rows"])}
+
+    # ── Entries as a spreadsheet ──────────────────────────────────────────────
+
+    def entry_columns(self, pid: str, content_type: str) -> dict:
+        """The columns a content type's entries can be exported with, as the entries list's "Export…" offers them:
+        {contentType, columns: [{key, label}], tree}. A field column's key is its uid path (contacts.email; a
+        block's fields include the block type: pages.quote.author); $id, $stage, $publishedIn and $updatedAt are
+        the entry's own details. Files and images, tables and diagrams have no column."""
+        return self.get(f"/projects/{pid}/entries/spreadsheet-columns", contentType=content_type)
+
+    def export_entries(self, pid: str, content_type: str, entry_ids: list[str] | None = None, columns: list[str] | None = None,
+                       fmt: str = "xlsx", locale: str | None = None, out: str | Path | None = None,
+                       stage: str | None = None, mine: bool = False, search: str | None = None) -> dict:
+        """Saves entries of one content type as an .xlsx or .csv file, a row per entry (newest change first), written
+        by the server exactly as the entries list's "Export…" / "Export all…" make it. entry_ids: these entries (default:
+        all of the content type, up to 1000, or only those matching stage (draft, in_review, approved), mine (created by
+        you) and search (in titles), the entries list's filters); columns: keys or labels from entry_columns (default:
+        every field's); locale: the language to export (default: the project's default). out: a file or a folder
+        (default: "<content type>.<fmt>" in the current folder). Returns {path, filename, size, entries, columns}."""
+        if fmt not in ("xlsx", "csv"):
+            raise OpenCMSError(400, f'Export as "xlsx" or "csv", not "{fmt}"')
+        if entry_ids and (stage or mine or search):
+            raise OpenCMSError(400, "Give either entry ids or filters (stage, mine, search), not both")
+        info = self.entry_columns(pid, content_type)
+        by_label = {c["label"]: c["key"] for c in info["columns"]}
+        keys = [by_label.get(c, c) for c in columns] if columns else None
+        body = {"contentType": content_type, "format": fmt, **({"entryIds": entry_ids} if entry_ids else {}),
+                **({"columns": keys} if keys else {}), **({"locale": locale} if locale else {}),
+                **({"stage": stage} if stage else {}), **({"mine": True} if mine else {}), **({"q": search} if search else {})}
+        headers: dict = {}
+        data = self.request("POST", f"/projects/{pid}/entries/spreadsheet", body, raw=True, response_headers=headers)
+        filename = safe_filename(info["contentType"]["title"], fmt, "entries")
+        path = Path(out) if out else Path(filename)
+        if path.is_dir():
+            path = path / filename
+        path.write_bytes(data)
+        labels = {c["key"]: c["label"] for c in info["columns"]}
+        chosen = keys or [c["key"] for c in info["columns"] if not c["key"].startswith("$")]
+        return {"path": str(path.resolve()), "filename": path.name, "size": len(data),
+                "entries": int(headers.get("x-entry-count", 0)), "columns": [labels[k] for k in chosen if k in labels]}
+
+    # ── Diagrams ──────────────────────────────────────────────────────────────
+
+    def render_diagram(self, pid: str, file: str | Path, out: str | Path | None = None) -> dict:
+        """Has the server draw a .drawio file as OpenCMS will print it: {id, width, height, url}.
+        With out=, also saves the PNG there, to look at before using the diagram."""
+        xml = read_diagram(file)
+        r = self.request("POST", f"/projects/{pid}/diagrams", data=xml.encode(), content_type="application/xml")
+        if out:
+            r["png"] = self.save_picture(r["url"], out)
+        return r
+
+    def import_diagram(self, pid: str, eid: str, field: str, file: str | Path, out: str | Path | None = None,
+                       replace: int | None = None) -> dict:
+        """Puts a .drawio file in an entry's diagram field (a uid, or group.uid) and saves the entry.
+        In a rich text field, the diagram is added at the end of the text, or replaces the text's
+        diagram number `replace` (1 is the first), as the editor's draw.io button does."""
+        cur = self.entry(pid, eid)
+        f = diagram_target(cur, field)
+        xml = read_diagram(file)
+        number = None
+        if f["type"] == "rich_text":
+            doc = copy.deepcopy(get_path(cur["fields"], field)) or {"type": "doc", "content": []}
+            nodes = rich_diagrams(doc)
+            if replace is not None:
+                if not 1 <= replace <= len(nodes):
+                    raise OpenCMSError(400, f'The entry\'s "{field}" has {len(nodes)} diagram(s): there\'s no diagram {replace} to replace')
+                nodes[replace - 1]["attrs"] = {"xml": xml}
+                number = replace
+            else:
+                doc.setdefault("content", []).append({"type": "diagram", "attrs": {"xml": xml}})
+                number = len(nodes) + 1
+            fields = set_path(dict(cur["fields"]), field, doc)
+        else:
+            if replace is not None:
+                raise OpenCMSError(400, f'"{field}" is a diagram field: it holds one diagram, which an import replaces (leave out replace)')
+            fields = set_path(dict(cur["fields"]), field, {"xml": xml})
+        saved = self.put(f"/projects/{pid}/entries/{eid}", {"fields": fields, "version": cur["version"]})
+        value = get_path(saved["fields"], field)
+        diagram = rich_diagrams(value)[number - 1]["attrs"] if number else value
+        result = {"entry": eid, "version": saved["version"], "field": field,
+                  "diagram": {k: diagram[k] for k in ("id", "width", "height")}}
+        if number:
+            result["number"] = number
+        picture = saved.get("diagrams", {}).get(diagram["id"])
+        if out and picture:
+            result["png"] = self.save_picture(picture["url"], out)
+        return result
+
+    def export_diagram(self, pid: str, eid: str, field: str, out: str | Path | None = None, number: int | None = None) -> dict:
+        """Saves an entry's diagram field (a uid, or group.uid) as a .drawio file, as the field's
+        "Export .drawio file" does: the saved draw.io XML, unchanged. In a rich text field, diagram
+        `number` of the text (default 1; the result's "count" says how many there are). out: a file
+        or a folder (default: "<entry title> - <field name>.drawio" in the current folder, "<field
+        name> diagram" for rich text). Returns {path, filename, size, diagram}."""
+        cur = self.entry(pid, eid)
+        f = diagram_target(cur, field)
+        name = f.get("displayName") or field
+        extra = {}
+        if f["type"] == "rich_text":
+            nodes = rich_diagrams(get_path(cur["fields"], field))
+            n = number or 1
+            if not 1 <= n <= len(nodes):
+                raise OpenCMSError(400, f'The entry\'s "{field}" has {len(nodes)} diagram(s): there\'s no diagram {n} to export')
+            diagram = nodes[n - 1]["attrs"]
+            name = f"{name} diagram" + (f" {n}" if len(nodes) > 1 else "")
+            extra = {"number": n, "count": len(nodes)}
+        else:
+            diagram = get_path(cur["fields"], field)
+            if not isinstance(diagram, dict) or not diagram.get("xml"):
+                raise OpenCMSError(400, f'The entry\'s "{field}" diagram is empty: there\'s nothing to export')
+        filename = safe_filename(f'{cur.get("title") or "Untitled"} - {name}', "drawio", "diagram")
+        path = Path(out) if out else Path(filename)
+        if path.is_dir():
+            path = path / filename
+        data = diagram["xml"].encode("utf-8")
+        path.write_bytes(data)
+        return {"path": str(path.resolve()), "filename": path.name, "size": len(data), "diagram": diagram.get("id"), **extra}
+
+    def save_picture(self, url: str, out: str | Path) -> str:
+        """Downloads a signed picture URL (it needs no token) to out."""
+        try:
+            with urllib.request.urlopen(f"{self.url}{url}", timeout=self.timeout) as res:
+                Path(out).write_bytes(res.read())
+        except urllib.error.URLError as e:
+            raise OpenCMSError(0, f"Couldn't download the picture: {e}") from None
+        return str(Path(out).resolve())
+
+    def starter_word_file(self, pid: str, content_type: str, out: str | Path) -> str:
+        data = self.request("GET", f"/projects/{pid}/templates/starter", query={"contentType": content_type}, raw=True)
+        Path(out).write_bytes(data)
+        return str(Path(out).resolve())
+
+    def starter_markdown_file(self, pid: str, content_type: str, out: str | Path) -> str:
+        """A .md with every placeholder of a content type, which fills in as it is: a start for a Markdown template."""
+        data = self.request("GET", f"/projects/{pid}/templates/starter", query={"contentType": content_type, "format": "md"}, raw=True)
+        Path(out).write_bytes(data)
+        return str(Path(out).resolve())
+
+
+# ── Tables ────────────────────────────────────────────────────────────────────
+# The same rules as the app's import (tableFromGrid in packages/shared/src/tables.ts).
+
+def pick_sheet(sheets: list, sheet: str | int | None) -> dict:
+    if sheet is None or sheet == "":
+        return next((s for s in sheets if not s.get("hidden") and s["rows"]), sheets[0])
+    if isinstance(sheet, int) or str(sheet).isdigit():
+        n = int(sheet)
+        if 1 <= n <= len(sheets):
+            return sheets[n - 1]
+    for s in sheets:
+        if s["name"] == sheet or s["name"].lower() == str(sheet).lower():
+            return s
+    raise OpenCMSError(400, f'No sheet "{sheet}"; the file has: {", ".join(s["name"] for s in sheets)}')
+
+
+def column_index(letters: str) -> int:
+    n = 0
+    for ch in letters.upper():
+        n = n * 26 + ord(ch) - 64
+    return n - 1
+
+
+def slice_range(rows: list, cells: str) -> list:
+    """The cells of an A1-style range: "B2:E40", "B:E" (whole columns), "B2:E" (to the last row)."""
+    m = re.fullmatch(r"\s*([A-Za-z]{1,3})(\d*)\s*:\s*([A-Za-z]{1,3})(\d*)\s*", cells)
+    if not m:
+        raise OpenCMSError(400, f'"{cells}" isn\'t a range like A1:D20 or B:D')
+    c0, c1 = sorted((column_index(m[1]), column_index(m[3])))
+    r0 = int(m[2]) - 1 if m[2] else 0
+    r1 = int(m[4]) if m[4] else len(rows)
+    return [[(r[c] if c < len(r) else "") for c in range(c0, c1 + 1)] for r in rows[r0:r1]]
+
+
+def conform_table(table: dict, columns: list[str]) -> dict:
+    """The table with exactly these columns: cells by column name (ignoring case), or in order when no name matches."""
+    key = lambda s: s.strip().lower()  # noqa: E731
+    src = [next((i for i, h in enumerate(table["header"]) if key(h) == key(c)), -1) for c in columns]
+    by_position = all(i < 0 for i in src)
+    def cell(row: list, i: int) -> str:
+        at = i if by_position else src[i]
+        return row[at] if 0 <= at < len(row) else ""
+    return {"header": list(columns), "rows": [[cell(r, i) for i in range(len(columns))] for r in table["rows"]]}
+
+
+def table_from_grid(grid: list, header: bool = True, columns: list[str] | None = None, max_rows: int | None = None) -> tuple[dict | None, dict]:
+    """Rows of cells as a table value: blank rows and trailing blank columns dropped, rows padded."""
+    max_rows = min(max_rows if max_rows is not None else TABLE_LIMITS["maxRows"], TABLE_LIMITS["maxRows"])
+    cleaned = [[str(c if c is not None else "").strip("\r\n")[:TABLE_LIMITS["maxCellLength"]] for c in r] for r in grid]
+    cleaned = [r for r in cleaned if any(c.strip() for c in r)]
+    width = 0
+    for r in cleaned:
+        last = len(r)
+        while last and not r[last - 1].strip():
+            last -= 1
+        width = max(width, last)
+    if not width:
+        return None, {"rows": 0, "columns": 0}
+    padded = [[r[i] if i < len(r) else "" for i in range(width)] for r in cleaned]
+    if header:
+        head, rows = [h.strip()[:TABLE_LIMITS["maxHeaderLength"]] for h in padded[0]], padded[1:]
+    else:
+        head, rows = [f"Column {i + 1}" for i in range(width)], padded
+    dropped_columns = 0
+    if columns:
+        dropped_columns = max(0, width - len(columns))
+        t = conform_table({"header": head, "rows": rows}, columns)
+        head, rows = t["header"], t["rows"]
+    elif width > TABLE_LIMITS["maxColumns"]:
+        dropped_columns = width - TABLE_LIMITS["maxColumns"]
+        head, rows = head[:TABLE_LIMITS["maxColumns"]], [r[:TABLE_LIMITS["maxColumns"]] for r in rows]
+    dropped_rows = max(0, len(rows) - max_rows)
+    return {"header": head, "rows": rows[:max_rows]}, {"rows": dropped_rows, "columns": dropped_columns}
+
+
+def safe_filename(name: str, ext: str, fallback: str = "table") -> str:
+    """A file name without characters Windows refuses (as safeFilename in packages/shared/src/tableExport.ts)."""
+    base = re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f]', "_", name).strip(" .")[:100] or fallback
+    return f"{base}.{ext}"
+
+
+# ── Diagrams ──────────────────────────────────────────────────────────────────
+# The same check as the app's (diagramXmlProblem in packages/shared/src/diagrams.ts).
+
+DIAGRAM_MAX_XML = 1_000_000
+DRAWIO_ROOT = re.compile(r"^(?:\ufeff)?\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--.*?-->\s*)*<(mxfile|mxGraphModel)[\s>]", re.S)
+
+
+def diagram_target(entry: dict, field: str) -> dict:
+    """The field a diagram goes in or comes from: a diagram field, or a rich text field (whose
+    text holds diagrams as {"type": "diagram", "attrs": {"xml": …}} nodes)."""
+    f = find_field(entry["contentType"]["schema"], field)
+    if not f or f.get("type") not in ("diagram", "rich_text"):
+        raise OpenCMSError(400, f'"{field}" isn\'t a diagram or rich text field of this entry\'s content type ({entry["contentType"]["uid"]})')
+    return f
+
+
+def rich_diagrams(doc) -> list[dict]:
+    """The diagram nodes of a rich text document, in order (the objects themselves)."""
+    out: list[dict] = []
+    def walk(nodes):
+        for n in nodes or []:
+            if isinstance(n, dict):
+                if n.get("type") == "diagram" and isinstance(n.get("attrs"), dict):
+                    out.append(n)
+                walk(n.get("content"))
+    if isinstance(doc, dict):
+        walk(doc.get("content"))
+    return out
+
+
+def read_diagram(file: str | Path) -> str:
+    xml = Path(file).read_text(encoding="utf-8")
+    if not DRAWIO_ROOT.match(xml):
+        raise OpenCMSError(400, f"{file} isn't a draw.io diagram (it should start with <mxfile> or <mxGraphModel>)")
+    if len(xml) > DIAGRAM_MAX_XML:
+        raise OpenCMSError(400, f"{file} is too big: a diagram can be at most {DIAGRAM_MAX_XML:,} characters of XML")
+    return xml
+
+
+def fields_at(schema: list, chain: list[str]) -> list | None:
+    """The field list a uid chain leads to ([] is the top level): a group's fields, or through a
+    blocks field, a block type's (the step after the blocks field is the block type's uid)."""
+    fields, i = schema, 0
+    while i < len(chain):
+        f = next((x for x in fields if x.get("uid") == chain[i]), None)
+        if f is None:
+            return None
+        if f.get("type") == "blocks":
+            bt = next((b for b in f.get("blocks", []) if i + 1 < len(chain) and b.get("uid") == chain[i + 1]), None)
+            if bt is None:
+                return None
+            fields, i = bt["fields"], i + 2
+        elif f.get("type") == "group":
+            fields, i = f["fields"], i + 1
+        else:
+            return None
+    return fields
+
+
+def moved_in_schema(schema: list, field: str, into: str, after: str | None, name: str) -> tuple[list, list]:
+    """A copy of `schema` with the field at path `field` moved into the group at path `into` ("" for the top
+    level), after the field `after` there (default: last), and the move to send with it."""
+    schema = json.loads(json.dumps(schema))
+    src = field.split(".")
+    dst = [p for p in into.split(".") if p]
+    source, target = fields_at(schema, src[:-1]), fields_at(schema, dst)
+    f = next((x for x in source or [] if x.get("uid") == src[-1]), None)
+    if f is None:
+        raise OpenCMSError(400, f'There\'s no field "{field}" in {name}')
+    if target is None:
+        raise OpenCMSError(400, f'"{into}" isn\'t a group of {name}')
+    if any(x.get("uid") == f["uid"] for x in target) and source is not target:
+        raise OpenCMSError(400, f'"{into or "the top level"}" already has a field "{f["uid"]}"')
+    if dst[:len(src)] == src:
+        raise OpenCMSError(400, "A field can't go into itself")
+    source.remove(f)
+    at = len(target) if after is None else next((i + 1 for i, x in enumerate(target) if x.get("uid") == after), None)
+    if at is None:
+        raise OpenCMSError(400, f'There\'s no field "{after}" in "{into or "the top level"}"')
+    target.insert(at, f)
+    return schema, ([] if dst + [f["uid"]] == src else [{"from": src, "to": dst + [f["uid"]]}])
+
+
+def list_at(schema: list, chain: list[str]) -> tuple[list | None, dict | None]:
+    """The list a uid chain leads to ([] is the top level) and the field holding it (None at the top level), as the
+    builder's field tree has them: a group's or block type's fields, or a blocks field's block types. (None, None)
+    when it leads nowhere else."""
+    items, holder = schema, None
+    for uid in chain:
+        holder = next((x for x in items if x.get("uid") == uid), None)
+        if holder is None or holder.get("type") not in ("group", "blocks"):
+            return None, None
+        items = holder["fields"] if holder["type"] == "group" else holder["blocks"]
+    return items, holder
+
+
+def _contains(f: dict, test) -> bool:
+    return test(f) or any(_contains(c, test) for c in (f.get("fields") or f.get("blocks") or []))
+
+
+def paste_problem(schema: list, field: dict, chain: list[str], kind: str) -> str | None:
+    """Why `field` can't be pasted into the list at `chain` of a schema of that kind ("content-type", "global-field",
+    "section"), or None. The client's pasteProblem (client/src/utils/schemaTree.ts): keep the two alike."""
+    _, target = list_at(schema, chain)
+    if target and target["type"] == "blocks":
+        if target.get("library"):
+            return "the block types of this field are the team's sections"
+        if field.get("type") != "group":
+            return "only a group or a block type can be pasted as a block type"
+    has = lambda t: _contains(field, lambda x: x.get("type") == t)  # noqa: E731
+    what = "a section" if kind == "section" else "a global field"
+    if kind != "content-type" and has("blocks"):
+        return f"{what} can't contain a modular blocks field"
+    if kind != "content-type" and has("global_field"):
+        return f"{what} can't contain a global field"
+    if kind == "section" and has("reference"):
+        return "a section is shared by the team's projects, so it can't link to one project's entries"
+    if has("blocks") and any(list_at(schema, chain[:i + 1])[1]["type"] == "blocks" for i in range(len(chain))):
+        return "a block can't contain another modular blocks field"
+    if field.get("type") == "blocks" and field.get("library"):
+        if chain:
+            return "only a top-level field can use the team's sections"
+        if any(x.get("type") == "blocks" and x.get("library") for x in schema):
+            return "only one field can use the team's sections"
+    return None
+
+
+def to_uid(name: str) -> str:
+    """A uid from a name, as the app makes them (toUid in packages/shared/src/fields.ts)."""
+    base = re.sub(r"^_+|_+$", "", re.sub(r"[^a-z0-9]+", "_", name.lower()))[:64]
+    if not base:
+        return "field"
+    return base if re.match(r"[a-z]", base) else f"f_{base}"[:64]
+
+
+def unique_uid(base: str, taken: list[str]) -> str:
+    if base not in taken:
+        return base
+    n = 2
+    while f"{base[:60]}_{n}" in taken:
+        n += 1
+    return f"{base[:60]}_{n}"
+
+
+def pasted_field(siblings: list, field: dict, nested: bool, kind: str, into_blocks: bool) -> dict:
+    """The copy of `field` that goes among `siblings`, as the client's pasteField makes it: a block type in a blocks
+    field (no required, multiple, printAs), a group elsewhere (no titleField), translatable only at the top level of a
+    content type or global field; a taken uid gets a new one, a taken name " (copy)"."""
+    f = copy.deepcopy(field)
+    kept = {k: f.pop(k) for k in ("titleField", "required", "multiple", "printAs", "localized") if k in f}
+    for k in (("titleField",) if into_blocks else ("required", "multiple", "printAs")):
+        if k in kept:
+            f[k] = kept[k]
+    if "localized" in kept and not into_blocks and not nested and kind != "section":
+        f["localized"] = kept["localized"]
+    taken = [x.get("uid") for x in siblings]
+    name_taken = any(x.get("displayName") == f.get("displayName") for x in siblings)
+    if f["uid"] in taken or name_taken:
+        base = to_uid(f.get("displayName") or f["type"])
+        followed = f["uid"] == base or re.fullmatch(rf"{base}_\d+", f["uid"]) is not None
+        if name_taken:
+            f["displayName"] = f'{f["displayName"]} (copy)'
+        f["uid"] = unique_uid(to_uid(f["displayName"]) if followed else f["uid"], taken)
+    return f
+
+
+def find_field(schema: list, path: str) -> dict | None:
+    """A field by uid, or through groups by group.uid."""
+    fields, f = schema, None
+    for part in path.split("."):
+        f = next((x for x in fields if x.get("uid") == part), None)
+        if f is None:
+            return None
+        fields = f.get("fields") or []
+    return f
+
+
+def get_path(values: dict, path: str):
+    for part in path.split("."):
+        if not isinstance(values, dict):
+            return None
+        values = values.get(part)
+    return values
+
+
+def set_path(values: dict, path: str, value) -> dict:
+    *groups, last = path.split(".")
+    target = values
+    for part in groups:
+        target[part] = dict(target.get(part) or {})
+        target = target[part]
+    target[last] = value
+    return values
+
+
+# ── Command line ──────────────────────────────────────────────────────────────
+
+def read_json(value: str) -> Any:
+    """JSON from a string, '@file', or '-' (stdin)."""
+    if value == "-":
+        return json.load(sys.stdin)
+    if value.startswith("@"):
+        return json.loads(Path(value[1:]).read_text())
+    return json.loads(value)
+
+
+def configure(args: argparse.Namespace) -> dict:
+    client = OpenCMS(getattr(args, "url", None), getattr(args, "token", None))
+    user = client.me()   # check the address and token before saving them
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    CONFIG_PATH.write_text(json.dumps({"url": client.url, "token": client.token}, indent=2))
+    CONFIG_PATH.chmod(stat.S_IRUSR | stat.S_IWUSR)
+    return {"saved": str(CONFIG_PATH), "url": client.url, "signedInAs": user}
+
+
+def main(argv: list[str] | None = None) -> int:
+    # --url and --token work before or after the command (`opencms.py configure --url … --token …`).
+    # SUPPRESS keeps a value given in one place from being reset by the other's default.
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--url", default=argparse.SUPPRESS, help=f"address of OpenCMS (default: OPENCMS_URL, the saved config, or {DEFAULT_URL})")
+    common.add_argument("--token", default=argparse.SUPPRESS, help="personal access token (default: OPENCMS_TOKEN or the saved config)")
+    ap = argparse.ArgumentParser(prog="opencms.py", description="OpenCMS from the command line (prints JSON).", parents=[common])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def cmd(name: str, help_: str, *arguments: tuple):
+        p = sub.add_parser(name, help=help_, parents=[common])
+        for flags, kwargs in arguments:
+            p.add_argument(*flags, **kwargs)
+        return p
+
+    pid = (("project",), {"help": "project id, slug or name"})
+    cmd("configure", "save the address and token (checks them first)")
+    cmd("whoami", "the token's owner")
+    cmd("teams", "your teams")
+    cmd("projects", "projects you can open", (("--team",), {}))
+    cmd("create-project", "a new project (team admins)", (("team",), {"help": "team id, slug or name"}), (("name",), {}), (("--description",), {"default": ""}))
+    cmd("delete-project", "delete a project and everything in it (owners; can't be undone). Without --confirm, only shows what "
+        "would be deleted", pid, (("--confirm",), {"metavar": "SLUG", "help": "the project's slug, to really delete it"}))
+    cmd("content-types", "a project's content types", pid)
+    cmd("content-type", "one content type with its schema", pid, (("uid",), {}))
+    cmd("create-content-type", "from JSON {title, uid?, description?, titleField?, schema, formLayout?}", pid, (("definition",), {"help": "JSON, @file or -"}))
+    cmd("update-content-type", "save changes (JSON with any of title, description, titleField, schema, formLayout)", pid, (("uid",), {}),
+        (("changes",), {"help": "JSON, @file or -"}), (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"}))
+    cmd("delete-content-type", "delete a content type with its templates (none of its entries may be left); can't be undone", pid, (("uid",), {}))
+    cmd("content-type-history", "every save of a content type's schema, newest first", pid, (("uid",), {}))
+    cmd("delete-global-field", "delete a global field no content type uses", pid, (("uid",), {}))
+    cmd("move-field", "move a field into a group (or to the top level); entries' values move with it", pid,
+        (("content_type",), {}), (("field",), {"help": "its uid path, e.g. phase or contacts.email"}),
+        (("--into",), {"default": "", "help": "the group's uid path (default: the top level)"}),
+        (("--after",), {"help": "the field there to put it after (default: last)"}),
+        (("--acknowledge",), {"action": "store_true", "help": "confirm a move out of a list (only its first item's value moves)"}),
+        (("--global",), {"action": "store_true", "dest": "global_field", "help": "the content type is a global field's uid: move inside it"}))
+    cmd("copy-field", "copy a field (with its fields or block types) and paste it into the same or another schema, as the builder does", pid,
+        (("source",), {"help": "content type uid, global:<uid> or section:<uid> (a section of the project's team)"}),
+        (("field",), {"help": "its uid path, e.g. phase, contacts.email or sections.hero (a block type)"}),
+        (("--to",), {"help": "the schema to paste into, named like source (default: the source)"}),
+        (("--to-project",), {"help": "the project of --to (default: the same)"}),
+        (("--into",), {"default": "", "help": "a group's or blocks field's uid path (default: the top level)"}),
+        (("--after",), {"help": "the field there to put it after (default: last)"}),
+        (("--acknowledge",), {"action": "store_true", "help": "confirm adding a required field to a content type with entries"}))
+    cmd("markdown-field", "let a single-line or multi-line text field hold Markdown: previewed in forms, printed formatted in documents", pid,
+        (("schema",), {"help": "a content type's uid, global:<uid> or section:<uid>"}),
+        (("field",), {"help": "its uid path, e.g. summary or contacts.note"}),
+        (("--off",), {"action": "store_true", "help": "back to plain text"}))
+    cmd("print-as-table", "show a group field as a table in Word and PDF documents (the form stays the same)", pid,
+        (("content_type",), {}), (("field",), {"help": "the group's uid (group.uid inside a group)"}),
+        (("--off",), {"action": "store_true", "help": "back to headings and values"}))
+    cmd("global-fields", "a project's global fields", pid)
+    cmd("create-global-field", "from JSON {title, uid?, description?, schema}", pid, (("definition",), {"help": "JSON, @file or -"}))
+    cmd("global-field", "one global field with its schema", pid, (("uid",), {}))
+    cmd("update-global-field", "save changes (JSON with any of title, description, schema); content types using it get them too", pid,
+        (("uid",), {}), (("changes",), {"help": "JSON, @file or -"}), (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"}))
+    team = (("team",), {"help": "team id, slug or name"})
+    ack = (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"})
+    cmd("sections", "a team's sections (the pages of flexible documents)", team)
+    cmd("section", "one section with its fields (and, for team admins, the content types using the sections)", team, (("uid",), {}))
+    cmd("create-section", "from JSON {title, uid?, description?, titleField?, fields?} (team admins)", team, (("definition",), {"help": "JSON, @file or -"}), ack)
+    cmd("update-section", "save changes (JSON with any of title, description, titleField, fields)", team, (("uid",), {}),
+        (("changes",), {"help": "JSON, @file or -"}), ack)
+    cmd("delete-section", "remove a section from the team's library", team, (("uid",), {}), ack)
+    roles = {"choices": ["team_owner", "team_admin", "member"]}
+    cmd("team-members", "a team's members and their team roles", team)
+    cmd("people", "the organization's users, to add to teams (team admins)")
+    cmd("add-team-member", "add someone from the organization to a team", team, (("person",), {"help": "email, name or id"}),
+        (("--role",), {"default": "member", **roles}))
+    cmd("set-team-role", "change a member's team role (only owners appoint or change owners)", team, (("person",), {"help": "email, name or id"}),
+        (("role",), roles))
+    cmd("remove-team-member", "remove someone from a team and all its projects", team, (("person",), {"help": "email, name or id"}))
+    person = (("person",), {"help": "email, name or id"})
+    role = (("role",), {"help": "role key (editor, custom:…) or name"})
+    cmd("my-access", "your role in a project and what it lets you do", pid)
+    cmd("project-members", "a project's members and their roles", pid)
+    cmd("add-project-member", "add someone from the project's team to it (members.manage)", pid, person,
+        (("--role",), {"default": "contributor", "help": "owner, admin, publisher, editor, author, contributor, subscriber or a custom role "
+                                                       "(default: contributor)"}))
+    cmd("set-project-role", "give a project member another role (a project always keeps an owner)", pid, person, role)
+    cmd("remove-project-member", "remove someone from a project (they stay on the team)", pid, person)
+    cmd("create-team", "a new team (org admins)", (("name",), {}), (("--description",), {"default": ""}),
+        (("--owner",), {"help": "its first owner (email, name or id; default: you)"}))
+    cmd("update-team", "rename a team or change its description (team admins)", team, (("--name",), {}), (("--description",), {}))
+    cmd("update-project", "rename a project or change its description", pid, (("--name",), {}), (("--description",), {}))
+    cmd("audit-log", "a project's audit log, newest first", pid, (("--limit",), {"type": int, "default": 50}),
+        (("--before",), {"help": "createdAt of the last entry seen, for older ones"}))
+    cmd("library", "a team's library of content types and global fields", team)
+    cmd("save-to-library", "save a project's content type or global field to its team's library (team admins)", pid,
+        (("kind",), {"choices": ["content_type", "global_field"]}), (("uid",), {}))
+    cmd("remove-from-library", "remove an item from a team's library (projects keep their copies)", team, (("item",), {"help": "id, uid or title"}))
+    cmd("users", "everyone in the organization (org admins)")
+    cmd("create-user", "a new account with a temporary password (org admins)", (("name",), {}), (("email",), {}), (("password",), {}),
+        (("--org-admin",), {"action": "store_true"}))
+    cmd("update-user", "rename someone, change their org role, or (de)activate their account (org admins)", (("person",), {"help": "email, name or id"}),
+        (("--name",), {}), (("--org-role",), {"choices": ["member", "org_admin"]}),
+        (("--deactivate",), {"action": "store_true"}), (("--activate",), {"action": "store_true"}))
+    cmd("environments", "where a project's entries can be published", pid)
+    cmd("add-environment", "a new environment", pid, (("uid",), {"help": "e.g. preview"}), (("name",), {"help": "e.g. Preview"}))
+    cmd("rename-environment", "rename an environment", pid, (("uid",), {}), (("name",), {}))
+    cmd("delete-environment", "delete an environment, unpublishing its content and revoking its tokens. Without --confirm, only says "
+        "what would go", pid, (("uid",), {}), (("--confirm",), {"metavar": "UID"}))
+    cmd("delivery-tokens", "a project's Delivery API tokens (first characters only)", pid)
+    cmd("create-delivery-token", "a Delivery API token (shown once: only when the user asks)", pid, (("name",), {}),
+        (("--env",), {"default": "production"}), (("--expires",), {"help": "date, e.g. 2027-12-31"}))
+    # Not "token" / "url": those are the global --token and --url.
+    cmd("revoke-delivery-token", "revoke a delivery token at once", pid, (("delivery_token",), {"metavar": "token", "help": "id or name"}))
+    cmd("webhooks", "a project's webhooks", pid)
+    cmd("create-webhook", "a webhook (its secret is shown once: only when the user asks)", pid, (("name",), {}), (("webhook_url",), {"metavar": "url"}),
+        (("--events",), {"required": True, "help": "comma-separated, e.g. entry.published,entry.unpublished"}),
+        (("--env",), {"default": "", "help": "only these environments (comma-separated; default all)"}),
+        (("--disabled",), {"action": "store_true"}))
+    cmd("update-webhook", "change a webhook (JSON with any of name, url, events, environments, enabled)", pid,
+        (("webhook",), {"help": "id or name"}), (("changes",), {"help": "JSON, @file or -"}))
+    cmd("rotate-webhook-secret", "a new signing secret (shown once)", pid, (("webhook",), {}))
+    cmd("delete-webhook", "delete a webhook", pid, (("webhook",), {}))
+    cmd("test-webhook", "send a test event now", pid, (("webhook",), {}))
+    cmd("webhook-deliveries", "a webhook's recent deliveries", pid, (("webhook",), {}))
+    cmd("types", "save the TypeScript types of the Delivery API's content", pid, (("--out",), {"help": "file or folder"}))
+    cmd("languages", "a project's languages (the default one first)", pid)
+    cmd("add-language", "add a language to a project (settings.manage)", pid, (("code",), {"help": "e.g. fr-fr"}), (("name",), {"help": "e.g. French"}),
+        (("--fallback",), {"help": "the language whose values show where it has none (default: the default language)"}))
+    cmd("set-language", "rename a language or change its fallback", pid, (("code",), {}), (("--name",), {}),
+        (("--fallback",), {"help": "another language's code"}), (("--no-fallback",), {"action": "store_true", "help": "fall back to the default language"}))
+    cmd("remove-language", "remove a language and its translations (can't be undone). Without --confirm, only says what would go", pid,
+        (("code",), {}), (("--confirm",), {"metavar": "CODE", "help": "the language's code, to really remove it"}))
+    cmd("roles", "a project's roles: what each may do, its content type limit, how many hold it", pid)
+    cmd("set-role", "change what a role may do (owners): grant or revoke permission keys, or reset a default role", pid, role,
+        (("--grant",), {"action": "append", "default": [], "help": "permission keys, comma-separated (repeatable)"}),
+        (("--revoke",), {"action": "append", "default": [], "help": "permission keys, comma-separated (repeatable)"}),
+        (("--reset",), {"action": "store_true", "help": "back to the default role's permissions"}))
+    cmd("limit-role", "limit a role's entry permissions to some content types; the others' entries stay read only (owners)", pid, role,
+        (("content_types",), {"nargs": "*", "metavar": "content_type", "help": "content type uids"}),
+        (("--all",), {"action": "store_true", "help": "lift the limit: all content types"}),
+        (("--none",), {"action": "store_true", "help": "no content types: entries are read only everywhere"}))
+    cmd("create-role", "a custom role, copying another role's permissions (owners)", pid, (("name",), {}),
+        (("--from",), {"dest": "from_role", "default": "contributor", "help": "the role to copy (default: contributor)"}))
+    cmd("rename-role", "rename a custom role (its key stays)", pid, role, (("name",), {}))
+    cmd("delete-role", "delete a custom role nobody holds", pid, role)
+    cmd("delete-team", "delete a team and everything in it (team owners; can't be undone). Without --confirm, only shows what "
+        "would be deleted", team, (("--confirm",), {"metavar": "SLUG", "help": "the team's slug, to really delete it"}))
+    cmd("move-section-field", "move a field inside a section; its pages' values move with it in every project", team,
+        (("section",), {"help": "section uid"}), (("field",), {"help": "its uid path, e.g. owner or details.note"}),
+        (("--into",), {"default": "", "help": "the group's uid path (default: the section's top level)"}),
+        (("--after",), {"help": "the field there to put it after (default: last)"}), ack)
+    cmd("content-type-from-entry", "a fixed content type shaped like a flexible document's entry (and a copy of the entry)", pid,
+        (("entry",), {}), (("title",), {"help": "the new content type's name"}), (("--uid",), {}),
+        (("--no-copy",), {"action": "store_true", "help": "only the content type, not a copy of the entry"}))
+    cmd("export-library", "save the team library and sections as a file for another installation", team,
+        (("--out",), {"help": "file or folder"}), (("--ids",), {"help": "only these library item ids, comma-separated"}),
+        (("--sections",), {"help": "only these section uids, comma-separated"}))
+    cmd("import-library", "import a library file into a team (team admins)", team, (("file",), {}),
+        (("--preview",), {"action": "store_true", "help": "only show what it would add or replace"}),
+        (("--only",), {"help": "items to import, comma-separated kind:uid (e.g. section:risks)"}), ack)
+    cmd("add-page", "add a page (a section) to a flexible document's entry", pid, (("entry",), {}), (("section",), {"help": "section uid"}),
+        (("--values",), {"help": "JSON of the page's field values, @file or -"}), (("--position",), {"type": int, "help": "where to put it (0 = first; default last)"}))
+    cmd("entries", "a project's entries", pid, (("--content-type",), {}), (("--q",), {}), (("--limit",), {"type": int, "default": 100}))
+    cmd("entry", "one entry", pid, (("entry",), {}))
+    cmd("create-entry", "a new draft entry", pid, (("content_type",), {}), (("fields",), {"help": "JSON object of field values, @file or -"}))
+    cmd("update-entry", "save field values (merged into the current ones unless --replace)", pid, (("entry",), {}),
+        (("fields",), {"help": "JSON, @file or -"}), (("--replace",), {"action": "store_true"}))
+    cmd("translate-entry", "save a translation's field values", pid, (("entry",), {}), (("locale",), {}), (("fields",), {"help": "JSON, @file or -"}))
+    cmd("remove-translation", "remove an entry's translation into one language", pid, (("entry",), {}), (("locale",), {}))
+    cmd("delete-entry", "delete an entry (and take it off every environment); can't be undone", pid, (("entry",), {}))
+    cmd("history", "an entry's saved versions, newest first", pid, (("entry",), {}))
+    cmd("entry-version", "one saved version of an entry, with its values", pid, (("entry",), {}), (("version",), {"type": int}))
+    cmd("restore", "save an earlier version's values as the entry's newest version", pid, (("entry",), {}), (("version",), {"type": int}))
+    cmd("exports", "an entry's recent exports", pid, (("entry",), {}))
+    cmd("download-export", "save a finished export's file", pid, (("export",), {"help": "export id"}), (("--out",), {"help": "file or folder"}))
+    cmd("workflow", "move an entry: in_review, approved or draft", pid, (("entry",), {}), (("to",), {"choices": ["in_review", "approved", "draft"]}), (("--comment",), {}))
+    cmd("publish", "publish the saved entry", pid, (("entry",), {}), (("--env",), {"default": "production", "help": "comma-separated environment uids"}))
+    cmd("unpublish", "take an entry off environments", pid, (("entry",), {}), (("--env",), {"default": "production"}))
+    cmd("upload", "upload a file to the asset library", pid, (("file",), {}))
+    cmd("assets", "a project's files, newest first", pid, (("--search",), {}), (("--kind",), {"choices": ["image", "document"]}),
+        (("--limit",), {"type": int, "default": 48}))
+    cmd("asset", "one file, with the entries using it", pid, (("asset",), {"help": "id, title or file name"}))
+    cmd("update-asset", "change a file's title or alt text", pid, (("asset",), {}), (("--title",), {}), (("--alt",), {}))
+    cmd("replace-asset", "replace a file (entries using it get the new one)", pid, (("asset",), {}), (("file",), {}))
+    cmd("download-asset", "save a file; images optionally resized or converted", pid, (("asset",), {}), (("--out",), {"help": "file or folder"}),
+        (("--width",), {"type": int}), (("--height",), {"type": int}), (("--format",), {"choices": ["jpeg", "png", "webp", "avif"]}))
+    cmd("delete-asset", "delete a file no published content uses; can't be undone", pid, (("asset",), {}))
+    cmd("templates", "a project's document templates", pid, (("--content-type",), {}))
+    cmd("create-template", "a block template (optionally from JSON {layout, theme, page})", pid, (("content_type",), {}), (("name",), {}),
+        (("--definition",), {"help": "JSON, @file or -"}))
+    cmd("upload-word-template", "upload a .docx with {{placeholders}} as a template", pid, (("content_type",), {}), (("name",), {}), (("file",), {}))
+    cmd("upload-markdown-template", "upload a .md with {{placeholders}} as a template (makes Markdown exports)", pid, (("content_type",), {}),
+        (("name",), {}), (("file",), {}))
+    cmd("template", "one template, with its layout (block) or placeholders (Word, Markdown)", pid, (("template",), {"help": "id or name"}))
+    cmd("update-template", "save changes to a template (JSON with any of name, layout, theme, page)", pid, (("template",), {}),
+        (("changes",), {"help": "JSON, @file or -"}))
+    cmd("delete-template", "delete a template (earlier exports keep their files)", pid, (("template",), {}))
+    cmd("download-word-template", "save a Word template's .docx", pid, (("template",), {}), (("--out",), {"help": "file or folder"}))
+    cmd("replace-word-template", "replace a Word template's .docx", pid, (("template",), {}), (("file",), {}))
+    cmd("starter-word-file", "download a .docx with every placeholder of a content type", pid, (("content_type",), {}), (("out",), {}))
+    cmd("download-markdown-template", "save a Markdown template's .md", pid, (("template",), {}), (("--out",), {"help": "file or folder"}))
+    cmd("replace-markdown-template", "replace a Markdown template's .md", pid, (("template",), {}), (("file",), {}))
+    cmd("starter-markdown-file", "download a .md with every placeholder of a content type", pid, (("content_type",), {}), (("out",), {}))
+    cmd("export", "export an entry and save the file (md: a zip with the .md and its pictures)", pid, (("entry",), {}),
+        (("--format",), {"choices": ["docx", "pdf", "md"], "default": "docx"}),
+        (("--template",), {"help": "template id or name (default: the generated one)"}), (("--locale",), {}), (("--out",), {"help": "file or folder"}))
+    table_args = ((("--sheet",), {"help": "sheet name or number (default: the first with data)"}),
+                  (("--range",), {"dest": "cells", "help": "cells to use, e.g. A1:D20 or B:D"}),
+                  (("--no-header",), {"action": "store_true", "help": "the first row is data, not column names"}))
+    cmd("read-spreadsheet", "the sheets of an .xlsx, .csv or .tsv file, as the app reads them", pid, (("file",), {}),
+        (("--sheet",), {"help": "only this sheet (name or number)"}), (("--max-rows",), {"type": int, "default": 50, "help": "rows to show per sheet (default 50)"}))
+    cmd("read-table", "a spreadsheet as a table field value {header, rows} (for create-entry values)", pid, (("file",), {}), *table_args,
+        (("--columns",), {"help": "a field's fixed columns, comma-separated, matched by name"}))
+    cmd("import-table", "read a spreadsheet into an entry's table field and save it", pid, (("entry",), {}),
+        (("field",), {"help": "the table field's uid (group.uid inside a group)"}), (("file",), {}), *table_args,
+        (("--append",), {"action": "store_true", "help": "add the rows after the table's own instead of replacing it"}))
+    cmd("export-table", "save an entry's table field as an Excel (.xlsx) or CSV file", pid, (("entry",), {}),
+        (("field",), {"help": "the table field's uid (group.uid inside a group)"}),
+        (("--format",), {"choices": ["xlsx", "csv"], "default": "xlsx"}), (("--out",), {"help": "file or folder"}))
+    cmd("entry-columns", "the columns a content type's entries can be exported to a spreadsheet with", pid, (("content_type",), {}))
+    cmd("export-entries", "save entries of one content type as an Excel (.xlsx) or CSV file, a row per entry", pid,
+        (("content_type",), {}), (("--ids",), {"help": "only these entry ids, comma-separated (default: all of the content type)"}),
+        (("--columns",), {"help": "column keys or labels from entry-columns, comma-separated (default: every field's)"}),
+        (("--format",), {"choices": ["xlsx", "csv"], "default": "xlsx"}), (("--locale",), {}), (("--out",), {"help": "file or folder"}),
+        (("--stage",), {"choices": ["draft", "in_review", "approved"], "help": "without --ids: only entries at this stage"}),
+        (("--mine",), {"action": "store_true", "help": "without --ids: only entries you created"}),
+        (("--search",), {"help": "without --ids: only entries with this in their title"}))
+    cmd("render-diagram", "draw a .drawio file as OpenCMS prints it (checks it; --out saves the PNG)", pid, (("file",), {}),
+        (("--out",), {"help": "save the rendered PNG here"}))
+    cmd("import-diagram", "put a .drawio file in an entry's diagram field, or add it to a rich text field, and save it", pid, (("entry",), {}),
+        (("field",), {"help": "the diagram or rich text field's uid (group.uid inside a group)"}), (("file",), {}),
+        (("--out",), {"help": "save the rendered PNG here"}),
+        (("--replace",), {"type": int, "help": "rich text: replace the text's diagram number N (1 is the first) instead of adding one at the end"}))
+    cmd("export-diagram", "save an entry's diagram field, or a diagram in a rich text field, as a .drawio file", pid, (("entry",), {}),
+        (("field",), {"help": "the diagram or rich text field's uid (group.uid inside a group)"}), (("--out",), {"help": "file or folder"}),
+        (("--number",), {"type": int, "help": "rich text: which of the text's diagrams (default 1)"}))
+    cmd("blueprints", "blueprints a project can add", pid)
+    cmd("install-blueprint", "add a blueprint to a project, as a copy", pid, (("blueprint",), {"help": "its id, uid or title"}))
+    cmd("api", "any other API call: METHOD /path (under /api)", (("method",), {}), (("path",), {}),
+        (("--data",), {"help": "JSON body, @file or -"}), (("--file",), {"help": "send this file as the raw body"}),
+        (("--content-type",), {"dest": "ctype"}), (("--query",), {"action": "append", "default": [], "help": "key=value (repeatable)"}),
+        (("--out",), {"help": "save a binary response here"}))
+    args = ap.parse_args(argv)
+
+    try:
+        if args.cmd == "configure":
+            result: Any = configure(args)
+        else:
+            g = OpenCMS(getattr(args, "url", None), getattr(args, "token", None))
+            project = lambda: g.find_project(args.project)["id"]  # noqa: E731
+            c = args.cmd
+            if c == "whoami": result = g.me()
+            elif c == "teams": result = g.teams()
+            elif c == "projects": result = g.projects(args.team)
+            elif c == "create-project": result = g.create_project(args.team, args.name, args.description)
+            elif c == "delete-project": result = g.delete_project(project(), args.confirm)
+            elif c == "content-types": result = g.content_types(project())
+            elif c == "content-type": result = g.content_type(project(), args.uid)
+            elif c == "create-content-type": result = g.create_content_type(project(), read_json(args.definition))
+            elif c == "update-content-type": result = g.update_content_type(project(), args.uid, read_json(args.changes), args.acknowledge)
+            elif c == "move-field":
+                result = g.move_field(project(), args.content_type, args.field, args.into, args.after, args.acknowledge, args.global_field)
+            elif c == "copy-field":
+                to_pid = g.find_project(args.to_project)["id"] if args.to_project else None
+                result = g.copy_field(project(), args.source, args.field, args.to, to_pid, args.into, args.after, args.acknowledge)
+            elif c == "markdown-field": result = g.markdown_field(project(), args.schema, args.field, not args.off)
+            elif c == "print-as-table": result = g.print_as_table(project(), args.content_type, args.field, not args.off)
+            elif c == "global-fields": result = g.global_fields(project())
+            elif c == "create-global-field": result = g.create_global_field(project(), read_json(args.definition))
+            elif c == "global-field": result = g.global_field(project(), args.uid)
+            elif c == "update-global-field": result = g.update_global_field(project(), args.uid, read_json(args.changes), args.acknowledge)
+            elif c == "content-type-from-entry":
+                result = g.content_type_from_entry(project(), args.entry, args.title, args.uid, not args.no_copy)
+            elif c == "delete-team": result = g.delete_team(g.find_team(args.team)["id"], args.confirm)
+            elif c == "people": result = g.people()
+            elif c in ("team-members", "add-team-member", "set-team-role", "remove-team-member"):
+                tid = g.find_team(args.team)["id"]
+                if c == "add-team-member": g.add_team_member(tid, args.person, args.role)
+                elif c == "set-team-role": g.set_team_role(tid, args.person, args.role)
+                elif c == "remove-team-member": g.remove_team_member(tid, args.person)
+                result = g.team_members(tid)
+            elif c == "my-access": result = g.my_access(project())
+            elif c == "project-members": result = g.project_members(project())
+            elif c == "add-project-member": result = g.add_project_member(project(), args.person, args.role)
+            elif c == "set-project-role": result = g.set_project_role(project(), args.person, args.role)
+            elif c == "remove-project-member": result = g.remove_project_member(project(), args.person)
+            elif c == "create-team": result = g.create_team(args.name, args.description, args.owner)
+            elif c == "update-team": result = g.update_team(args.team, args.name, args.description)
+            elif c == "update-project": result = g.update_project(project(), args.name, args.description)
+            elif c == "audit-log": result = g.audit_log(project(), args.limit, args.before)
+            elif c == "library": result = g.library(args.team)
+            elif c == "save-to-library": result = g.save_to_library(project(), args.kind, args.uid)
+            elif c == "remove-from-library": result = g.remove_from_library(args.team, args.item)
+            elif c == "users": result = g.users()
+            elif c == "create-user": result = g.create_user(args.name, args.email, args.password, "org_admin" if args.org_admin else "member")
+            elif c == "update-user":
+                if args.activate and args.deactivate:
+                    raise OpenCMSError(400, "Give --activate or --deactivate, not both")
+                result = g.update_user(args.person, args.name, args.org_role, True if args.activate else False if args.deactivate else None)
+            elif c == "environments": result = g.environments(project())
+            elif c == "add-environment": result = g.create_environment(project(), args.uid, args.name)
+            elif c == "rename-environment": result = g.rename_environment(project(), args.uid, args.name)
+            elif c == "delete-environment": result = g.delete_environment(project(), args.uid, args.confirm)
+            elif c == "delivery-tokens": result = g.delivery_tokens(project())
+            elif c == "create-delivery-token": result = g.create_delivery_token(project(), args.name, args.env, args.expires)
+            elif c == "revoke-delivery-token": result = g.revoke_delivery_token(project(), args.delivery_token)
+            elif c == "webhooks": result = g.webhooks(project())
+            elif c == "create-webhook":
+                csv = lambda v: [x.strip() for x in v.split(",") if x.strip()]  # noqa: E731
+                result = g.create_webhook(project(), args.name, args.webhook_url, csv(args.events), csv(args.env), not args.disabled)
+            elif c == "update-webhook": result = g.update_webhook(project(), args.webhook, read_json(args.changes))
+            elif c == "rotate-webhook-secret": result = g.rotate_webhook_secret(project(), args.webhook)
+            elif c == "delete-webhook": result = g.delete_webhook(project(), args.webhook)
+            elif c == "test-webhook": result = g.test_webhook(project(), args.webhook)
+            elif c == "webhook-deliveries": result = g.webhook_deliveries(project(), args.webhook)
+            elif c == "types": result = g.types(project(), args.out)
+            elif c == "languages": result = g.languages(project())
+            elif c == "add-language": result = g.add_language(project(), args.code, args.name, args.fallback)
+            elif c == "set-language":
+                if args.fallback and args.no_fallback:
+                    raise OpenCMSError(400, "Give --fallback or --no-fallback, not both")
+                fallback: Any = None if args.no_fallback else args.fallback if args.fallback else ...
+                result = g.update_language(project(), args.code, args.name, fallback)
+            elif c == "remove-language": result = g.remove_language(project(), args.code, args.confirm)
+            elif c == "roles": result = g.roles(project())
+            elif c == "set-role":
+                keys = lambda vs: [k.strip() for v in vs for k in v.split(",") if k.strip()]  # noqa: E731
+                result = g.set_role_permissions(project(), args.role, keys(args.grant), keys(args.revoke), reset=args.reset)
+            elif c == "limit-role":
+                if sum([bool(args.content_types), args.all, args.none]) != 1:
+                    raise OpenCMSError(400, "Give content type uids, --all or --none (one of them)")
+                result = g.limit_role(project(), args.role, None if args.all else args.content_types)
+            elif c == "create-role": result = g.create_role(project(), args.name, args.from_role)
+            elif c == "rename-role": result = g.rename_role(project(), args.role, args.name)
+            elif c == "delete-role": result = g.delete_role(project(), args.role)
+            elif c in ("export-library", "import-library"):
+                tid = g.find_team(args.team)["id"]
+                split = lambda v: [x.strip() for x in v.split(",") if x.strip()] if v is not None else None  # noqa: E731
+                if c == "export-library": result = g.export_library(tid, args.out, split(args.ids), split(args.sections))
+                else: result = g.import_library(tid, args.file, args.preview, split(args.only), args.acknowledge)
+            elif c in ("sections", "section", "create-section", "update-section", "delete-section", "move-section-field"):
+                tid = g.find_team(args.team)["id"]
+                if c == "sections": result = g.sections(tid)
+                elif c == "section": result = g.section(tid, args.uid)
+                elif c == "create-section": result = g.create_section(tid, read_json(args.definition), args.acknowledge)
+                elif c == "update-section": result = g.update_section(tid, args.uid, read_json(args.changes), args.acknowledge)
+                elif c == "move-section-field":
+                    result = g.move_section_field(tid, args.section, args.field, args.into, args.after, args.acknowledge)
+                else: result = g.delete_section(tid, args.uid, args.acknowledge)
+            elif c == "add-page":
+                result = g.add_page(project(), args.entry, args.section, read_json(args.values) if args.values else None, args.position)
+            elif c == "entries": result = g.entries(project(), args.content_type, args.q, args.limit)
+            elif c == "entry": result = g.entry(project(), args.entry)
+            elif c == "create-entry": result = g.create_entry(project(), args.content_type, read_json(args.fields))
+            elif c == "update-entry": result = g.update_entry(project(), args.entry, read_json(args.fields), merge=not args.replace)
+            elif c == "translate-entry": result = g.translate_entry(project(), args.entry, args.locale, read_json(args.fields))
+            elif c == "remove-translation": result = g.remove_translation(project(), args.entry, args.locale)
+            elif c == "delete-entry": result = g.delete_entry(project(), args.entry)
+            elif c == "history": result = g.entry_history(project(), args.entry)
+            elif c == "entry-version": result = g.entry_version(project(), args.entry, args.version)
+            elif c == "restore": result = g.restore_entry(project(), args.entry, args.version)
+            elif c == "exports": result = g.entry_exports(project(), args.entry)
+            elif c == "download-export": result = g.download_export(project(), args.export, args.out)
+            elif c == "delete-content-type": result = g.delete_content_type(project(), args.uid)
+            elif c == "content-type-history": result = g.content_type_versions(project(), args.uid)
+            elif c == "delete-global-field": result = g.delete_global_field(project(), args.uid)
+            elif c == "workflow": result = g.move_entry(project(), args.entry, args.to, args.comment)
+            elif c == "publish": result = g.publish(project(), args.entry, args.env.split(","))
+            elif c == "unpublish": result = g.unpublish(project(), args.entry, args.env.split(","))
+            elif c == "upload": result = g.upload_asset(project(), args.file)
+            elif c == "templates": result = g.templates(project(), args.content_type)
+            elif c == "template": result = g.template(project(), args.template)
+            elif c == "update-template": result = g.update_template(project(), args.template, read_json(args.changes))
+            elif c == "delete-template": result = g.delete_template(project(), args.template)
+            elif c == "download-word-template": result = g.download_word_template(project(), args.template, args.out)
+            elif c == "replace-word-template": result = g.replace_word_template(project(), args.template, args.file)
+            elif c == "assets": result = g.assets(project(), args.search, args.kind, args.limit)
+            elif c == "asset": result = g.asset(project(), args.asset)
+            elif c == "update-asset": result = g.update_asset(project(), args.asset, args.title, args.alt)
+            elif c == "replace-asset": result = g.replace_asset(project(), args.asset, args.file)
+            elif c == "download-asset": result = g.download_asset(project(), args.asset, args.out, args.width, args.height, args.format)
+            elif c == "delete-asset": result = g.delete_asset(project(), args.asset)
+            elif c == "create-template":
+                result = g.create_template(project(), args.content_type, args.name, read_json(args.definition) if args.definition else None)
+            elif c == "upload-word-template": result = g.upload_word_template(project(), args.content_type, args.name, args.file)
+            elif c == "starter-word-file": result = {"path": g.starter_word_file(project(), args.content_type, args.out)}
+            elif c == "upload-markdown-template": result = g.upload_markdown_template(project(), args.content_type, args.name, args.file)
+            elif c == "download-markdown-template": result = g.download_markdown_template(project(), args.template, args.out)
+            elif c == "replace-markdown-template": result = g.replace_markdown_template(project(), args.template, args.file)
+            elif c == "starter-markdown-file": result = {"path": g.starter_markdown_file(project(), args.content_type, args.out)}
+            elif c == "export": result = g.export(project(), args.entry, args.format, args.template, args.locale, args.out)
+            elif c == "read-spreadsheet":
+                sheets = g.read_spreadsheet(project(), args.file)
+                if args.sheet:
+                    sheets = [pick_sheet(sheets, args.sheet)]
+                result = [{**s, "rowCount": len(s["rows"]), "rows": s["rows"][:args.max_rows]} for s in sheets]
+            elif c == "read-table":
+                columns = [x.strip() for x in args.columns.split(",")] if args.columns else None
+                result = g.read_table(project(), args.file, args.sheet, args.cells, not args.no_header, columns)
+            elif c == "import-table":
+                result = g.import_table(project(), args.entry, args.field, args.file, args.sheet, args.cells, not args.no_header, args.append)
+            elif c == "export-table": result = g.export_table(project(), args.entry, args.field, args.format, args.out)
+            elif c == "entry-columns": result = g.entry_columns(project(), args.content_type)
+            elif c == "export-entries":
+                split = lambda v: [x.strip() for x in v.split(",") if x.strip()] if v else None  # noqa: E731
+                result = g.export_entries(project(), args.content_type, split(args.ids), split(args.columns), args.format, args.locale, args.out,
+                                          args.stage, args.mine, args.search)
+            elif c == "render-diagram": result = g.render_diagram(project(), args.file, args.out)
+            elif c == "import-diagram": result = g.import_diagram(project(), args.entry, args.field, args.file, args.out, args.replace)
+            elif c == "export-diagram": result = g.export_diagram(project(), args.entry, args.field, args.out, args.number)
+            elif c == "blueprints": result = g.blueprints(project())
+            elif c == "install-blueprint": result = g.install_blueprint(project(), args.blueprint)
+            else:  # api
+                query = dict(q.split("=", 1) for q in args.query)
+                if args.file:
+                    result = g.upload(args.path, args.file, args.ctype, method=args.method.upper(), query=query or None)
+                else:
+                    raw = bool(args.out)
+                    result = g.request(args.method, args.path, read_json(args.data) if args.data else None, query=query or None, raw=raw)
+                    if raw:
+                        Path(args.out).write_bytes(result)
+                        result = {"path": str(Path(args.out).resolve()), "size": len(result)}
+    except OpenCMSError as e:
+        print(json.dumps(e.to_json(), indent=2, ensure_ascii=False), file=sys.stderr)
+        return 1
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

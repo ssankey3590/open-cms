@@ -1,0 +1,535 @@
+import { Router, type Request, type Response } from 'express';
+import { ObjectId, type Filter } from 'mongodb';
+import { z } from 'zod';
+import { ENTRY_ID_PATTERN, ENTRY_LIST_MAX, ENTRY_SPREADSHEET_LIMITS, SPREADSHEET_TYPES, UID_PATTERN, WORKFLOW_STAGES, findTransition, fixedShapeOf, keepTranslated, libraryField, resolveSchema, spreadsheetColumns, stageAfterEdit, toUid, translatableFields, type WorkflowStage } from '@opencms/shared';
+import { withTransaction } from '../db/mongo';
+import { forProject } from '../db/projectScope';
+import type { ContentTypeDoc, EntryDoc } from '../db/schema';
+import { badRequest, conflict, forbidden, notFound } from '../http/errors';
+import { parseBody, parseId } from '../http/validate';
+import { requirePermission } from '../middleware/access';
+import { entryPermissions } from '../services/access';
+import { recordAudit, target } from '../services/audit';
+import { checkEnvironments, publishEntry, publishedStatus, unpublishEntry } from '../services/publishing';
+import { assetIdsOf, checkAssets } from '../services/assets';
+import { attachDiagrams } from '../services/diagrams';
+import { projectLocales, requireLocale } from '../services/locales';
+import { emitEvent } from '../services/webhooks';
+import { entrySpreadsheet } from '../services/entrySpreadsheets';
+import { checkContentTypeSchema, checkFormLayout, contentTypeDto, loadContentTypeUids, loadGlobalFieldMap, snapshotContentType } from '../services/schemas';
+import { teamSectionBlocks } from '../services/sections';
+import {
+  entryActions,
+  entryDto,
+  entryTitle,
+  entryVersionSummary,
+  loadContentTypeContext,
+  loadEntry,
+  recordEntryVersion,
+  staleEntry,
+  checkReferences,
+  referenceIds,
+  userNames,
+  validateFields,
+  withHiddenFields,
+  type ContentTypeContext,
+} from '../services/entries';
+
+// Mounted at /api/projects/:projectId/entries (after loadProject). Edit, delete and
+// workflow rights depend on who created the entry (`.own` / `.any`), so those are
+// checked per entry rather than by middleware.
+const router = Router({ mergeParams: true });
+
+const canRead = requirePermission('entries.read');
+
+async function contextFor(req: Request, uid: string): Promise<ContentTypeContext> {
+  const ctx = await loadContentTypeContext(forProject(req.project!._id), uid);
+  if (!ctx) throw notFound('Content type not found');
+  return ctx;
+}
+
+const isOwn = (req: Request, entry: EntryDoc) => entry.createdBy.equals(req.user!.id);
+
+function audit(req: Request, action: string, entry: EntryDoc, details: Record<string, unknown> = {}) {
+  return {
+    projectId: req.project!._id,
+    actorId: req.user!.id,
+    action,
+    target: target('entry', entry._id),
+    details: { title: entry.title, contentType: entry.contentTypeUid, ...details },
+  };
+}
+
+const listQuery = z.object({
+  // One content type, or several separated by commas (a reference picker searching its targets).
+  contentType: z.string().max(700).refine(v => v.split(',').every(u => UID_PATTERN.test(u))).optional(),
+  ids: z.string().max(2500).refine(v => v.split(',').every(id => ENTRY_ID_PATTERN.test(id))).optional(),
+  stage: z.enum(WORKFLOW_STAGES).optional(),
+  mine: z.enum(['true', 'false']).optional(),
+  q: z.string().trim().max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(ENTRY_LIST_MAX).default(25),
+  offset: z.coerce.number().int().min(0).max(100_000).default(0),
+});
+
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// The entries list's filters other than content type and ids (also used by "Export all…").
+function listFilter(req: Request, q: { stage?: WorkflowStage | undefined; mine?: 'true' | 'false' | undefined; q?: string | undefined }): Filter<EntryDoc> {
+  return {
+    ...(q.stage && { workflowStage: q.stage }),
+    ...(q.mine === 'true' && { createdBy: req.user!.id }),
+    ...(q.q && { title: { $regex: escapeRegex(q.q), $options: 'i' } }),
+  };
+}
+
+// GET /entries — newest first, with filters. { items, total }
+router.get('/', canRead, async (req: Request, res: Response) => {
+  const query = listQuery.parse(req.query);
+  const repos = forProject(req.project!._id);
+  const filter = {
+    ...(query.contentType && { contentTypeUid: { $in: query.contentType.split(',') } }),
+    ...(query.ids && { _id: { $in: query.ids.split(',').map(id => new ObjectId(id)) } }),
+    ...listFilter(req, query),
+  };
+
+  const [entries, total, contentTypes] = await Promise.all([
+    repos.entries.find(filter, { projection: { fields: 0 } }).sort({ updatedAt: -1, _id: -1 }).skip(query.offset).limit(query.limit).toArray(),
+    repos.entries.countDocuments(filter),
+    repos.contentTypes.find({}, { projection: { uid: 1, title: 1 } }).toArray(),
+  ]);
+  const titles = new Map(contentTypes.map(ct => [ct.uid, ct.title]));
+  const [names, published] = await Promise.all([
+    userNames(entries.flatMap(e => [e.createdBy, e.updatedBy])),
+    publishedStatus(repos, entries.map(e => e._id)),
+  ]);
+
+  res.json({
+    total,
+    items: entries.map(e => ({
+      id: e._id.toHexString(),
+      title: e.title,
+      contentType: { uid: e.contentTypeUid, title: titles.get(e.contentTypeUid) ?? e.contentTypeUid },
+      workflowStage: e.workflowStage,
+      version: e.version,
+      createdBy: { id: e.createdBy.toHexString(), name: names.get(e.createdBy.toHexString()) ?? null },
+      updatedBy: { id: e.updatedBy.toHexString(), name: names.get(e.updatedBy.toHexString()) ?? null },
+      updatedAt: e.updatedAt,
+      canEdit: entryActions(e, req.access!, req.user!.id).canEdit,
+      publishedIn: (published.get(e._id.toHexString()) ?? []).map(p => p.environment),
+    })),
+  });
+});
+
+const createBody = z.object({
+  contentType: z.string().regex(UID_PATTERN),
+  fields: z.record(z.string(), z.unknown()).default({}),
+});
+
+// POST /entries — starts a draft. Required fields may still be empty.
+router.post('/', requirePermission('entries.create'), async (req: Request, res: Response) => {
+  const body = parseBody(createBody, req.body);
+  const repos = forProject(req.project!._id);
+  const ctx = await contextFor(req, body.contentType);
+  if (!entryPermissions(req.access!, ctx.doc.uid).has('entries.create')) throw forbidden(`Your role can’t create ${ctx.doc.title} entries`);
+  const fields = validateFields(ctx, body.fields, true);
+  await checkReferences(repos, ctx, fields);
+  await attachDiagrams(repos, ctx.resolved, fields);
+  const assetIds = await checkAssets(repos, ctx, fields);
+
+  const now = new Date();
+  const entry: EntryDoc = {
+    _id: new ObjectId(),
+    projectId: req.project!._id,
+    contentTypeUid: ctx.doc.uid,
+    contentTypeVersion: ctx.doc.version,
+    title: entryTitle(fields, ctx),
+    fields,
+    assetIds,
+    version: 1,
+    workflowStage: 'draft',
+    createdBy: req.user!.id,
+    updatedBy: req.user!.id,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await withTransaction(async session => {
+    await repos.entries.insertOne(entry, { session });   // forProject sets projectId itself
+    await recordEntryVersion(repos, entry, 'created', req.user!.id, session);
+    await recordAudit(audit(req, 'entry.created', entry), session);
+  });
+
+  res.status(201).json(await entryDto(entry, ctx, req.access!, req.user!.id));
+});
+
+const columnsQuery = z.object({ contentType: z.string().regex(UID_PATTERN) });
+
+// GET /entries/spreadsheet-columns?contentType=uid — what its entries can be exported
+// with: { contentType, tree, columns } (spreadsheetColumns; tree for choosing them).
+router.get('/spreadsheet-columns', canRead, async (req: Request, res: Response) => {
+  const ctx = await contextFor(req, columnsQuery.parse(req.query).contentType);
+  res.json({ contentType: { uid: ctx.doc.uid, title: ctx.doc.title }, ...spreadsheetColumns(ctx.resolved) });
+});
+
+const spreadsheetBody = z.object({
+  contentType: z.string().regex(UID_PATTERN),
+  entryIds: z.array(z.string().regex(ENTRY_ID_PATTERN)).min(1).max(ENTRY_SPREADSHEET_LIMITS.maxEntries).optional(),
+  columns: z.array(z.string().max(300)).min(1).max(1000).optional(),
+  format: z.enum(['xlsx', 'csv']).default('xlsx'),
+  locale: z.string().max(40).optional(),
+  // Without entryIds: only the entries matching the entries list's filters.
+  stage: z.enum(WORKFLOW_STAGES).optional(),
+  mine: z.boolean().optional(),
+  q: z.string().trim().max(100).optional(),
+}).strict().refine(b => !b.entryIds || (!b.stage && !b.mine && !b.q), 'Send either entryIds or filters (stage, mine, q), not both');
+
+// POST /entries/spreadsheet { contentType, entryIds?, columns?, format?, locale?, stage?,
+// mine?, q? } → the file: a row per entry (all of that content type; without entryIds,
+// every one of it that matches the filters, up to ENTRY_SPREADSHEET_LIMITS.maxEntries),
+// a column per key in `columns` (default: every field's). The entries list's "Export…"
+// and "Export all…" and the Claude tools all use it.
+router.post('/spreadsheet', canRead, async (req: Request, res: Response) => {
+  const body = parseBody(spreadsheetBody, req.body);
+  const ctx = await contextFor(req, body.contentType);
+  const file = await entrySpreadsheet(forProject(req.project!._id), req.project!, ctx, {
+    ...(body.entryIds && { entryIds: body.entryIds.map(id => new ObjectId(id)) }),
+    filter: listFilter(req, { stage: body.stage, mine: body.mine ? 'true' : 'false', q: body.q }),
+    ...(body.columns && { columns: body.columns }),
+    format: body.format,
+    ...(body.locale && { locale: body.locale }),
+  });
+  res.set({
+    'Content-Type': SPREADSHEET_TYPES[body.format],
+    'Content-Disposition': `attachment; filename="${file.filename.replace(/[^\x20-\x7e]|"/g, '_')}"; filename*=UTF-8''${encodeURIComponent(file.filename)}`,
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'private, no-store',
+    'X-Entry-Count': String(file.rows),
+  }).send(file.data);
+});
+
+// GET /entries/:entryId — the entry with its current (resolved) content type and
+// what the caller may do with it.
+router.get('/:entryId', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
+  const entry = await loadEntry(forProject(req.project!._id), parseId(req.params.entryId));
+  const ctx = await contextFor(req, entry.contentTypeUid);
+  res.json(await entryDto(entry, ctx, req.access!, req.user!.id));
+});
+
+const updateBody = z.object({
+  fields: z.record(z.string(), z.unknown()),
+  version: z.number().int().positive(),        // the version being edited; stale → 409
+  restoredFrom: z.number().int().positive().optional(),   // set when restoring an old version
+});
+
+// PUT /entries/:entryId — saves the field values (autosave calls this). Validated as a
+// draft. Editing an approved entry returns it to draft.
+router.put('/:entryId', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
+  const body = parseBody(updateBody, req.body);
+  const repos = forProject(req.project!._id);
+  const current = await loadEntry(repos, parseId(req.params.entryId));
+  if (!entryActions(current, req.access!, req.user!.id).canEdit) throw forbidden('You can’t edit this entry');
+  if (current.version !== body.version) throw staleEntry();
+
+  const ctx = await contextFor(req, current.contentTypeUid);
+  // What the entry holds already may stay: its saved values, and a restored version's.
+  const restored = body.restoredFrom === undefined ? null : await repos.entryVersions.findOne({ entryId: current._id, version: body.restoredFrom });
+  const saved = [current.fields, restored?.fields];
+  const parsed = validateFields(ctx, body.fields, true, saved);
+  await checkReferences(repos, ctx, parsed, { kept: new Set(saved.flatMap(f => [...referenceIds(ctx, f)])) });
+  await attachDiagrams(repos, ctx.resolved, parsed);
+  await checkAssets(repos, ctx, parsed);
+  const fields = withHiddenFields(current.fields, parsed, ctx);
+  const assetIds = assetIdsOf(ctx, fields, current.translations);
+  const next: EntryDoc = {
+    ...current,
+    fields,
+    assetIds,
+    title: entryTitle(fields, ctx),
+    contentTypeVersion: ctx.doc.version,
+    workflowStage: stageAfterEdit(current.workflowStage),
+    version: current.version + 1,
+    updatedBy: req.user!.id,
+    updatedAt: new Date(),
+  };
+
+  await withTransaction(async session => {
+    const { title, contentTypeVersion, workflowStage, updatedBy, updatedAt } = next;
+    const result = await repos.entries.updateOne(
+      { _id: current._id, version: body.version },
+      { $set: { fields, assetIds, title, contentTypeVersion, workflowStage, updatedBy, updatedAt }, $inc: { version: 1 } },
+      { session },
+    );
+    if (result.matchedCount === 0) throw staleEntry();
+
+    if (body.restoredFrom !== undefined) {
+      await recordEntryVersion(repos, next, 'restored', req.user!.id, session, { restoredFrom: body.restoredFrom });
+      await recordAudit(audit(req, 'entry.restored', next, { version: body.restoredFrom }), session);
+    } else {
+      await recordEntryVersion(repos, next, 'updated', req.user!.id, session);
+    }
+    if (workflowStage !== current.workflowStage) {
+      await recordAudit(audit(req, 'entry.workflow_changed', next, { from: current.workflowStage, to: workflowStage, byEdit: true }), session);
+    }
+  });
+
+  res.json(await entryDto(next, ctx, req.access!, req.user!.id));
+});
+
+// DELETE /entries/:entryId — removes the entry and its history.
+const fixedBody = z.object({
+  title: z.string().trim().min(1).max(120),
+  uid: z.string().regex(UID_PATTERN, 'Use lowercase letters, numbers and underscores, starting with a letter').optional(),
+  description: z.string().trim().max(2000).default(''),
+  copyEntry: z.boolean().default(true),
+});
+
+// POST /entries/:entryId/content-type — a fixed content type with this flexible entry's
+// shape (fixedShapeOf: its fixed fields, one group and form step per page), and unless
+// copyEntry is false a draft of it with the entry's values (and its fixed fields'
+// translations). The entry itself is left as it is. Checked like any save; all or nothing.
+router.post('/:entryId/content-type', canRead, requirePermission('content_types.manage'), async (req: Request<{ entryId: string }>, res: Response) => {
+  const body = parseBody(fixedBody, req.body);
+  const repos = forProject(req.project!._id);
+  const source = await loadEntry(repos, parseId(req.params.entryId));
+  const from = await contextFor(req, source.contentTypeUid);
+  if (!libraryField(from.doc.schema)) throw badRequest(`"${from.doc.title}" isn't a flexible document: it has no pages to make fields of`);
+
+  const uid = body.uid ?? toUid(body.title);
+  if (await repos.contentTypes.findOne({ uid })) throw conflict(`A content type with uid "${uid}" already exists`);
+  if (body.copyEntry && !entryPermissions(req.access!, uid).has('entries.create')) throw forbidden('Your role can’t create entries of the new content type');
+
+  const shape = fixedShapeOf(from.doc.schema, from.doc.formLayout, source.fields);
+  const globalFields = await loadGlobalFieldMap(repos);
+  const schema = checkContentTypeSchema(shape.schema, from.doc.titleField, globalFields, [...await loadContentTypeUids(repos), uid], await teamSectionBlocks(req.project!.teamId));
+  const now = new Date();
+  const ct: Omit<ContentTypeDoc, '_id' | 'projectId'> = {
+    uid, title: body.title, description: body.description, titleField: from.doc.titleField, schema, formLayout: checkFormLayout(shape.formLayout, schema),
+    version: 1, createdBy: req.user!.id, updatedBy: req.user!.id, createdAt: now, updatedAt: now,
+  };
+
+  let entry: EntryDoc | null = null;
+  const ctx = { doc: { ...ct, _id: new ObjectId(), projectId: req.project!._id }, resolved: resolveSchema(schema, globalFields) };
+  if (body.copyEntry) {
+    const fields = validateFields(ctx, shape.fields, true, source.fields);
+    await checkReferences(repos, ctx, fields, { kept: referenceIds(from, source.fields) });
+    await attachDiagrams(repos, ctx.resolved, fields);
+    await checkAssets(repos, ctx, fields);
+    // The fixed fields are the same, so their translations are too.
+    const fixed = new Set(schema.map(f => f.uid));
+    const translations = Object.fromEntries(Object.entries(source.translations ?? {})
+      .map(([locale, t]) => [locale, Object.fromEntries(Object.entries(t).filter(([k]) => fixed.has(k)))])
+      .filter(([, t]) => Object.keys(t as object).length > 0));
+    entry = {
+      _id: new ObjectId(), projectId: req.project!._id, contentTypeUid: uid, contentTypeVersion: 1, title: entryTitle(fields, ctx), fields,
+      ...(Object.keys(translations).length && { translations }), assetIds: assetIdsOf(ctx, fields, translations),
+      version: 1, workflowStage: 'draft', createdBy: req.user!.id, updatedBy: req.user!.id, createdAt: now, updatedAt: now,
+    };
+  }
+
+  await withTransaction(async session => {
+    await repos.contentTypes.insertOne(ct, { session });
+    await snapshotContentType(repos, ct, globalFields, 'created', req.user!.id, session);
+    await recordAudit({
+      projectId: req.project!._id, actorId: req.user!.id, action: 'content_type.created', target: target('content_type', uid),
+      details: { fromEntry: source._id.toHexString() },
+    }, session);
+    if (entry) {
+      await repos.entries.insertOne(entry, { session });
+      await recordEntryVersion(repos, entry, 'created', req.user!.id, session);
+      await recordAudit(audit(req, 'entry.created', entry, { copiedFrom: source._id.toHexString() }), session);
+    }
+  });
+
+  res.status(201).json({
+    contentType: contentTypeDto((await repos.contentTypes.findOne({ uid }))!),
+    entry: entry && { id: entry._id.toHexString(), title: entry.title },
+    skippedPages: shape.skipped,
+  });
+});
+
+router.delete('/:entryId', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
+  const repos = forProject(req.project!._id);
+  const entry = await loadEntry(repos, parseId(req.params.entryId));
+  if (!entryActions(entry, req.access!, req.user!.id).canDelete) throw forbidden('You can’t delete this entry');
+
+  // Deleting takes it off every environment too.
+  const live = await repos.published.find({ entryId: entry._id }, { projection: { environment: 1 } }).toArray();
+  await withTransaction(async session => {
+    await repos.entries.deleteOne({ _id: entry._id }, { session });
+    await repos.entryVersions.deleteMany({ entryId: entry._id }, { session });
+    await repos.published.deleteMany({ entryId: entry._id }, { session });
+    await recordAudit(audit(req, 'entry.deleted', entry), session);
+  });
+  await emitEvent(req.project!._id, 'entry.deleted', {
+    entry: { id: entry._id.toHexString(), contentType: entry.contentTypeUid, title: entry.title },
+    environments: live.map(p => p.environment),
+  });
+  res.status(204).send();
+});
+
+const workflowBody = z.object({
+  to: z.enum(WORKFLOW_STAGES),
+  version: z.number().int().positive(),
+  comment: z.string().trim().max(1000).optional(),
+});
+
+// POST /entries/:entryId/workflow — moves the entry to another stage. Submitting for
+// review and approving need the entry to pass full validation.
+router.post('/:entryId/workflow', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
+  const body = parseBody(workflowBody, req.body);
+  const repos = forProject(req.project!._id);
+  const current = await loadEntry(repos, parseId(req.params.entryId));
+
+  const transition = findTransition(current.workflowStage, body.to);
+  if (!transition) throw badRequest(`An entry can't move from ${current.workflowStage} to ${body.to}`);
+  if (!transition.allowed(entryPermissions(req.access!, current.contentTypeUid), isOwn(req, current))) throw forbidden();
+  if (current.version !== body.version) throw staleEntry();
+
+  const ctx = await contextFor(req, current.contentTypeUid);
+  if (transition.requiresValid) {
+    validateFields(ctx, current.fields, false);
+    await checkReferences(repos, ctx, current.fields, { full: true });
+  }
+
+  const next: EntryDoc = { ...current, workflowStage: body.to, version: current.version + 1, updatedBy: req.user!.id, updatedAt: new Date() };
+  const comment = body.comment || undefined;
+
+  await withTransaction(async session => {
+    const result = await repos.entries.updateOne(
+      { _id: current._id, version: body.version },
+      { $set: { workflowStage: next.workflowStage, updatedBy: next.updatedBy, updatedAt: next.updatedAt }, $inc: { version: 1 } },
+      { session },
+    );
+    if (result.matchedCount === 0) throw staleEntry();
+
+    const change = { from: current.workflowStage, to: body.to };
+    await recordEntryVersion(repos, next, 'workflow', req.user!.id, session, { transition: change, ...(comment && { comment }) });
+    await recordAudit(audit(req, 'entry.workflow_changed', next, { ...change, ...(comment && { comment }) }), session);
+  });
+  await emitEvent(req.project!._id, 'entry.workflow_changed', {
+    entry: { id: next._id.toHexString(), contentType: next.contentTypeUid, title: next.title, version: next.version },
+    from: current.workflowStage, to: body.to,
+  });
+
+  res.json(await entryDto(next, ctx, req.access!, req.user!.id));
+});
+
+const translationBody = z.object({
+  fields: z.record(z.string(), z.unknown()),
+  version: z.number().int().positive(),   // the entry's version; stale → 409
+});
+
+// Saves a translation (or, with `remove`, deletes it) as an edit of the entry: same
+// version check, history and workflow rules as PUT /entries/:id.
+async function saveTranslation(req: Request<{ entryId: string; locale: string }>, values: Record<string, unknown> | null, version: number) {
+  const repos = forProject(req.project!._id);
+  const current = await loadEntry(repos, parseId(req.params.entryId));
+  if (!entryActions(current, req.access!, req.user!.id).canEdit) throw forbidden('You can’t edit this entry');
+  const locale = requireLocale(req.project!, req.params.locale).code;
+  if (locale === projectLocales(req.project!).defaultLocale) throw badRequest('The default locale’s values are the entry’s own fields: save them with PUT /entries/:id');
+  if (current.version !== version) throw staleEntry();
+
+  const ctx = await contextFor(req, current.contentTypeUid);
+  const translatable = translatableFields(ctx.resolved);
+  const translations = { ...current.translations };
+  if (values) {
+    if (translatable.length === 0) throw badRequest('This content type has no translatable fields');
+    // Checked like a draft, against the translatable fields only.
+    const only = { ...ctx, resolved: translatable };
+    const saved = current.translations?.[locale];
+    const parsed = validateFields(only, values, true, saved);
+    await checkReferences(repos, only, parsed, { kept: referenceIds(only, saved) });
+    await attachDiagrams(repos, only.resolved, parsed);
+    await checkAssets(repos, only, parsed);
+    translations[locale] = keepTranslated(ctx.resolved, parsed);
+  }
+  if (!values || Object.keys(translations[locale] ?? {}).length === 0) delete translations[locale];
+
+  const next: EntryDoc = {
+    ...current, translations, assetIds: assetIdsOf(ctx, current.fields, translations),
+    workflowStage: stageAfterEdit(current.workflowStage), version: current.version + 1, updatedBy: req.user!.id, updatedAt: new Date(),
+  };
+  await withTransaction(async session => {
+    const result = await repos.entries.updateOne(
+      { _id: current._id, version },
+      { $set: { translations, assetIds: next.assetIds, workflowStage: next.workflowStage, updatedBy: next.updatedBy, updatedAt: next.updatedAt }, $inc: { version: 1 } },
+      { session },
+    );
+    if (result.matchedCount === 0) throw staleEntry();
+    await recordEntryVersion(repos, next, 'updated', req.user!.id, session);
+    if (next.workflowStage !== current.workflowStage) {
+      await recordAudit(audit(req, 'entry.workflow_changed', next, { from: current.workflowStage, to: next.workflowStage, byEdit: true }), session);
+    }
+  });
+  return entryDto(next, ctx, req.access!, req.user!.id);
+}
+
+// PUT /entries/:entryId/translations/:locale — a translation's values (autosave calls it)
+router.put('/:entryId/translations/:locale', canRead, async (req: Request<{ entryId: string; locale: string }>, res: Response) => {
+  const body = parseBody(translationBody, req.body);
+  res.json(await saveTranslation(req, body.fields, body.version));
+});
+
+// DELETE /entries/:entryId/translations/:locale?version=N — removes a translation
+router.delete('/:entryId/translations/:locale', canRead, async (req: Request<{ entryId: string; locale: string }>, res: Response) => {
+  const version = z.coerce.number().int().positive().parse(req.query.version);
+  res.json(await saveTranslation(req, null, version));
+});
+
+const publishBody = z.object({
+  environments: z.array(z.string()).min(1).max(20),
+  version: z.number().int().positive(),   // the version the user saw; stale → 409
+});
+
+// POST /entries/:entryId/publish — copies the saved version into each environment.
+router.post('/:entryId/publish', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
+  const body = parseBody(publishBody, req.body);
+  const repos = forProject(req.project!._id);
+  const entry = await loadEntry(repos, parseId(req.params.entryId));
+  if (!entryActions(entry, req.access!, req.user!.id).canPublish) throw forbidden('You can’t publish this entry');
+  if (entry.version !== body.version) throw staleEntry();
+  const environments = await checkEnvironments(repos, body.environments);
+
+  await publishEntry(req.project!._id, entry, environments, req.user!.id);
+  res.json(await entryDto(entry, await contextFor(req, entry.contentTypeUid), req.access!, req.user!.id));
+});
+
+const unpublishBody = z.object({ environments: z.array(z.string()).min(1).max(20) });
+
+// POST /entries/:entryId/unpublish
+router.post('/:entryId/unpublish', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
+  const body = parseBody(unpublishBody, req.body);
+  const repos = forProject(req.project!._id);
+  const entry = await loadEntry(repos, parseId(req.params.entryId));
+  if (!entryActions(entry, req.access!, req.user!.id).canUnpublish) throw forbidden('You can’t unpublish this entry');
+  await unpublishEntry(req.project!._id, entry, await checkEnvironments(repos, body.environments), req.user!.id);
+  res.json(await entryDto(entry, await contextFor(req, entry.contentTypeUid), req.access!, req.user!.id));
+});
+
+// GET /entries/:entryId/versions — history, newest first
+router.get('/:entryId/versions', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
+  const repos = forProject(req.project!._id);
+  const entry = await loadEntry(repos, parseId(req.params.entryId));
+  const versions = await repos.entryVersions
+    .find({ entryId: entry._id }, { projection: { fields: 0 } })
+    .sort({ version: -1 })
+    .limit(200)
+    .toArray();
+  const names = await userNames(versions.map(v => v.createdBy));
+  res.json(versions.map(v => entryVersionSummary(v, names)));
+});
+
+// GET /entries/:entryId/versions/:version — one snapshot with its field values
+router.get('/:entryId/versions/:version', canRead, async (req: Request<{ entryId: string; version: string }>, res: Response) => {
+  const version = Number(req.params.version);
+  if (!Number.isInteger(version) || version < 1) throw notFound();
+  const repos = forProject(req.project!._id);
+  const entry = await loadEntry(repos, parseId(req.params.entryId));
+
+  const snapshot = await repos.entryVersions.findOne({ entryId: entry._id, version });
+  if (!snapshot) throw notFound('Version not found');
+  const names = await userNames([snapshot.createdBy]);
+  res.json({ ...entryVersionSummary(snapshot, names), fields: snapshot.fields, contentTypeVersion: snapshot.contentTypeVersion });
+});
+
+export default router;

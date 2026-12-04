@@ -1,0 +1,820 @@
+#!/usr/bin/env python3
+"""OpenCMS as an MCP server, for Claude Desktop with a CMS on this machine.
+
+Claude Desktop runs skills in a cloud sandbox, which can't reach a CMS on
+localhost; this server runs locally (in WSL on Windows) and gives Claude the same
+abilities as the skills, as tools. Standard library only: MCP over stdio is
+newline-delimited JSON-RPC 2.0.
+
+Setup: create a personal access token in OpenCMS, then once:
+  python3 ../opencms-cms/scripts/opencms.py configure --url http://localhost:3001 --token gpat_...
+and add this server to Claude Desktop's config (see README.md next to this file).
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import traceback
+from contextlib import redirect_stdout
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SKILLS = HERE.parent
+sys.path.insert(0, str(SKILLS / "opencms-cms" / "scripts"))
+sys.path.insert(0, str(SKILLS / "opencms-document-import" / "scripts"))
+
+from opencms import OpenCMS, OpenCMSError  # noqa: E402
+
+SERVER = {"name": "opencms-cms", "version": "1.0.0"}
+PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"]
+REFERENCES = {
+    "content-model": SKILLS / "opencms-cms" / "reference" / "content-model.md",
+    "templates": SKILLS / "opencms-cms" / "reference" / "templates.md",
+    "api": SKILLS / "opencms-cms" / "reference" / "api.md",
+    "document-import": SKILLS / "opencms-document-import" / "SKILL.md",
+    "spreadsheet-import": SKILLS / "opencms-spreadsheet-import" / "SKILL.md",
+    "diagrams": SKILLS / "opencms-diagrams" / "SKILL.md",
+    "drawio-xml": SKILLS / "opencms-diagrams" / "reference" / "drawio-xml.md",
+}
+EXPORT_DIR = Path(os.environ.get("OPENCMS_EXPORT_DIR", Path.home() / "opencms-exports"))
+
+
+def local_path(p: str) -> Path:
+    """A path on this machine; Windows paths (C:\\…) are turned into WSL paths when running in WSL."""
+    if re.match(r"^[A-Za-z]:[\\/]", p) and shutil.which("wslpath"):
+        return Path(subprocess.run(["wslpath", "-u", p], capture_output=True, text=True, check=True).stdout.strip())
+    return Path(p).expanduser()
+
+
+def shown_path(p: Path) -> str:
+    """A path the user can open: the Windows form too, in WSL."""
+    if shutil.which("wslpath"):
+        win = subprocess.run(["wslpath", "-w", str(p)], capture_output=True, text=True).stdout.strip()
+        if win:
+            return f"{p} ({win})"
+    return str(p)
+
+
+# ── Tools ─────────────────────────────────────────────────────────────────────
+
+S = lambda desc, **extra: {"type": "string", "description": desc, **extra}  # noqa: E731
+OBJ = lambda desc: {"type": "object", "description": desc}  # noqa: E731
+PROJECT = S("project id, slug or name")
+
+TOOLS: list[dict] = [
+    {"name": "opencms_whoami", "description": "The OpenCMS user the token acts as.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "opencms_list_projects", "description": "Teams and projects the user can open.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "opencms_reference",
+     "description": "Reference docs: 'content-model' (field types, schema rules, entry value shapes — read before writing a schema or entry values), "
+                    "'templates' (document template blocks and placeholders), 'api' (every endpoint), 'document-import' (how to turn documents into content), "
+                    "'spreadsheet-import' (spreadsheet data and document tables into table fields).",
+     "inputSchema": {"type": "object", "properties": {"topic": S("which document", enum=list(REFERENCES))}, "required": ["topic"]}},
+    {"name": "opencms_content_types", "description": "A project's content types, or one content type's full schema and form steps when uid is given.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "uid": S("content type uid (optional)")}, "required": ["project"]}},
+    {"name": "opencms_create_content_type",
+     "description": "Create a content type: definition = {title, uid?, description?, titleField?, schema: [fields], formLayout?: {steps}}. "
+                    "Validation errors come back with paths to fix. Show the user the design first.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "definition": OBJ("the content type")}, "required": ["project", "definition"]}},
+    {"name": "opencms_update_content_type",
+     "description": "Save changes to a content type (any of title, description, titleField, schema, formLayout). Changes that affect existing entries "
+                    "are refused (409 breaking_changes) until resent with acknowledge_breaking_changes after the user agrees.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "uid": S("content type uid"), "changes": OBJ("fields to change"),
+                     "acknowledge_breaking_changes": {"type": "boolean"}}, "required": ["project", "uid", "changes"]}},
+    {"name": "opencms_sections",
+     "description": "A team's sections: the page types of flexible documents (content types with a blocks field set to use the team's sections). "
+                    "With uid, one section's fields (and, for team admins, the content types that use the sections).",
+     "inputSchema": {"type": "object", "properties": {"team": S("team id, slug or name"), "uid": S("section uid (optional)")}, "required": ["team"]}},
+    {"name": "opencms_save_section",
+     "description": "Create a section (no uid, or a new one) or save changes to one (team admins): section = {title, uid?, description?, titleField?, fields}. "
+                    "Fields follow the content model, without references, global fields or blocks. Every flexible content type in the team's projects "
+                    "gets the change; changes that affect existing entries are refused (409 breaking_changes) until resent with "
+                    "acknowledge_breaking_changes after the user agrees.",
+     "inputSchema": {"type": "object", "properties": {"team": S("team id, slug or name"), "uid": S("the section to change (omit to create one)"),
+                     "section": OBJ("{title, uid?, description?, titleField?, fields}"), "acknowledge_breaking_changes": {"type": "boolean"}},
+                     "required": ["team", "section"]}},
+    {"name": "opencms_delete_section",
+     "description": "Remove a section from the team's library (team admins). Pages of it in entries are kept in drafts but must be removed before "
+                    "review or publishing, so it needs acknowledge_breaking_changes while a content type uses the sections.",
+     "inputSchema": {"type": "object", "properties": {"team": S("team id, slug or name"), "uid": S("section uid"), "acknowledge_breaking_changes": {"type": "boolean"}},
+                     "required": ["team", "uid"]}},
+    {"name": "opencms_add_page",
+     "description": "Add a page to a flexible document's entry: one of the team's sections (its uid), with field values, at the end or at position. "
+                    "Each page starts on a new page when the document is exported.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"), "section": S("section uid"),
+                     "values": OBJ("the page's field values (shapes in the 'content-model' reference)"),
+                     "position": {"type": "integer", "description": "0 for first (default: last)"}},
+                     "required": ["project", "entry_id", "section"]}},
+    {"name": "opencms_content_type_from_entry",
+     "description": "Make a fixed content type shaped like a flexible document's entry, once that kind of document has settled: its fixed fields, "
+                    "then one group (named after the page) and form step per page. Also makes a draft copy of the entry in it unless copy_entry is false; "
+                    "the entry itself stays as it is. Show the user the resulting structure first.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"), "title": S("the new content type's name"),
+                     "uid": S("its uid (default: from the name)"), "copy_entry": {"type": "boolean", "description": "default true"}},
+                     "required": ["project", "entry_id", "title"]}},
+    {"name": "opencms_export_library",
+     "description": "Save a team's library (content types, global fields) and its sections as a file on this machine, to import into a team in "
+                    "another installation; optionally only some library item ids or section uids. Returns the file's path.",
+     "inputSchema": {"type": "object", "properties": {"team": S("team id, slug or name"), "ids": {"type": "array", "items": {"type": "string"}, "description": "library item ids"},
+                     "sections": {"type": "array", "items": {"type": "string"}, "description": "section uids"}, "out_dir": S("folder (default ~/opencms-exports)")},
+                     "required": ["team"]}},
+    {"name": "opencms_import_library",
+     "description": "Import a team library file into a team (team admins). Use preview first and show the user what's new or replaced; then import, "
+                    "optionally only some items (\"kind:uid\"). New and replaced sections update every flexible content type of the team's projects; "
+                    "changes that affect existing pages are refused (409 breaking_changes) until resent with acknowledge_breaking_changes after the user agrees.",
+     "inputSchema": {"type": "object", "properties": {"team": S("team id, slug or name"), "path": S("library file path"), "preview": {"type": "boolean"},
+                     "only": {"type": "array", "items": {"type": "string"}, "description": "items to import, as kind:uid"},
+                     "acknowledge_breaking_changes": {"type": "boolean"}}, "required": ["team", "path"]}},
+    {"name": "opencms_move_field",
+     "description": "Move a field of a content type into a group, or out to the top level; every entry's values move with it (history and "
+                    "published copies too). field and into are uid paths (contacts.email; into '' is the top level). Moving out of a list "
+                    "(a multiple group) moves only its first item's value: refused (409 breaking_changes) until resent with "
+                    "acknowledge_breaking_changes after the user agrees.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid (or a global field's, with global_field)"),
+                     "field": S("the field's uid path"), "into": S("the group's uid path ('' for the top level)"),
+                     "after": S("the field there to put it after (default: last)"), "acknowledge_breaking_changes": {"type": "boolean"},
+                     "global_field": {"type": "boolean", "description": "move inside the global field content_type names; values move wherever it's used"}},
+                     "required": ["project", "content_type", "field"]}},
+    {"name": "opencms_copy_field",
+     "description": "Copy a field with everything in it (a group's fields, a blocks field's block types) and paste it into the same or another "
+                    "schema, as the builder's Copy and Paste do. source and to: a content type's uid, global:<uid> for a global field or "
+                    "section:<uid> for a section of the project's team. field and into are uid paths (contacts.email; sections.hero is a block "
+                    "type of the blocks field sections; into '' is the top level, into a blocks field pastes a group or block type as a block "
+                    "type). A taken uid gets a new one, a taken name ' (copy)'. Only new fields: values aren't copied.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "source": S("the schema to copy from"), "field": S("the field's uid path"),
+                     "to": S("the schema to paste into (default: the source)"), "to_project": S("project of to (default: the same)"),
+                     "into": S("the list's uid path ('' for the top level)"), "after": S("the field there to put it after (default: last)"),
+                     "acknowledge_breaking_changes": {"type": "boolean", "description": "a required field added to a content type with entries"}},
+                     "required": ["project", "source", "field"]}},
+    {"name": "opencms_move_section_field",
+     "description": "Move a field inside one of the team's sections (team admins): its values move along in that section's pages, in the "
+                    "entries of every flexible content type of the team's projects. Paths as for opencms_move_field, from the section's fields.",
+     "inputSchema": {"type": "object", "properties": {"team": S("team id, slug or name"), "section": S("section uid"), "field": S("the field's uid path"),
+                     "into": S("the group's uid path ('' for the section's top level)"), "after": S("the field there to put it after (default: last)"),
+                     "acknowledge_breaking_changes": {"type": "boolean"}}, "required": ["team", "section", "field"]}},
+    {"name": "opencms_markdown_field",
+     "description": "Let a single-line or multi-line text field hold Markdown (markdown false: plain text again). Forms then offer a "
+                    "Markdown preview; documents print it formatted where the template prints formatted text (the default template, a "
+                    "richText block) and as plain text in {{placeholders}}; websites get the Markdown as typed. Not for a field with a "
+                    "format (email, URL…), a list of values or the title field.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "schema": S("a content type's uid, global:<uid> or section:<uid>"),
+                     "field": S("the field's uid path (contacts.note; through blocks, pages.quote.text)"),
+                     "markdown": {"type": "boolean", "description": "default true"}}, "required": ["project", "schema", "field"]}},
+    {"name": "opencms_print_as_table",
+     "description": "Show a group field as a table in generated Word and PDF documents, or (table false) as headings and values again; the entry "
+                    "form doesn't change. A list of groups prints a row per item and a column per field; a single group, its fields' names and values.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "field": S("group uid (group.uid inside a group)"),
+                     "table": {"type": "boolean", "description": "default true"}}, "required": ["project", "content_type", "field"]}},
+    {"name": "opencms_list_entries", "description": "Entries of a project, optionally of one content type or matching words in the title.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "query": S("words in the title")}, "required": ["project"]}},
+    {"name": "opencms_get_entry", "description": "One entry with its field values, version, stage and the content type's schema.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id")}, "required": ["project", "entry_id"]}},
+    {"name": "opencms_create_entry", "description": "Create a draft entry: fields = {field uid: value} (shapes in the 'content-model' reference).",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "fields": OBJ("field values")},
+                     "required": ["project", "content_type", "fields"]}},
+    {"name": "opencms_update_entry", "description": "Save field values on an entry (merged into the current values unless replace is true).",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"), "fields": OBJ("field values"), "replace": {"type": "boolean"}},
+                     "required": ["project", "entry_id", "fields"]}},
+    {"name": "opencms_upload_file", "description": "Upload a file on this machine to the project's assets; returns the asset id for file/image fields.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "path": S("file path")}, "required": ["project", "path"]}},
+    {"name": "opencms_create_template",
+     "description": "Create a block document template for a content type; definition = {layout, theme, page} (see the 'templates' reference), or omit it to start from the default.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "name": S("template name"), "definition": OBJ("{layout, theme, page}")},
+                     "required": ["project", "content_type", "name"]}},
+    {"name": "opencms_upload_word_template", "description": "Upload a .docx with {{placeholders}} as a Word template for a content type.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "name": S("template name"), "path": S(".docx path")},
+                     "required": ["project", "content_type", "name", "path"]}},
+    {"name": "opencms_upload_markdown_template",
+     "description": "Upload a .md with {{placeholders}} (the same as Word templates') as a Markdown template for a content type; it makes "
+                    "Markdown exports. Start from the starter file (opencms_templates with a starter_path ending in .md).",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "name": S("template name"), "path": S(".md path")},
+                     "required": ["project", "content_type", "name", "path"]}},
+    {"name": "opencms_export_entry",
+     "description": "Export an entry as Word, PDF or Markdown and save it on this machine; returns the file's path. A Markdown export is a zip "
+                    "holding <entry>.md and an <entry>_images folder with its pictures and diagrams.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"), "format": S("docx, pdf or md", enum=["docx", "pdf", "md"]),
+                     "template": S("template name or id (default: generated)"), "locale": S("language code"), "out_dir": S("folder (default ~/opencms-exports)")},
+                     "required": ["project", "entry_id"]}},
+    {"name": "opencms_extract_document",
+     "description": "Read a .docx, .pdf, .md or .txt file on this machine into headings, paragraphs, lists and tables, nested in sections with ready-made rich text. "
+                    "Each table is also saved as a CSV file (its block's \"csv\" path): import that file into a table field with opencms_import_table, "
+                    "never by copying the table's text.",
+     "inputSchema": {"type": "object", "properties": {"path": S("document path"), "outline_only": {"type": "boolean"},
+                     "tables_dir": S("folder for the tables' CSV files (default: a new temporary folder)")}, "required": ["path"]}},
+    {"name": "opencms_read_spreadsheet",
+     "description": "Read an .xlsx, .csv or .tsv file on this machine as OpenCMS reads it: each sheet's rows of cell text (dates as YYYY-MM-DD, percentages with %). "
+                    "Use it to look at a spreadsheet before importing.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "path": S("spreadsheet path"), "sheet": S("only this sheet (name or number)"),
+                     "max_rows": {"type": "integer", "description": "rows to return per sheet (default 50)"}}, "required": ["project", "path"]}},
+    {"name": "opencms_read_table",
+     "description": "A spreadsheet (or a CSV saved from a document's table) as a table field value {header, rows}, to put in opencms_create_entry's fields.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "path": S("spreadsheet or CSV path"), "sheet": S("sheet name or number"),
+                     "range": S("cells, e.g. A1:D20 or B:D"), "header": {"type": "boolean", "description": "first row holds the column names (default true)"},
+                     "columns": {"type": "array", "items": {"type": "string"}, "description": "the field's fixed columns, if it has them"}},
+                     "required": ["project", "path"]}},
+    {"name": "opencms_import_table",
+     "description": "Read a spreadsheet or CSV file into an entry's table field and save the entry (replacing the table, or appending rows). "
+                    "Fixed columns are matched by name.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"), "field": S("table field uid (group.uid inside a group)"),
+                     "path": S("spreadsheet or CSV path"), "sheet": S("sheet name or number"), "range": S("cells, e.g. A1:D20 or B:D"),
+                     "header": {"type": "boolean", "description": "first row holds the column names (default true)"},
+                     "append": {"type": "boolean", "description": "add rows after the existing ones"}},
+                     "required": ["project", "entry_id", "field", "path"]}},
+    {"name": "opencms_export_table",
+     "description": "Save an entry's table field as an Excel workbook (.xlsx) or a CSV file on this machine, as the table's \"Export spreadsheet…\" "
+                    "makes it; returns the file's path.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"), "field": S("table field uid (group.uid inside a group)"),
+                     "format": S("xlsx (default) or csv", enum=["xlsx", "csv"]), "out_dir": S("folder (default ~/opencms-exports)")},
+                     "required": ["project", "entry_id", "field"]}},
+    {"name": "opencms_entry_columns",
+     "description": "The columns a content type's entries can be exported to a spreadsheet with: {contentType, columns: [{key, label}], tree}. "
+                    "Field columns are uid paths (contacts.email; block fields include the block type: pages.quote.author); "
+                    "$id, $stage, $publishedIn and $updatedAt are the entry's details. Files, tables and diagrams have no column.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid")},
+                     "required": ["project", "content_type"]}},
+    {"name": "opencms_export_entries",
+     "description": "Save entries of one content type as an Excel workbook (.xlsx) or a CSV file on this machine, a row per entry and a column "
+                    "per field, as the entries list's \"Export…\" and \"Export all…\" make it; returns the file's path. Without entry_ids, "
+                    "every entry of the content type (up to 1000), or those matching stage, mine and search.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"),
+                     "entry_ids": {"type": "array", "items": {"type": "string"}, "description": "these entries (default: all of the content type, up to 1000)"},
+                     "columns": {"type": "array", "items": {"type": "string"}, "description": "column keys or labels from opencms_entry_columns (default: every field's)"},
+                     "format": S("xlsx (default) or csv", enum=["xlsx", "csv"]), "locale": S("language code (default: the project's default)"),
+                     "out_dir": S("folder (default ~/opencms-exports)"),
+                     "stage": S("without entry_ids: only entries at this stage", enum=["draft", "in_review", "approved"]),
+                     "mine": {"type": "boolean", "description": "without entry_ids: only entries you created"},
+                     "search": S("without entry_ids: only entries with this in their title")},
+                     "required": ["project", "content_type"]}},
+    {"name": "opencms_render_diagram",
+     "description": "Draw a draw.io diagram as OpenCMS will print it, to check it before using it: give the XML (or a .drawio file's path). "
+                    "Returns its size and saves the PNG (its path in \"png\"): look at the picture and fix overlaps or cut-off labels first. "
+                    "The 'drawio-xml' reference explains the XML.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "xml": S("draw.io XML (<mxfile>…</mxfile>)"), "path": S("or a .drawio file's path")},
+                     "required": ["project"]}},
+    {"name": "opencms_import_diagram",
+     "description": "Put a draw.io diagram (XML, or a .drawio file's path) in an entry's diagram field, or add it to a rich text field (at the end of the text, "
+                    "or in place of the text's diagram number `replace`), and save the entry. Returns the rendered PNG's path too.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"), "field": S("diagram or rich text field uid (group.uid inside a group)"),
+                     "xml": S("draw.io XML (<mxfile>…</mxfile>)"), "path": S("or a .drawio file's path"),
+                     "replace": {"type": "integer", "minimum": 1, "description": "rich text only: replace the text's diagram number N (1 is the first)"}},
+                     "required": ["project", "entry_id", "field"]}},
+    {"name": "opencms_export_diagram",
+     "description": "Save an entry's diagram field, or one of the diagrams in a rich text field, as a .drawio file on this machine (the saved draw.io XML, "
+                    "as \"Export .drawio file\" makes it), to open in draw.io or diagrams.net; returns the file's path.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"), "field": S("diagram or rich text field uid (group.uid inside a group)"),
+                     "number": {"type": "integer", "minimum": 1, "description": "rich text only: which of the text's diagrams (default 1)"},
+                     "out_dir": S("folder (default ~/opencms-exports)")},
+                     "required": ["project", "entry_id", "field"]}},
+    {"name": "opencms_docx_to_word_template",
+     "description": "Make a Word template from a filled-in .docx by replacing sample texts with placeholders: replacements = {\"text in the document\": \"{{field}}\"}.",
+     "inputSchema": {"type": "object", "properties": {"source": S("filled .docx"), "target": S("template .docx to write"), "replacements": OBJ("text → placeholder")},
+                     "required": ["source", "target", "replacements"]}},
+    {"name": "opencms_team_members",
+     "description": "A team's members and their team roles (team_owner, team_admin, member), or change them: action add (someone from the "
+                    "organization, by email, name or id; see action people), set_role or remove (from the team and all its projects). Team "
+                    "admins manage admins and members; only team owners appoint, change or remove owners. Returns the members after the change.",
+     "inputSchema": {"type": "object", "properties": {"team": S("team id, slug or name"),
+                     "action": S("default list", enum=["list", "people", "add", "set_role", "remove"]),
+                     "person": S("email, name or id (add, set_role, remove)"), "role": S("team role (add, set_role)", enum=["team_owner", "team_admin", "member"])},
+                     "required": ["team"]}},
+    {"name": "opencms_project_members",
+     "description": "A project's members and their roles, or change them: action add (someone already on the project's team, by email, "
+                    "name or id), set_role or remove (from the project; they stay on the team), or my_access (your own role, permissions "
+                    "and content type limit here). Roles: owner, admin, publisher, editor, author, contributor, subscriber or a custom role's "
+                    "key or name (see opencms_roles). Needs members.manage; only owners and team admins appoint or demote owners, and a "
+                    "project always keeps one. Returns the members after the change.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "my_access", "add", "set_role", "remove"]),
+                     "person": S("email, name or id (add, set_role, remove)"), "role": S("role key or name (add: default contributor; set_role)")},
+                     "required": ["project"]}},
+    {"name": "opencms_roles",
+     "description": "A project's roles: what each may do (permission keys; the owner role lists them all), its content type limit "
+                    "(null: all; []: none, entries read only) and how many hold it. Owners change them: action set (grant / revoke "
+                    "permission keys, or reset a default role to its defaults; never the owner role or owner-only permissions), limit "
+                    "(content_types: the uids its entry permissions apply to; omit or null to lift the limit, [] for read only everywhere), "
+                    "create (a custom role named name, copying the role from), rename (a custom role; its key stays) or delete (a custom "
+                    "role nobody holds; 409 role_in_use otherwise). Changes apply to members at once. Returns the role (or all of them).",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "set", "limit", "create", "rename", "delete"]),
+                     "role": S("role key (editor, custom:…) or name (set, limit, rename, delete)"),
+                     "grant": {"type": "array", "items": {"type": "string"}, "description": "permission keys to add (set)"},
+                     "revoke": {"type": "array", "items": {"type": "string"}, "description": "permission keys to take away (set)"},
+                     "reset": {"type": "boolean", "description": "back to the default role's permissions (set)"},
+                     "content_types": {"type": ["array", "null"], "items": {"type": "string"}, "description": "content type uids (limit)"},
+                     "name": S("the role's name (create, rename)"), "from": S("the role to copy (create; default contributor)")},
+                     "required": ["project"]}},
+    {"name": "opencms_languages",
+     "description": "A project's languages (defaultLocale and locales: [{code, name, fallback?}]), or change them (settings.manage): "
+                    "action add (code such as fr-fr, name, optional fallback: another language), update (name and/or fallback; "
+                    "fallback null goes straight to the default language) or remove. Removing a language deletes its translations of "
+                    "every entry, published ones too, so it takes two calls: without confirm it only says what would go; show that to "
+                    "the user and call again with confirm = the language's code once they agree. The default language is fixed.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "add", "update", "remove"]),
+                     "code": S("the language's code, e.g. fr-fr (add, update, remove)"), "name": S("e.g. French (add, update)"),
+                     "fallback": {"type": ["string", "null"], "description": "another language's code (add, update)"},
+                     "confirm": S("remove: the language's code, as the user confirmed it")},
+                     "required": ["project"]}},
+    {"name": "opencms_create_project",
+     "description": "Create a project in a team (team admins); you become its owner, and it gets the default environments.",
+     "inputSchema": {"type": "object", "properties": {"team": S("team id, slug or name"), "name": S("project name"),
+                     "description": S("optional")}, "required": ["team", "name"]}},
+    {"name": "opencms_global_fields",
+     "description": "A project's global fields (reusable groups of fields), one with its schema (uid), or change them: action create "
+                    "(definition = {title, uid?, description?, schema}) or update (changes = any of title, description, schema; every "
+                    "content type using it gets the change, so breaking changes need acknowledge after the user agrees). Read the "
+                    "'content-model' reference before writing a schema.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "create", "update"]), "uid": S("the global field (update; or to read one)"),
+                     "definition": OBJ("create: the global field"), "changes": OBJ("update: the changes"),
+                     "acknowledge": {"type": "boolean", "description": "update: confirm changes that affect existing entries"}},
+                     "required": ["project"]}},
+    {"name": "opencms_translate_entry",
+     "description": "Save an entry's translation into one of the project's languages (see opencms_languages): fields = the translatable "
+                    "(localized) fields' values in that language. It's an edit of the entry, like saving it.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"), "locale": S("language code, e.g. fr-fr"),
+                     "fields": OBJ("translated values by field uid")}, "required": ["project", "entry_id", "locale", "fields"]}},
+    {"name": "opencms_move_entry",
+     "description": "Move an entry through review: to = in_review (submit; every required field must be filled in), approved (reviewers), "
+                    "or draft (return to draft, or reopen an approved entry). Optional comment, kept in the history and audit log.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
+                     "to": S("the stage", enum=["in_review", "approved", "draft"]), "comment": S("optional")},
+                     "required": ["project", "entry_id", "to"]}},
+    {"name": "opencms_publish_entry",
+     "description": "Publish an entry's saved version to environments (it must pass full validation), so websites get it from the "
+                    "Delivery API, or with unpublish true take it off them.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
+                     "environments": {"type": "array", "items": {"type": "string"}, "description": "environment uids (default [production])"},
+                     "unpublish": {"type": "boolean"}}, "required": ["project", "entry_id"]}},
+    {"name": "opencms_templates",
+     "description": "A project's document templates (optionally of one content type), or save a starter file for a content type "
+                    "(starter_path: where to save it, .docx for a Word template or .md for a Markdown one; it has every placeholder).",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"),
+                     "starter_path": S("save the starter Word (.docx) or Markdown (.md) file here (needs content_type)")}, "required": ["project"]}},
+    {"name": "opencms_blueprints",
+     "description": "Blueprints the project can add (built-in ones and the team library's content types and global fields), or with "
+                    "install = an id, uid or title, add one to the project as a copy (with its templates and the global fields it needs).",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "install": S("the blueprint to add (id, uid or title)")},
+                     "required": ["project"]}},
+    {"name": "opencms_entry_history",
+     "description": "An entry's history (saved versions, newest first; saves by one person within 10 minutes share one), one version "
+                    "with its values (version), or restore one (restore = the version number): its values are saved as a new version, "
+                    "so nothing is lost; an approved entry goes back to draft. Show the user what changes before restoring.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
+                     "version": {"type": "integer", "description": "read this version"},
+                     "restore": {"type": "integer", "description": "restore this version"}}, "required": ["project", "entry_id"]}},
+    {"name": "opencms_entry_exports",
+     "description": "An entry's recent PDF, Word and Markdown exports, or with export_id and out_dir, save a finished export's file on this computer.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id (to list)"),
+                     "export_id": S("the export to save"), "out_dir": S("folder to save it in")}, "required": ["project"]}},
+    {"name": "opencms_delete",
+     "description": "Delete something in a project (can't be undone, so only after the user has confirmed it): an entry (what = entry, "
+                    "id = its id; it leaves every environment and links to it show as missing), a content type (what = content_type, "
+                    "id = uid; with its templates, refused while it has entries or others link to it), a global field (what = "
+                    "global_field, id = uid; refused while used) or an entry's translation (what = translation, id = entry id, locale).",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "what": S("what to delete", enum=["entry", "content_type", "global_field", "translation"]),
+                     "id": S("entry id or uid"), "locale": S("translation: the language code")},
+                     "required": ["project", "what", "id"]}},
+    {"name": "opencms_assets",
+     "description": "A project's files (images and documents; search, kind), or one of them (asset: id, title or file name) with the "
+                    "entries using it, or change one: action update (title, alt: the description read out for an image), replace "
+                    "(path: a new file of the same kind; entries using it get it), download (out_dir; images optionally resized with "
+                    "width / height or converted with format) or delete (only once the user has confirmed; refused while published "
+                    "content uses it). To add a file, use opencms_upload_file.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default: list, or get when asset is given", enum=["list", "get", "update", "replace", "download", "delete"]),
+                     "asset": S("id, title or file name"), "search": S("list: words in titles or file names"),
+                     "kind": S("list", enum=["image", "document"]), "title": S("update"), "alt": S("update"),
+                     "path": S("replace: the new file"), "out_dir": S("download: where to save it"),
+                     "width": {"type": "integer"}, "height": {"type": "integer"},
+                     "format": S("download: convert an image", enum=["jpeg", "png", "webp", "avif"])},
+                     "required": ["project"]}},
+    {"name": "opencms_template",
+     "description": "One document template (id or name): a block template's layout, theme and page (see the 'templates' reference), "
+                    "or a Word or Markdown template's file and placeholders, with warnings. Or change it: action update (changes = any "
+                    "of name, layout, theme, page; a Word or Markdown template only takes a name), delete (only once the user has "
+                    "confirmed; earlier exports keep their files), download_file (out_dir: save a Word template's .docx or a Markdown "
+                    "template's .md) or replace_file (path: a new file of the same kind). List templates with opencms_templates.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "template": S("id or name"),
+                     "action": S("default get", enum=["get", "update", "delete", "download_file", "replace_file", "download_word", "replace_word"]),
+                     "changes": OBJ("update: the changes"), "out_dir": S("download_file: where to save it"), "path": S("replace_file: the new file")},
+                     "required": ["project", "template"]}},
+    {"name": "opencms_environments",
+     "description": "Where a project's entries can be published (uid, name, how many entries are published there), or change "
+                    "them: action create (uid like preview, name), rename, or delete. Deleting unpublishes everything in it and revokes "
+                    "its delivery tokens, so it takes two calls: without confirm it only says what would go; show that to the user and "
+                    "call again with confirm = its uid once they agree.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "create", "rename", "delete"]), "uid": S("the environment"),
+                     "name": S("create, rename"), "confirm": S("delete: its uid, as the user confirmed it")},
+                     "required": ["project"]}},
+    {"name": "opencms_delivery_tokens",
+     "description": "A project's Delivery API tokens (only their first characters), or create one (name, environment, optional "
+                    "expires_at date) or revoke one (token: id or name; websites using it stop at once). A new token is shown only "
+                    "once: create one only when the user asks, give it to them, and don't repeat it later.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "create", "revoke"]), "name": S("create"),
+                     "environment": S("create (default production)"), "expires_at": S("create: e.g. 2027-12-31"),
+                     "token": S("revoke: id or name")}, "required": ["project"]}},
+    {"name": "opencms_webhooks",
+     "description": "A project's webhooks, or change them: action create (name, url, events such as entry.published, optional "
+                    "environments), update (webhook, changes = any of name, url, events, environments, enabled), rotate_secret, delete, "
+                    "test (sends a test event) or deliveries (how recent ones went). A new webhook's (or rotated) secret is shown only "
+                    "once: create or rotate only when the user asks, and give it to them.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "create", "update", "rotate_secret", "delete", "test", "deliveries"]),
+                     "webhook": S("id or name"), "name": S("create"), "url": S("create"),
+                     "events": {"type": "array", "items": {"type": "string"}, "description": "create"},
+                     "environments": {"type": "array", "items": {"type": "string"}, "description": "create: only these (default all)"},
+                     "changes": OBJ("update")}, "required": ["project"]}},
+    {"name": "opencms_types",
+     "description": "Save the TypeScript types of what the Delivery API returns for a project's content, as a .ts file for a website's code.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "out_dir": S("where to save it")}, "required": ["project"]}},
+    {"name": "opencms_settings",
+     "description": "Rename a project or team, or change its description (project: settings.manage; team: team admins), create a "
+                    "team (org admins; owner: its first owner's email, default you), or read a project's audit log (audit.read; "
+                    "before: the last entry's createdAt, for older ones).",
+     "inputSchema": {"type": "object", "properties": {
+                     "action": S("what to do", enum=["update_project", "update_team", "create_team", "audit_log"]),
+                     "project": PROJECT, "team": S("team id, slug or name (update_team)"), "name": S("new name, or the new team's"),
+                     "description": S("optional"), "owner": S("create_team"), "limit": {"type": "integer"}, "before": S("audit_log")},
+                     "required": ["action"]}},
+    {"name": "opencms_library",
+     "description": "A team's library of content types and global fields for its projects, or change it (team admins): action save "
+                    "(project, kind content_type or global_field, uid: copies it there, replacing an earlier copy) or remove (team, "
+                    "item: id, uid or title; projects keep their copies). Projects add items with opencms_blueprints.",
+     "inputSchema": {"type": "object", "properties": {"action": S("default list", enum=["list", "save", "remove"]),
+                     "team": S("team id, slug or name (list, remove)"), "project": PROJECT,
+                     "kind": S("save", enum=["content_type", "global_field"]), "uid": S("save"), "item": S("remove")}}},
+    {"name": "opencms_users",
+     "description": "The organization's accounts (org admins): list, create (name, email, a temporary password that meets the rules, "
+                    "org_role member or org_admin) or update (person: email, name or id; name, org_role, active false to deactivate or "
+                    "true to reactivate; not your own role or account). Deactivated people can't sign in and their tokens stop at once.",
+     "inputSchema": {"type": "object", "properties": {"action": S("default list", enum=["list", "create", "update"]),
+                     "person": S("update"), "name": S("create, update"), "email": S("create"), "password": S("create"),
+                     "org_role": S("create, update", enum=["member", "org_admin"]), "active": {"type": "boolean"}}}},
+    {"name": "opencms_delete_project",
+     "description": "Delete a project and everything in it: its entries, content types, templates, assets and files, environments, delivery "
+                    "tokens and webhooks (project owners; can't be undone). Two steps: call without confirm to get what would be deleted, show "
+                    "it to the user and ask them to confirm by typing the project's slug; only then call again with confirm = that slug.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "confirm": S("the project's slug, as the user confirmed it")},
+                     "required": ["project"]}},
+    {"name": "opencms_delete_team",
+     "description": "Delete a team and everything in it: all its projects with their entries, content types, templates, assets and files, its "
+                    "library and sections (team owners; can't be undone). Two steps: call without confirm to get what would be deleted, show it "
+                    "to the user and ask them to confirm by typing the team's slug; only then call again with confirm = that slug.",
+     "inputSchema": {"type": "object", "properties": {"team": S("team id, slug or name"), "confirm": S("the team's slug, as the user confirmed it")},
+                     "required": ["team"]}},
+    {"name": "opencms_api",
+     "description": "Any other OpenCMS API call (path under /api, e.g. GET /projects/<id>/members). See the 'api' reference.",
+     "inputSchema": {"type": "object", "properties": {"method": S("HTTP method", enum=["GET", "POST", "PUT", "PATCH", "DELETE"]), "path": S("path under /api"),
+                     "body": OBJ("JSON body")}, "required": ["method", "path"]}},
+]
+
+
+def call_tool(name: str, a: dict):
+    if name == "opencms_reference":
+        return REFERENCES[a["topic"]].read_text(encoding="utf-8")
+    if name == "opencms_extract_document":
+        import extract_document as ex
+        tables = local_path(a["tables_dir"]) if a.get("tables_dir") else Path(tempfile.mkdtemp(prefix="opencms-tables-"))
+        result = ex.extract(local_path(a["path"]), tables=tables)
+        return "\n".join([result["title"], *ex.outline(result["sections"])]) if a.get("outline_only") else result
+    if name == "opencms_docx_to_word_template":
+        import docx_to_word_template as dt
+        return dt.convert(local_path(a["source"]), local_path(a["target"]), a["replacements"])
+
+    g = OpenCMS()
+    pid = lambda: g.find_project(a["project"])["id"]  # noqa: E731
+    if name == "opencms_whoami":
+        return g.me()
+    if name == "opencms_list_projects":
+        return g.projects()
+    if name == "opencms_content_types":
+        return g.content_type(pid(), a["uid"]) if a.get("uid") else g.content_types(pid())
+    if name == "opencms_create_content_type":
+        return g.create_content_type(pid(), a["definition"])
+    if name == "opencms_update_content_type":
+        return g.update_content_type(pid(), a["uid"], a["changes"], bool(a.get("acknowledge_breaking_changes")))
+    if name == "opencms_content_type_from_entry":
+        return g.content_type_from_entry(pid(), a["entry_id"], a["title"], a.get("uid"), a.get("copy_entry", True) is not False)
+    if name == "opencms_export_library":
+        out = local_path(a["out_dir"]) if a.get("out_dir") else EXPORT_DIR
+        out.mkdir(parents=True, exist_ok=True)
+        result = g.export_library(g.find_team(a["team"])["id"], out, a.get("ids"), a.get("sections"))
+        return {**result, "path": shown_path(Path(result["path"]))}
+    if name == "opencms_import_library":
+        return g.import_library(g.find_team(a["team"])["id"], local_path(a["path"]), bool(a.get("preview")), a.get("only"),
+                                bool(a.get("acknowledge_breaking_changes")))
+    if name == "opencms_team_members":
+        action = a.get("action") or "list"
+        if action == "people":
+            return g.people()
+        tid = g.find_team(a["team"])["id"]
+        if action == "add": g.add_team_member(tid, a["person"], a.get("role") or "member")
+        elif action == "set_role": g.set_team_role(tid, a["person"], a["role"])
+        elif action == "remove": g.remove_team_member(tid, a["person"])
+        return g.team_members(tid)
+    if name == "opencms_project_members":
+        action, p = a.get("action") or "list", pid()
+        if action == "my_access": return g.my_access(p)
+        if action == "add": return g.add_project_member(p, a["person"], a.get("role") or "contributor")
+        if action == "set_role": return g.set_project_role(p, a["person"], a["role"])
+        if action == "remove": return g.remove_project_member(p, a["person"])
+        return g.project_members(p)
+    if name == "opencms_roles":
+        action, p = a.get("action") or "list", pid()
+        if action == "set": return g.set_role_permissions(p, a["role"], a.get("grant"), a.get("revoke"), reset=bool(a.get("reset")))
+        if action == "limit": return g.limit_role(p, a["role"], a.get("content_types"))
+        if action == "create": return g.create_role(p, a["name"], a.get("from") or "contributor")
+        if action == "rename": return g.rename_role(p, a["role"], a["name"])
+        if action == "delete": return g.delete_role(p, a["role"])
+        return g.roles(p)
+    if name == "opencms_languages":
+        action, p = a.get("action") or "list", pid()
+        if action == "add": return g.add_language(p, a["code"], a["name"], a.get("fallback"))
+        if action == "update": return g.update_language(p, a["code"], a.get("name"), a["fallback"] if "fallback" in a else ...)
+        if action == "remove": return g.remove_language(p, a["code"], a.get("confirm"))
+        return g.languages(p)
+    if name == "opencms_create_project":
+        return g.create_project(a["team"], a["name"], a.get("description") or "")
+    if name == "opencms_global_fields":
+        action, p = a.get("action") or "list", pid()
+        if action == "create": return g.create_global_field(p, a["definition"])
+        if action == "update": return g.update_global_field(p, a["uid"], a["changes"], bool(a.get("acknowledge")))
+        return g.global_field(p, a["uid"]) if a.get("uid") else g.global_fields(p)
+    if name == "opencms_translate_entry":
+        return g.translate_entry(pid(), a["entry_id"], a["locale"], a["fields"])
+    if name == "opencms_move_entry":
+        return g.move_entry(pid(), a["entry_id"], a["to"], a.get("comment"))
+    if name == "opencms_publish_entry":
+        envs = a.get("environments") or ["production"]
+        return (g.unpublish if a.get("unpublish") else g.publish)(pid(), a["entry_id"], envs)
+    if name == "opencms_templates":
+        if a.get("starter_path"):
+            if not a.get("content_type"):
+                raise OpenCMSError(400, "starter_path needs content_type")
+            starter = g.starter_markdown_file if a["starter_path"].lower().endswith(".md") else g.starter_word_file
+            return {"path": shown_path(Path(starter(pid(), a["content_type"], local_path(a["starter_path"]))))}
+        return g.templates(pid(), a.get("content_type"))
+    if name == "opencms_blueprints":
+        return g.install_blueprint(pid(), a["install"]) if a.get("install") else g.blueprints(pid())
+    if name == "opencms_entry_history":
+        p = pid()
+        if a.get("restore") is not None: return g.restore_entry(p, a["entry_id"], int(a["restore"]))
+        if a.get("version") is not None: return g.entry_version(p, a["entry_id"], int(a["version"]))
+        return g.entry_history(p, a["entry_id"])
+    if name == "opencms_entry_exports":
+        p = pid()
+        if a.get("export_id"):
+            saved = g.download_export(p, a["export_id"], local_path(a["out_dir"]) if a.get("out_dir") else None)
+            return {**saved, "path": shown_path(Path(saved["path"]))}
+        if not a.get("entry_id"):
+            raise OpenCMSError(400, "Give entry_id to list its exports, or export_id to save one")
+        return g.entry_exports(p, a["entry_id"])
+    if name == "opencms_delete":
+        p, what = pid(), a["what"]
+        if what == "entry": return g.delete_entry(p, a["id"])
+        if what == "content_type": return g.delete_content_type(p, a["id"])
+        if what == "global_field": return g.delete_global_field(p, a["id"])
+        if what == "translation":
+            if not a.get("locale"):
+                raise OpenCMSError(400, "Give the translation's locale")
+            return g.remove_translation(p, a["id"], a["locale"])
+        raise OpenCMSError(400, f"Can't delete a {what}")
+    if name == "opencms_assets":
+        p, ref = pid(), a.get("asset")
+        action = a.get("action") or ("get" if ref else "list")
+        if action == "list": return g.assets(p, a.get("search"), a.get("kind"))
+        if not ref:
+            raise OpenCMSError(400, "Say which file: asset = its id, title or file name")
+        if action == "get": return g.asset(p, ref)
+        if action == "update": return g.update_asset(p, ref, a.get("title"), a.get("alt"))
+        if action == "replace": return g.replace_asset(p, ref, local_path(a["path"]))
+        if action == "delete": return g.delete_asset(p, ref)
+        if action == "download":
+            saved = g.download_asset(p, ref, local_path(a["out_dir"]) if a.get("out_dir") else None, a.get("width"), a.get("height"), a.get("format"))
+            return {**saved, "path": shown_path(Path(saved["path"]))}
+        raise OpenCMSError(400, f"Unknown action {action}")
+    if name == "opencms_template":
+        p, ref, action = pid(), a["template"], a.get("action") or "get"
+        if action == "update": return g.update_template(p, ref, a.get("changes") or {})
+        if action == "delete": return g.delete_template(p, ref)
+        if action in ("replace_file", "replace_word"): return g.replace_template_file(p, ref, local_path(a["path"]))
+        if action in ("download_file", "download_word"):
+            saved = g.download_template_file(p, ref, local_path(a["out_dir"]) if a.get("out_dir") else None)
+            return {**saved, "path": shown_path(Path(saved["path"]))}
+        return g.template(p, ref)
+    if name == "opencms_environments":
+        action, p = a.get("action") or "list", pid()
+        if action == "create": return g.create_environment(p, a["uid"], a["name"])
+        if action == "rename": return g.rename_environment(p, a["uid"], a["name"])
+        if action == "delete": return g.delete_environment(p, a["uid"], a.get("confirm"))
+        return g.environments(p)
+    if name == "opencms_delivery_tokens":
+        action, p = a.get("action") or "list", pid()
+        if action == "create": return g.create_delivery_token(p, a["name"], a.get("environment") or "production", a.get("expires_at"))
+        if action == "revoke": return g.revoke_delivery_token(p, a["token"])
+        return g.delivery_tokens(p)
+    if name == "opencms_webhooks":
+        action, p = a.get("action") or "list", pid()
+        if action == "create": return g.create_webhook(p, a["name"], a["url"], a["events"], a.get("environments"))
+        if action == "list": return g.webhooks(p)
+        ref = a["webhook"]
+        if action == "update": return g.update_webhook(p, ref, a.get("changes") or {})
+        if action == "rotate_secret": return g.rotate_webhook_secret(p, ref)
+        if action == "delete": return g.delete_webhook(p, ref)
+        if action == "test": return g.test_webhook(p, ref)
+        if action == "deliveries": return g.webhook_deliveries(p, ref)
+        raise OpenCMSError(400, f"Unknown action {action}")
+    if name == "opencms_types":
+        saved = g.types(pid(), local_path(a["out_dir"]) if a.get("out_dir") else None)
+        return {**saved, "path": shown_path(Path(saved["path"]))}
+    if name == "opencms_settings":
+        action = a["action"]
+        if action == "update_project": return g.update_project(pid(), a.get("name"), a.get("description"))
+        if action == "update_team": return g.update_team(a["team"], a.get("name"), a.get("description"))
+        if action == "create_team": return g.create_team(a["name"], a.get("description") or "", a.get("owner"))
+        if action == "audit_log": return g.audit_log(pid(), int(a.get("limit") or 50), a.get("before"))
+        raise OpenCMSError(400, f"Unknown action {action}")
+    if name == "opencms_library":
+        action = a.get("action") or "list"
+        if action == "save": return g.save_to_library(pid(), a["kind"], a["uid"])
+        if action == "remove": return g.remove_from_library(a["team"], a["item"])
+        return g.library(a["team"])
+    if name == "opencms_users":
+        action = a.get("action") or "list"
+        if action == "create": return g.create_user(a["name"], a["email"], a["password"], a.get("org_role") or "member")
+        if action == "update": return g.update_user(a["person"], a.get("name"), a.get("org_role"), a.get("active"))
+        return g.users()
+    if name == "opencms_delete_project":
+        return g.delete_project(pid(), a.get("confirm"))
+    if name == "opencms_delete_team":
+        return g.delete_team(g.find_team(a["team"])["id"], a.get("confirm"))
+    if name == "opencms_move_section_field":
+        return g.move_section_field(g.find_team(a["team"])["id"], a["section"], a["field"], a.get("into", ""), a.get("after"),
+                                    bool(a.get("acknowledge_breaking_changes")))
+    if name in ("opencms_sections", "opencms_save_section", "opencms_delete_section"):
+        tid = g.find_team(a["team"])["id"]
+        ack = bool(a.get("acknowledge_breaking_changes"))
+        if name == "opencms_sections":
+            return g.section(tid, a["uid"]) if a.get("uid") else g.sections(tid)
+        if name == "opencms_delete_section":
+            return g.delete_section(tid, a["uid"], ack)
+        if a.get("uid") and any(s["uid"] == a["uid"] for s in g.sections(tid)):
+            return g.update_section(tid, a["uid"], a["section"], ack)
+        return g.create_section(tid, {**a["section"], **({"uid": a["uid"]} if a.get("uid") else {})}, ack)
+    if name == "opencms_add_page":
+        return g.add_page(pid(), a["entry_id"], a["section"], a.get("values"), a.get("position"))
+    if name == "opencms_move_field":
+        return g.move_field(pid(), a["content_type"], a["field"], a.get("into", ""), a.get("after"), bool(a.get("acknowledge_breaking_changes")),
+                            bool(a.get("global_field")))
+    if name == "opencms_copy_field":
+        to_pid = g.find_project(a["to_project"])["id"] if a.get("to_project") else None
+        return g.copy_field(pid(), a["source"], a["field"], a.get("to"), to_pid, a.get("into", ""), a.get("after"),
+                            bool(a.get("acknowledge_breaking_changes")))
+    if name == "opencms_markdown_field":
+        return g.markdown_field(pid(), a["schema"], a["field"], a.get("markdown", True) is not False)
+    if name == "opencms_print_as_table":
+        return g.print_as_table(pid(), a["content_type"], a["field"], a.get("table", True) is not False)
+    if name == "opencms_list_entries":
+        return g.entries(pid(), a.get("content_type"), a.get("query"))
+    if name == "opencms_get_entry":
+        return g.entry(pid(), a["entry_id"])
+    if name == "opencms_create_entry":
+        return g.create_entry(pid(), a["content_type"], a["fields"])
+    if name == "opencms_update_entry":
+        return g.update_entry(pid(), a["entry_id"], a["fields"], merge=not a.get("replace"))
+    if name == "opencms_upload_file":
+        return g.upload_asset(pid(), local_path(a["path"]))
+    if name == "opencms_create_template":
+        return g.create_template(pid(), a["content_type"], a["name"], a.get("definition"))
+    if name == "opencms_upload_word_template":
+        return g.upload_word_template(pid(), a["content_type"], a["name"], local_path(a["path"]))
+    if name == "opencms_upload_markdown_template":
+        return g.upload_markdown_template(pid(), a["content_type"], a["name"], local_path(a["path"]))
+    if name == "opencms_export_entry":
+        out = local_path(a["out_dir"]) if a.get("out_dir") else EXPORT_DIR
+        out.mkdir(parents=True, exist_ok=True)
+        result = g.export(pid(), a["entry_id"], a.get("format", "docx"), a.get("template"), a.get("locale"), out)
+        return {**result, "path": shown_path(Path(result["path"]))}
+    if name == "opencms_read_spreadsheet":
+        from opencms import pick_sheet
+        sheets = g.read_spreadsheet(pid(), local_path(a["path"]))
+        if a.get("sheet"):
+            sheets = [pick_sheet(sheets, a["sheet"])]
+        n = int(a.get("max_rows") or 50)
+        return [{**s, "rowCount": len(s["rows"]), "rows": s["rows"][:n]} for s in sheets]
+    if name == "opencms_read_table":
+        return g.read_table(pid(), local_path(a["path"]), a.get("sheet"), a.get("range"), a.get("header", True), a.get("columns"))
+    if name == "opencms_import_table":
+        return g.import_table(pid(), a["entry_id"], a["field"], local_path(a["path"]), a.get("sheet"), a.get("range"),
+                              a.get("header", True), bool(a.get("append")))
+    if name == "opencms_export_table":
+        out = local_path(a["out_dir"]) if a.get("out_dir") else EXPORT_DIR
+        out.mkdir(parents=True, exist_ok=True)
+        result = g.export_table(pid(), a["entry_id"], a["field"], a.get("format", "xlsx"), out)
+        return {**result, "path": shown_path(Path(result["path"]))}
+    if name == "opencms_entry_columns":
+        return g.entry_columns(pid(), a["content_type"])
+    if name == "opencms_export_entries":
+        out = local_path(a["out_dir"]) if a.get("out_dir") else EXPORT_DIR
+        out.mkdir(parents=True, exist_ok=True)
+        result = g.export_entries(pid(), a["content_type"], a.get("entry_ids"), a.get("columns"), a.get("format", "xlsx"), a.get("locale"), out,
+                                  a.get("stage"), bool(a.get("mine")), a.get("search"))
+        return {**result, "path": shown_path(Path(result["path"]))}
+    if name in ("opencms_render_diagram", "opencms_import_diagram"):
+        EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+        if a.get("path"):
+            source = local_path(a["path"])
+        elif a.get("xml"):
+            source = Path(tempfile.mkdtemp(prefix="opencms-diagram-")) / "diagram.drawio"
+            source.write_text(a["xml"], encoding="utf-8")
+        else:
+            raise OpenCMSError(400, "Give the diagram's xml, or the path of a .drawio file")
+        png = EXPORT_DIR / f"{(a.get('field') or source.stem).replace('.', '-')}-diagram.png"
+        if name == "opencms_render_diagram":
+            result = g.render_diagram(pid(), source, png)
+        else:
+            result = g.import_diagram(pid(), a["entry_id"], a["field"], source, png, a.get("replace"))
+        if result.get("png"):
+            result["png"] = shown_path(Path(result["png"]))
+        return result
+    if name == "opencms_export_diagram":
+        out = local_path(a["out_dir"]) if a.get("out_dir") else EXPORT_DIR
+        out.mkdir(parents=True, exist_ok=True)
+        result = g.export_diagram(pid(), a["entry_id"], a["field"], out, a.get("number"))
+        return {**result, "path": shown_path(Path(result["path"]))}
+    if name == "opencms_api":
+        return g.request(a["method"], a["path"], a.get("body"))
+    raise KeyError(name)
+
+
+# ── JSON-RPC over stdio ───────────────────────────────────────────────────────
+
+def respond(msg_id, result=None, error=None) -> None:
+    out = {"jsonrpc": "2.0", "id": msg_id, **({"error": error} if error else {"result": result})}
+    sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def handle(msg: dict) -> None:
+    method, msg_id, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
+    if msg_id is None:   # a notification (e.g. notifications/initialized): no reply
+        return
+    if method == "initialize":
+        wanted = params.get("protocolVersion")
+        respond(msg_id, {
+            "protocolVersion": wanted if wanted in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
+            "capabilities": {"tools": {}},
+            "serverInfo": SERVER,
+            "instructions": "OpenCMS tools. Read opencms_reference('content-model') before writing schemas or entry values. "
+                            "Ask before deleting anything, publishing, or confirming breaking changes.",
+        })
+    elif method == "ping":
+        respond(msg_id, {})
+    elif method == "tools/list":
+        respond(msg_id, {"tools": TOOLS})
+    elif method == "tools/call":
+        name, arguments = params.get("name"), params.get("arguments") or {}
+        if name not in {t["name"] for t in TOOLS}:
+            respond(msg_id, error={"code": -32602, "message": f"Unknown tool: {name}"})
+            return
+        try:
+            # Scripts print progress; keep stdout for the protocol.
+            with redirect_stdout(io.StringIO()):
+                result = call_tool(name, arguments)
+            text = result if isinstance(result, str) else json.dumps(result, indent=2, ensure_ascii=False)
+            respond(msg_id, {"content": [{"type": "text", "text": text}]})
+        except OpenCMSError as e:
+            respond(msg_id, {"content": [{"type": "text", "text": json.dumps(e.to_json(), indent=2, ensure_ascii=False)}], "isError": True})
+        except SystemExit as e:   # the document scripts exit with a message
+            respond(msg_id, {"content": [{"type": "text", "text": str(e.code)}], "isError": True})
+        except Exception as e:  # noqa: BLE001 — report, don't crash the server
+            traceback.print_exc(file=sys.stderr)
+            respond(msg_id, {"content": [{"type": "text", "text": f"{type(e).__name__}: {e}"}], "isError": True})
+    else:
+        respond(msg_id, error={"code": -32601, "message": f"Method not found: {method}"})
+
+
+def main() -> None:
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            respond(None, error={"code": -32700, "message": "Parse error"})
+            continue
+        handle(msg)
+
+
+if __name__ == "__main__":
+    main()

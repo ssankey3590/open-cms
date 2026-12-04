@@ -1,0 +1,400 @@
+// Document shapes for the system collections. Request bodies are validated with
+// Zod at the route edge, so these types describe what is already in the database.
+import type { ObjectId } from 'mongodb';
+import type {
+  AssetKind, CustomRole, DocxTag, FieldDef, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RoleOverrides, TeamRole, TemplateBlock,
+  TemplateTheme, Translations, UserPreferences, WebhookEvent, WorkflowStage,
+} from '@opencms/shared';
+
+export interface UserDoc {
+  _id: ObjectId;
+  email: string;          // stored lowercased
+  name: string;
+  passwordHash: string;
+  orgRole: OrgRole;
+  isActive: boolean;
+  preferences?: Partial<UserPreferences>;   // missing ones are DEFAULT_PREFERENCES
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface TeamDoc {
+  _id: ObjectId;
+  name: string;
+  slug: string;           // unique across the organization
+  description: string;
+  // Bumped by every change to the team's owners, so concurrent ones conflict (routes/teams.ts).
+  membershipVersion?: number;
+  createdBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface TeamMemberDoc {
+  _id: ObjectId;
+  teamId: ObjectId;
+  userId: ObjectId;
+  teamRole: TeamRole;
+  createdAt: Date;
+}
+
+export interface ProjectDoc {
+  _id: ObjectId;
+  teamId: ObjectId;
+  name: string;
+  slug: string;           // unique within the team; immutable (delivery URLs will use it)
+  description: string;
+  roleOverrides: RoleOverrides;
+  customRoles?: CustomRole[];   // named roles added by Project Owners (see permissions.ts)
+  permissionsVersion: number;   // bumped on every role-permission change
+  membershipVersion: number;    // bumped by owner changes so concurrent ones conflict (see members.ts)
+  locales?: Locale[];           // see services/locales.ts (projectLocales) for projects without
+  defaultLocale?: string;       // fixed once set: entries' `fields` are in this locale
+  createdBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// Project-scoped: always read and written through forProject() (db/projectScope.ts).
+export interface ProjectMemberDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  userId: ObjectId;
+  role: MemberRole;             // a default role, or `custom:<uid>` (one of project.customRoles)
+  addedBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// Project-scoped. `uid` is the API identifier (unique per project, immutable).
+export interface ContentTypeDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  uid: string;
+  title: string;
+  description: string;
+  titleField: string;      // top-level required text field used as the entry's display name
+  schema: FieldDef[];      // may reference global fields by uid
+  formLayout?: FormLayout; // entry form steps; missing (Phase 1 documents) = single page
+  version: number;         // bumped on every save, including global field changes it inherits
+  createdBy: ObjectId;
+  updatedBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface GlobalFieldDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  uid: string;
+  title: string;
+  description: string;
+  schema: FieldDef[];      // can't reference other global fields
+  version: number;
+  createdBy: ObjectId;
+  updatedBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// One per content type version, with global fields resolved, so the exact schema
+// an entry was saved under can always be recovered.
+export interface ContentTypeVersionDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  contentTypeUid: string;
+  version: number;
+  title: string;
+  titleField: string;
+  schema: FieldDef[];
+  resolvedSchema: FieldDef[];
+  formLayout?: FormLayout;
+  reason: 'created' | 'updated' | 'global_field_updated' | 'sections_updated';
+  createdBy: ObjectId;
+  createdAt: Date;
+}
+
+// Project-scoped. `fields` holds the values keyed by field uid. Values for fields
+// that were later removed from the content type stay here, hidden (docs/design.md §4).
+export interface EntryDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  contentTypeUid: string;
+  contentTypeVersion: number;   // the content type version it was last saved under
+  title: string;                // copy of the title field, for lists and search
+  fields: Record<string, unknown>;      // in the project's default locale
+  translations?: Translations;          // other locales' translatable fields (only what's translated)
+  assetIds?: ObjectId[];        // assets its fields (and translations) use (for "where is this asset used?")
+  version: number;              // bumped on every save and workflow change; stale → 409
+  workflowStage: WorkflowStage;
+  createdBy: ObjectId;
+  updatedBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// History. Autosaves by the same person in quick succession are merged into one
+// snapshot (see services/entries.ts), so `version` is the last version it covers.
+export interface EntryVersionDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  entryId: ObjectId;
+  version: number;
+  contentTypeVersion: number;
+  title: string;
+  fields: Record<string, unknown>;
+  translations?: Translations;
+  workflowStage: WorkflowStage;
+  reason: 'created' | 'updated' | 'restored' | 'workflow' | 'moved';   // moved: a content type save moved fields, and their values
+  restoredFrom?: number;
+  transition?: { from: WorkflowStage; to: WorkflowStage };
+  comment?: string;
+  createdBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;              // last save merged into this snapshot
+}
+
+// Project-scoped. A layout for exporting entries of one content type. A content type
+// without any can still be exported with the template generated from its schema.
+export interface DocumentTemplateDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  contentTypeUid: string;
+  name: string;
+  // 'docx': an uploaded Word file with {{placeholders}}, kept in the file store;
+  // 'markdown': an uploaded .md with the same placeholders, its text kept here (at most
+  // MARKDOWN_LIMITS.maxBytes). Layout, theme and page are unused by both. Absent: a block
+  // template designed in the editor.
+  kind?: 'docx' | 'markdown';
+  docx?: { objectKey: string; filename: string; size: number; tags: DocxTag[] };
+  markdown?: { text: string; filename: string; size: number; tags: DocxTag[] };
+  layout: TemplateBlock[];
+  theme: TemplateTheme;
+  page: PageSettings;
+  version: number;              // bumped on every save; stale → 409
+  createdBy: ObjectId;
+  updatedBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// Project-scoped. One requested PDF / Word file; rendered by the job worker.
+export interface ExportDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  entryId: ObjectId;
+  entryTitle: string;
+  entryVersion?: number;        // the version rendered, set when it runs
+  templateId: ObjectId | null;  // null: the generated default template
+  templateName: string;
+  format: OutputFormat;
+  // Set for renders requested through the Delivery API: the published snapshot in this
+  // environment is rendered (never the draft), on behalf of this token.
+  environment?: string;
+  tokenId?: ObjectId;
+  locale?: string;              // render the entry in this locale (default: the project's default)
+  status: 'queued' | 'running' | 'done' | 'failed';
+  error?: string;
+  objectKey?: string;           // in the file store, once done
+  filename?: string;
+  size?: number;
+  createdBy: ObjectId;
+  createdAt: Date;
+  completedAt?: Date;
+}
+
+// System: background work (exports now, webhooks later). See services/jobs.ts.
+export interface JobDoc {
+  _id: ObjectId;
+  type: string;
+  payload: Record<string, unknown>;
+  status: 'queued' | 'running' | 'done' | 'failed';
+  attempts: number;
+  maxAttempts: number;
+  runAt: Date;
+  lockedUntil?: Date;           // a running job whose lock expired is picked up again
+  lastError?: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// Project-scoped. Where entries can be published (development, staging, production …).
+export interface EnvironmentDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  uid: string;                  // in delivery URLs; immutable
+  name: string;
+  createdAt: Date;
+}
+
+// Project-scoped. The published copy of an entry in one environment. The Delivery
+// API reads only this collection, so it can never return a draft.
+export interface PublishedEntryDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  environment: string;
+  entryId: ObjectId;
+  contentTypeUid: string;
+  contentTypeVersion: number;
+  entryVersion: number;
+  title: string;
+  fields: Record<string, unknown>;   // validated against the schema; hidden fields left out
+  translations?: Translations;       // published together with the entry
+  assetIds?: ObjectId[];
+  publishedBy: ObjectId;
+  publishedAt: Date;
+}
+
+// Project-scoped. Read access to one environment's published content. Only a hash of
+// the token is stored; the token itself is shown once, when created.
+export interface DeliveryTokenDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  environment: string;
+  name: string;
+  hash: string;                 // sha256, hex
+  display: string;              // the first characters, to tell tokens apart
+  createdBy: ObjectId;
+  createdAt: Date;
+  lastUsedAt?: Date;
+  expiresAt?: Date;
+}
+
+// Project-scoped. Where to POST events. The secret signs each payload (HMAC-SHA256), so
+// it has to be kept as is.
+export interface WebhookDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  name: string;
+  url: string;
+  events: WebhookEvent[];
+  environments: string[];       // publish events only from these; empty = all
+  secret: string;
+  enabled: boolean;
+  createdBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// Project-scoped. One attempt to deliver one event.
+export interface WebhookDeliveryDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  webhookId: ObjectId;
+  event: WebhookEvent | 'ping';
+  payload: Record<string, unknown>;
+  status: 'pending' | 'succeeded' | 'failed';
+  attempts: number;
+  responseStatus?: number;
+  error?: string;
+  durationMs?: number;
+  createdAt: Date;
+  lastAttemptAt?: Date;
+}
+
+// Project-scoped. An uploaded file; the bytes are in the file store under
+// projects/<project>/assets/<id>/v<version>/… (original, and cached image transforms).
+export interface AssetDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  filename: string;
+  title: string;
+  alt: string;                  // text alternative for images
+  contentType: string;          // one of ASSET_TYPES, checked against the content
+  kind: AssetKind;
+  size: number;
+  width?: number;               // images
+  height?: number;
+  version: number;              // bumped when the file is replaced; part of its URLs
+  variants: string[];           // transforms cached for this version
+  createdBy: ObjectId;
+  updatedBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// Project-scoped. A diagram field's XML rendered to a PNG (by draw.io's export page),
+// once per distinct diagram: `hash` is the XML's sha256, which diagram values carry as
+// their `id`. The PNG is in the file store at projects/<project>/diagrams/<hash>.png.
+export interface DiagramRenderDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  hash: string;
+  width: number;                // CSS pixels; the PNG is 2× (less for very big diagrams)
+  height: number;
+  objectKey: string;
+  size: number;                 // bytes
+  createdAt: Date;
+}
+
+// Team-level (not project-scoped). A content type or global field saved to the team's
+// library, to be copied into the team's projects (docs/design.md §2: copies, not links).
+export interface TeamBlueprintDoc {
+  _id: ObjectId;
+  teamId: ObjectId;
+  kind: 'content_type' | 'global_field';
+  uid: string;
+  title: string;
+  description: string;
+  schema: FieldDef[];
+  // Content types only: what's copied along with them.
+  titleField?: string;
+  formLayout?: FormLayout;
+  templates?: { name: string; layout: TemplateBlock[]; theme: TemplateTheme; page: PageSettings }[];
+  globalFields?: { uid: string; title: string; description: string; schema: FieldDef[] }[];
+  version: number;              // bumped each time it's saved again or imported over
+  sourceProjectId?: ObjectId;   // where it was last saved from (not set when imported)
+  // Set when it came from a library file (another installation); cleared when saved here.
+  importedFrom?: { team: string | null; project: string | null; at: Date };
+  createdBy: ObjectId;
+  updatedBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// Team-level (not project-scoped). A section of the team's library: a block type that
+// flexible content types in all the team's projects use (a library blocks field). The
+// server copies the team's sections into those fields whenever they change
+// (services/sections.ts), so the schemas always hold the current ones.
+export interface TeamSectionDoc {
+  _id: ObjectId;
+  teamId: ObjectId;
+  uid: string;
+  title: string;
+  description: string;
+  titleField?: string;
+  fields: FieldDef[];
+  version: number;
+  createdBy: ObjectId;
+  updatedBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface AuditDoc {
+  _id: ObjectId;
+  projectId?: ObjectId;
+  teamId?: ObjectId;
+  actorId: ObjectId;
+  action: string;         // e.g. 'member.added', 'role.permissions_changed'
+  target?: { type: string; id: ObjectId | string };
+  details?: Record<string, unknown>;
+  createdAt: Date;
+}
+
+// Org-level. A personal access token: acts as its owner on the management API.
+export interface PersonalTokenDoc {
+  _id: ObjectId;
+  userId: ObjectId;
+  name: string;
+  hash: string;                 // sha256 of the token; the token itself is never stored
+  display: string;              // its first characters, e.g. "gpat_AbCdEfG"
+  createdAt: Date;
+  lastUsedAt?: Date;
+  expiresAt?: Date;
+}
+
+export interface MigrationDoc {
+  _id: string;
+  appliedAt: Date;
+}

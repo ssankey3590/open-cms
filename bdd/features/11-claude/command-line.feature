@@ -1,0 +1,764 @@
+Feature: Claude's command line
+  Claude works in OpenCMS through the skills' script, opencms.py, using a personal access
+  token: it acts as the person who made the token, with exactly their permissions, in the
+  projects they're in. Every command prints JSON; an error goes to stderr as
+  {"error", "status", "details"} with exit code 1, so Claude can fix what's wrong and retry.
+  What Claude does is the same as doing it in the app, so the effect shows there.
+
+  Background:
+    Given a team "Harbor" with members:
+      | name        | role  |
+      | Olive Owner | owner |
+    And a project "Harbor Site" in team "Harbor" with members:
+      | name        | role  |
+      | Olive Owner | owner |
+    And the project has a content type "Press release" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Headline", "type": "text", "required": true },
+        { "uid": "summary", "displayName": "Summary", "type": "multiline" },
+        { "uid": "contacts", "displayName": "Contacts", "type": "group", "multiple": true, "fields": [
+          { "uid": "name", "displayName": "Name", "type": "text", "required": true },
+          { "uid": "email", "displayName": "Email", "type": "text", "options": { "format": "email" } }
+        ] }
+      ]
+      """
+    And "Olive Owner" has given Claude a personal access token
+
+  Scenario: Saving the app's address and the token once, as the setup guide shows
+    Given Claude's environment has no address or token
+    When Claude runs `opencms.py configure --url {app} --token {token}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "signedInAs": { "name": "Olive Owner", "email": "olive.owner@example.com" } }
+      """
+    And the saved settings can be read only by their owner
+    When Claude runs `opencms.py whoami`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "email": "olive.owner@example.com" }
+      """
+
+  Scenario: Claude sees only the projects of the person whose token it has
+    Given a team "Elsewhere"
+    And a project "Secret Plans" in team "Elsewhere"
+    When Claude runs `opencms.py projects`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      [{ "name": "Harbor Site", "slug": "harbor-site", "team": { "name": "Harbor" } }]
+      """
+
+  Scenario: Reading a content type before writing entries
+    When Claude runs `opencms.py content-type "Harbor Site" press_release`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "uid": "press_release", "title": "Press release", "schema": [{ "uid": "title" }, { "uid": "summary" }, { "uid": "contacts", "type": "group" }] }
+      """
+
+  Scenario: A schema mistake comes back with the path to fix
+    When Claude runs `opencms.py create-content-type "Harbor Site" '{"title": "Ticket", "schema": [{"uid": "code", "displayName": "Code", "type": "text", "options": {"format": "regex", "pattern": "(?=A)[A-Z]{3}"}}]}'`
+    Then the command fails with status 400 and code "invalid_schema"
+    And the command's error contains:
+      """
+      { "details": { "issues": [{ "path": [0, "options", "pattern"] }] } }
+      """
+
+  Scenario: Creating a draft entry and saving changes to it
+    When Claude runs `opencms.py create-entry "Harbor Site" press_release -` with:
+      """
+      { "title": "Harbor opens", "contacts": [{ "name": "Ada Lovelace", "email": "ada@example.com" }] }
+      """
+    Then the command succeeds
+    And the command's output "id" is remembered as "entry"
+    When Claude runs `opencms.py update-entry "Harbor Site" {var:entry} '{"summary": "The harbor opens in May."}'`
+    Then the command succeeds
+    When "Olive Owner" sends GET "/api/projects/{project}/entries/{var:entry}"
+    Then the response contains:
+      """
+      {
+        "title": "Harbor opens", "workflowStage": "draft", "version": 2,
+        "fields": { "title": "Harbor opens", "summary": "The harbor opens in May.", "contacts": [{ "name": "Ada Lovelace", "email": "ada@example.com" }] }
+      }
+      """
+
+  Scenario: Invalid values are refused field by field
+    When Claude runs `opencms.py create-entry "Harbor Site" press_release '{"title": "Harbor opens", "contacts": [{"name": "Ada", "email": "not an email"}]}'`
+    Then the command fails with status 400 and code "invalid_entry"
+    And the command's error names the field "contacts.0.email"
+
+  Scenario: Listing a content type's entries
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And "Olive Owner" has created a "Press release" entry titled "Ferry timetable"
+    When Claude runs `opencms.py entries "Harbor Site" --content-type press_release`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "total": 2 }
+      """
+
+  Scenario: Reviewing and publishing an entry, which the website then shows
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And a delivery token for the "production" environment
+    When Claude runs `opencms.py workflow "Harbor Site" {entry:Harbor opens} in_review`
+    And Claude runs `opencms.py workflow "Harbor Site" {entry:Harbor opens} approved`
+    And Claude runs `opencms.py publish "Harbor Site" {entry:Harbor opens} --env production`
+    Then every command succeeds
+    When the website requests "/content-types/press_release/entries/{entry:Harbor opens}"
+    Then the response contains:
+      """
+      { "entry": { "title": "Harbor opens", "fields": { "title": "Harbor opens" } } }
+      """
+
+  Scenario: Claude can only do what the token's owner may do
+    Given "Cora Contributor" is a contributor of the project
+    And "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And the entry "Harbor opens" has been approved
+    And "Cora Contributor" has given Claude a personal access token
+    When Claude runs `opencms.py publish "Harbor Site" {entry:Harbor opens} --env production`
+    Then the command fails with status 403
+
+  Scenario: Copying a field, with the fields inside it, as the builder does
+    When Claude runs `opencms.py copy-field "Harbor Site" press_release contacts --after title`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "field": "contacts_copy", "displayName": "Contacts (copy)", "type": "group" }
+      """
+    When "Olive Owner" sends GET "/api/projects/{project}/content-types/press_release"
+    Then the response contains:
+      """
+      { "schema": [
+        { "uid": "title" },
+        { "uid": "contacts_copy", "displayName": "Contacts (copy)", "multiple": true, "fields": [{ "uid": "name" }, { "uid": "email" }] },
+        { "uid": "summary" },
+        { "uid": "contacts" }
+      ] }
+      """
+
+  Scenario: Letting a text field hold Markdown, and turning it off again
+    When Claude runs `opencms.py markdown-field "Harbor Site" press_release summary`
+    Then the command succeeds
+    When "Olive Owner" sends GET "/api/projects/{project}/content-types/press_release"
+    Then the response contains:
+      """
+      { "schema": [{ "uid": "title" }, { "uid": "summary", "options": { "markdown": true } }, { "uid": "contacts" }] }
+      """
+    When Claude runs `opencms.py markdown-field "Harbor Site" press_release summary --off`
+    Then the command succeeds
+    When "Olive Owner" sends GET "/api/projects/{project}/content-types/press_release"
+    Then the response's "schema.1" has no "options"
+
+  Scenario: Only single-line and multi-line text without a format can hold Markdown
+    When Claude runs `opencms.py markdown-field "Harbor Site" press_release contacts`
+    Then the command fails with status 400
+    And the command's error contains:
+      """
+      { "error": "\"contacts\" isn't a single-line or multi-line text field of content type \"press_release\"" }
+      """
+    When Claude runs `opencms.py markdown-field "Harbor Site" press_release contacts.email`
+    Then the command fails with status 400 and code "invalid_schema"
+
+  Scenario: Reading a spreadsheet into a table field, and exporting it again
+    Given the project has a content type "Budget plan" with fields:
+      | uid    | name   | type  | required |
+      | title  | Title  | text  | yes      |
+      | budget | Budget | table |          |
+    And "Olive Owner" has created a "Budget plan" entry titled "Q4"
+    And a file "costs.csv" on Claude's computer containing:
+      """
+      Item,"Cost, EUR"
+      Rent,"1,200"
+      Food,50
+      """
+    When Claude runs `opencms.py read-spreadsheet "Harbor Site" costs.csv`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      [{ "rows": [["Item", "Cost, EUR"], ["Rent", "1,200"], ["Food", "50"]], "rowCount": 3 }]
+      """
+    When Claude runs `opencms.py import-table "Harbor Site" {entry:Q4} budget costs.csv`
+    Then the command succeeds
+    When "Olive Owner" sends GET "/api/projects/{project}/entries/{entry:Q4}"
+    Then the response contains:
+      """
+      { "fields": { "budget": { "header": ["Item", "Cost, EUR"], "rows": [["Rent", "1,200"], ["Food", "50"]] } } }
+      """
+    When Claude runs `opencms.py export-table "Harbor Site" {entry:Q4} budget --out .`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "filename": "Q4 - Budget.xlsx", "columns": ["Item", "Cost, EUR"], "rows": 2 }
+      """
+    And the spreadsheet Claude saved has the rows:
+      | Item | Cost, EUR |
+      | Rent | 1,200     |
+      | Food | 50        |
+
+  Scenario: Exporting entries to a spreadsheet, a row each
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And the entry "Harbor opens" has been approved
+    And "Olive Owner" has created a "Press release" entry titled "Ferry timetable"
+    When Claude runs `opencms.py export-entries "Harbor Site" press_release --columns title --stage approved --format csv --out .`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "filename": "Press release.csv", "entries": 1, "columns": ["Headline"] }
+      """
+    And the spreadsheet Claude saved has the rows:
+      | Headline     |
+      | Harbor opens |
+
+  Scenario: Adding someone from the organization to a team and changing their role
+    Given a user "Pat Person"
+    When Claude runs `opencms.py add-team-member Harbor pat.person@example.com`
+    Then the command succeeds
+    When Claude runs `opencms.py set-team-role Harbor "Pat Person" team_admin`
+    Then the command succeeds
+    And in the app, "Pat Person" is a team admin of "Harbor"
+
+  Scenario: Changing what a role may do, and limiting it to some content types
+    When Claude runs `opencms.py set-role "Harbor Site" editor --revoke entries.delete.any --grant templates.manage`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "role": "editor", "name": "Editor" }
+      """
+    And in the app, the "editor" role may not "entries.delete.any"
+    And in the app, the "editor" role may "templates.manage"
+    When Claude runs `opencms.py limit-role "Harbor Site" Editor press_release`
+    Then the command succeeds
+    And in the app, the "editor" role's entries are limited to "press_release"
+    And in the app, the "editor" role may "templates.manage"
+    When Claude runs `opencms.py limit-role "Harbor Site" editor --none`
+    Then in the app, the "editor" role's entries are limited to "none"
+    When Claude runs `opencms.py limit-role "Harbor Site" editor --all`
+    Then in the app, the "editor" role's entries are limited to "all"
+    When Claude runs `opencms.py set-role "Harbor Site" editor --reset`
+    Then the command succeeds
+    And in the app, the "editor" role may "entries.delete.any"
+    And in the app, the "editor" role may not "templates.manage"
+
+  Scenario: Owner-only permissions and the owner role stay out of reach
+    When Claude runs `opencms.py set-role "Harbor Site" admin --grant project.delete`
+    Then the command fails with status 400
+    When Claude runs `opencms.py set-role "Harbor Site" owner --revoke entries.read`
+    Then the command fails with status 400
+    When Claude runs `opencms.py set-role "Harbor Site" Wizard --grant entries.read`
+    Then the command fails with status 404
+
+  Scenario: Making a custom role and giving it to someone on the team
+    Given "Pat Person" is a team member of "Harbor"
+    When Claude runs `opencms.py create-role "Harbor Site" "Legal reviewer" --from editor`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "name": "Legal reviewer", "custom": true }
+      """
+    When Claude runs `opencms.py add-project-member "Harbor Site" pat.person@example.com --role "Legal reviewer"`
+    Then the command succeeds
+    And in the app, "Pat Person" holds the project role "Legal reviewer"
+    When Claude runs `opencms.py rename-role "Harbor Site" "Legal reviewer" "Counsel"`
+    Then the command succeeds
+    And in the app, "Pat Person" holds the project role "Counsel"
+    When Claude runs `opencms.py delete-role "Harbor Site" Counsel`
+    Then the command fails with status 409 and code "role_in_use"
+    When Claude runs `opencms.py set-project-role "Harbor Site" "Pat Person" author`
+    Then the command succeeds
+    And in the app, "Pat Person" holds the project role "Author"
+    When Claude runs `opencms.py delete-role "Harbor Site" Counsel`
+    Then the command succeeds
+    When Claude runs `opencms.py remove-project-member "Harbor Site" "Pat Person"`
+    Then the command succeeds
+    And in the app, "Pat Person" is a team member of "Harbor"
+
+  Scenario: Claude checks what the token's owner may do in a project
+    When Claude runs `opencms.py my-access "Harbor Site"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "role": "owner", "roleName": "Owner", "contentTypes": null }
+      """
+
+  Scenario: Adding a project's languages and changing what they fall back to
+    When Claude runs `opencms.py add-language "Harbor Site" fr-fr French`
+    Then the command succeeds
+    When Claude runs `opencms.py add-language "Harbor Site" fr-ca "Canadian French" --fallback fr-fr`
+    Then the command succeeds
+    And the project's languages are:
+      | code  | name            | fallback |
+      | en-us | English         |          |
+      | fr-fr | French          |          |
+      | fr-ca | Canadian French | fr-fr    |
+    When Claude runs `opencms.py set-language "Harbor Site" fr-ca --name Québécois --no-fallback`
+    Then the command succeeds
+    And the project's languages are:
+      | code  | name      | fallback |
+      | en-us | English   |          |
+      | fr-fr | French    |          |
+      | fr-ca | Québécois |          |
+    When Claude runs `opencms.py add-language "Harbor Site" fr-fr Français`
+    Then the command fails with status 409
+    When Claude runs `opencms.py add-language "Harbor Site" de-de German --fallback it-it`
+    Then the command fails with status 400 and code "invalid_locales"
+
+  Scenario: Removing a language only once it's confirmed, as its translations go with it
+    Given the project has a content type "Notice" with fields:
+      | uid   | name  | type | required | localized |
+      | title | Title | text | yes      | yes       |
+    And the project's languages are set to:
+      | code  | name    | fallback |
+      | en-us | English |          |
+      | fr-fr | French  |          |
+    And "Olive Owner" has created a "Notice" entry titled "Closed today"
+    And the entry "Closed today" has been translated to "fr-fr":
+      """
+      { "title": "Fermé aujourd'hui" }
+      """
+    When Claude runs `opencms.py remove-language "Harbor Site" fr-fr`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "removed": false, "language": { "code": "fr-fr", "name": "French" } }
+      """
+    And the entry "Closed today" has the "fr-fr" translation:
+      """
+      { "title": "Fermé aujourd'hui" }
+      """
+    When Claude runs `opencms.py remove-language "Harbor Site" fr-fr --confirm de-de`
+    Then the command fails with status 400
+    When Claude runs `opencms.py remove-language "Harbor Site" fr-fr --confirm fr-fr`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "removed": true }
+      """
+    And the entry "Closed today" has no "fr-fr" translation
+    And the project's languages are:
+      | code  | name    | fallback |
+      | en-us | English |          |
+    When Claude runs `opencms.py remove-language "Harbor Site" en-us --confirm en-us`
+    Then the command fails with status 400
+
+  Scenario: Creating a project in a team named as people know it
+    When Claude runs `opencms.py create-project Harbor "Harbor Intranet"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "name": "Harbor Intranet", "slug": "harbor-intranet" }
+      """
+
+  Scenario: Changing a global field, which the content types using it get too
+    When Claude runs `opencms.py create-global-field "Harbor Site" '{"title": "Address", "schema": [{"uid": "street", "displayName": "Street", "type": "text"}]}'`
+    Then the command succeeds
+    When Claude runs `opencms.py update-global-field "Harbor Site" address '{"schema": [{"uid": "street", "displayName": "Street", "type": "text"}, {"uid": "city", "displayName": "City", "type": "text"}]}'`
+    Then the command succeeds
+    When Claude runs `opencms.py global-field "Harbor Site" address`
+    Then the command's output contains:
+      """
+      { "version": 2, "schema": [{ "uid": "street" }, { "uid": "city" }] }
+      """
+
+  Scenario: Adding a blueprint by its title
+    When Claude runs `opencms.py blueprints "Harbor Site"`
+    Then the command succeeds
+    And the command's output "0.title" is remembered as "first blueprint"
+    When Claude runs `opencms.py install-blueprint "Harbor Site" "{var:first blueprint}"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "kind": "content_type" }
+      """
+    When Claude runs `opencms.py install-blueprint "Harbor Site" "No such blueprint"`
+    Then the command fails with status 404
+
+  Scenario: Looking through an entry's history and restoring an earlier version
+    Given "Olive Owner" has created a "Press release" entry with:
+      """
+      { "title": "Harbor opens", "summary": "First draft" }
+      """
+    And 11 minutes go by before the next save
+    And "Olive Owner" saves the entry "Harbor opens" with:
+      """
+      { "title": "Harbor opens", "summary": "Second draft" }
+      """
+    When Claude runs `opencms.py history "Harbor Site" {entry:Harbor opens}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      [{ "version": 2 }, { "version": 1 }]
+      """
+    When Claude runs `opencms.py entry-version "Harbor Site" {entry:Harbor opens} 1`
+    Then the command's output contains:
+      """
+      { "version": 1, "fields": { "summary": "First draft" } }
+      """
+    When Claude runs `opencms.py restore "Harbor Site" {entry:Harbor opens} 1`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "version": 3, "fields": { "summary": "First draft" } }
+      """
+
+  Scenario: Deleting an entry, and removing a translation
+    Given the project has a content type "Notice" with fields:
+      | uid   | name  | type | required | localized |
+      | title | Title | text | yes      | yes       |
+    And the project's languages are set to:
+      | code  | name    | fallback |
+      | en-us | English |          |
+      | fr-fr | French  |          |
+    And "Olive Owner" has created a "Notice" entry titled "Closed today"
+    And the entry "Closed today" has been translated to "fr-fr":
+      """
+      { "title": "Fermé aujourd'hui" }
+      """
+    When Claude runs `opencms.py remove-translation "Harbor Site" {entry:Closed today} fr-fr`
+    Then the command succeeds
+    And the entry "Closed today" has no "fr-fr" translation
+    When Claude runs `opencms.py delete-entry "Harbor Site" {entry:Closed today}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "title": "Closed today" }
+      """
+    When "Olive Owner" opens the entry "Closed today"
+    Then the request is refused with status 404
+
+  Scenario: Deleting content types and global fields that nothing needs any more
+    Given the project has a content type "Notice" with fields:
+      | uid   | name  | type | required |
+      | title | Title | text | yes      |
+    And "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    When Claude runs `opencms.py delete-content-type "Harbor Site" press_release`
+    Then the command fails with status 409 and code "has_entries"
+    When Claude runs `opencms.py content-type-history "Harbor Site" notice`
+    Then the command's output contains:
+      """
+      [{ "version": 1 }]
+      """
+    When Claude runs `opencms.py delete-content-type "Harbor Site" notice`
+    Then the command succeeds
+    When Claude runs `opencms.py create-global-field "Harbor Site" '{"title": "Address", "schema": [{"uid": "street", "displayName": "Street", "type": "text"}]}'`
+    And Claude runs `opencms.py delete-global-field "Harbor Site" address`
+    Then the command succeeds
+    When Claude runs `opencms.py global-fields "Harbor Site"`
+    Then the command's output contains:
+      """
+      []
+      """
+
+  Scenario: Finding an entry's exports and saving one again
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And "Olive Owner" exports the entry "Harbor opens" as PDF
+    And the job worker runs
+    When Claude runs `opencms.py exports "Harbor Site" {entry:Harbor opens}`
+    Then the command succeeds
+    And the command's output "0.id" is remembered as "export"
+    And the command's output contains:
+      """
+      [{ "format": "pdf", "status": "done" }]
+      """
+    When Claude runs `opencms.py download-export "Harbor Site" {var:export} --out {folder}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "filename": "Harbor opens - Default.pdf" }
+      """
+    And Claude's folder has the file "Harbor opens - Default.pdf"
+
+  Scenario: Finding, describing, resizing, replacing and deleting the project's files
+    Given "Olive Owner" has uploaded the file "harbor.png", 400 by 300 pixels
+    When Claude runs `opencms.py assets "Harbor Site" --kind image`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "total": 1, "items": [{ "filename": "harbor.png", "width": 400, "height": 300, "version": 1 }] }
+      """
+    When Claude runs `opencms.py update-asset "Harbor Site" harbor.png --title "Harbor at dawn" --alt "Boats in the harbor at sunrise"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "title": "Harbor at dawn", "alt": "Boats in the harbor at sunrise" }
+      """
+    When Claude runs `opencms.py download-asset "Harbor Site" "Harbor at dawn" --width 100 --out {folder}`
+    Then the command succeeds
+    And the image "harbor.png" Claude saved is 100 by 75 pixels
+    Given an image "dusk.png" of 200 by 100 pixels on Claude's computer
+    When Claude runs `opencms.py replace-asset "Harbor Site" "Harbor at dawn" {folder}/dusk.png`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "title": "Harbor at dawn", "width": 200, "height": 100, "version": 2 }
+      """
+    When Claude runs `opencms.py delete-asset "Harbor Site" "Harbor at dawn"`
+    Then the command succeeds
+    When Claude runs `opencms.py assets "Harbor Site"`
+    Then the command's output contains:
+      """
+      { "total": 0 }
+      """
+
+  Scenario: Reading, changing and deleting a document template
+    Given the project has a document template "Press kit" for "Press release"
+    When Claude runs `opencms.py template "Harbor Site" "Press kit"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "name": "Press kit", "kind": "blocks", "contentTypeUid": "press_release", "version": 1 }
+      """
+    When Claude runs `opencms.py update-template "Harbor Site" "Press kit" '{"name": "Media kit", "page": {"size": "Letter", "margins": {"top": 20, "right": 20, "bottom": 20, "left": 20}, "header": {"left": "", "right": ""}, "footer": {"left": "", "right": "Page {{$page}}"}}}'`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "name": "Media kit", "version": 2, "page": { "size": "Letter" } }
+      """
+    When Claude runs `opencms.py delete-template "Harbor Site" "Media kit"`
+    Then the command succeeds
+    When Claude runs `opencms.py templates "Harbor Site"`
+    Then the command's output contains:
+      """
+      []
+      """
+
+  Scenario: Saving a Word template's file, and replacing it
+    Given a Word file "kit.docx" with the paragraphs:
+      """
+      {{title}}
+      """
+    And the project has the Word template "Kit" for "Press release" from "kit.docx"
+    When Claude runs `opencms.py download-word-template "Harbor Site" Kit --out {folder}`
+    Then the command succeeds
+    And the command's output "path" is remembered as "saved template"
+    When Claude runs `opencms.py replace-word-template "Harbor Site" Kit "{var:saved template}"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "name": "Kit", "kind": "docx", "version": 2 }
+      """
+    When Claude runs `opencms.py update-template "Harbor Site" Kit '{"name": "Press kit (Word)"}'`
+    Then the command's output contains:
+      """
+      { "name": "Press kit (Word)", "kind": "docx" }
+      """
+
+  Scenario: Exporting an entry as Markdown, its pictures in the zip beside it
+    Given the job worker is running
+    And "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    When Claude runs `opencms.py export "Harbor Site" {entry:Harbor opens} --format md --out {folder}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "filename": "Harbor opens - Default.zip" }
+      """
+    And Claude's folder has the file "Harbor opens - Default.zip"
+
+  Scenario: Making a Markdown template from the starter file, filling it in, and replacing it
+    Given the job worker is running
+    And "Olive Owner" has created a "Press release" entry with:
+      """
+      { "title": "Harbor opens", "contacts": [{ "name": "Ann" }] }
+      """
+    When Claude runs `opencms.py starter-markdown-file "Harbor Site" press_release {folder}/notes.md`
+    Then the command succeeds
+    When Claude runs `opencms.py upload-markdown-template "Harbor Site" press_release "Press notes" {folder}/notes.md`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "name": "Press notes", "kind": "markdown", "file": { "filename": "notes.md" }, "warnings": [] }
+      """
+    When Claude runs `opencms.py export "Harbor Site" {entry:Harbor opens} --format md --template "Press notes" --out {folder}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "filename": "Harbor opens - Press notes.zip" }
+      """
+    Given a file "short.md" on Claude's computer containing:
+      """
+      # {{title}}
+      """
+    When Claude runs `opencms.py replace-markdown-template "Harbor Site" "Press notes" {folder}/short.md`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "kind": "markdown", "version": 2, "file": { "filename": "short.md" }, "placeholders": 1 }
+      """
+    When Claude runs `opencms.py download-markdown-template "Harbor Site" "Press notes" --out {folder}/saved.md`
+    Then the command succeeds
+    And Claude's folder has the file "saved.md"
+
+  Scenario: Numbering a template's headings
+    Given the job worker is running
+    And "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    When Claude runs `opencms.py create-template "Harbor Site" press_release Numbered`
+    Then the command succeeds
+    When Claude runs `opencms.py update-template "Harbor Site" Numbered '{"layout": [{"type": "heading", "level": 1, "text": "Chapter 2", "numbered": true, "numbering": {"hidden": true, "start": "2"}}, {"type": "heading", "level": 2, "text": "{{title}}", "numbered": true, "numbering": {"style": "upper-alpha", "format": "Section #:"}}]}'`
+    Then the command succeeds
+    When Claude runs `opencms.py export "Harbor Site" {entry:Harbor opens} --format md --template Numbered --out {folder}`
+    Then the command succeeds
+    And the Markdown in "Harbor opens - Numbered.zip" Claude saved shows:
+      """
+      # Chapter 2
+
+      ## Section 2.A: Harbor opens
+      """
+
+  Scenario: Adding, renaming and deleting environments, the last only once confirmed
+    When Claude runs `opencms.py add-environment "Harbor Site" preview Preview`
+    Then the command succeeds
+    When Claude runs `opencms.py rename-environment "Harbor Site" preview "Preview site"`
+    Then the command's output contains:
+      """
+      { "uid": "preview", "name": "Preview site", "publishedCount": 0 }
+      """
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And the entry "Harbor opens" has been published to "preview"
+    And a delivery token for the "preview" environment
+    When Claude runs `opencms.py delete-environment "Harbor Site" preview`
+    Then the command's output contains:
+      """
+      { "deleted": false, "publishedEntries": 1, "deliveryTokens": 1 }
+      """
+    And the entry "Harbor opens" is live in "preview"
+    When Claude runs `opencms.py delete-environment "Harbor Site" preview --confirm preview`
+    Then the command's output contains:
+      """
+      { "deleted": true }
+      """
+    And the entry "Harbor opens" isn't live anywhere
+
+  Scenario: Making a Delivery API token for a website, and revoking it
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And the entry "Harbor opens" has been published to "production"
+    When Claude runs `opencms.py create-delivery-token "Harbor Site" "Harbor website" --env production`
+    Then the command succeeds
+    And the command's output "token" is remembered as "delivery token"
+    When the website requests "/content-types/press_release/entries"
+    Then the request succeeds
+    When Claude runs `opencms.py delivery-tokens "Harbor Site"`
+    Then the command's output contains:
+      """
+      [{ "name": "Harbor website", "environment": "production" }]
+      """
+    When Claude runs `opencms.py revoke-delivery-token "Harbor Site" "Harbor website"`
+    Then the command succeeds
+    When the website requests "/content-types/press_release/entries"
+    Then the request is refused with status 401
+
+  Scenario: Setting up a webhook, testing it, and seeing how it went
+    Given a webhook receiver is listening
+    When Claude runs `opencms.py create-webhook "Harbor Site" "Search index" {var:receiver url} --events entry.published,entry.unpublished`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "name": "Search index", "events": ["entry.published", "entry.unpublished"], "enabled": true }
+      """
+    When Claude runs `opencms.py test-webhook "Harbor Site" "Search index"`
+    Then the command succeeds
+    When the job worker runs
+    Then the receiver has received 1 request
+    When Claude runs `opencms.py webhook-deliveries "Harbor Site" "Search index"`
+    Then the command's output contains:
+      """
+      [{ "event": "ping", "status": "succeeded", "responseStatus": 204 }]
+      """
+    When Claude runs `opencms.py update-webhook "Harbor Site" "Search index" '{"enabled": false}'`
+    Then the command's output contains:
+      """
+      { "enabled": false }
+      """
+    When Claude runs `opencms.py rotate-webhook-secret "Harbor Site" "Search index"`
+    Then the command succeeds
+    When Claude runs `opencms.py delete-webhook "Harbor Site" "Search index"`
+    Then the command succeeds
+    When Claude runs `opencms.py webhooks "Harbor Site"`
+    Then the command's output contains:
+      """
+      []
+      """
+
+  Scenario: Saving the TypeScript types of the project's content
+    When Claude runs `opencms.py types "Harbor Site" --out {folder}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "filename": "harbor-site-types.ts" }
+      """
+    And Claude's folder has the file "harbor-site-types.ts"
+
+  Scenario: Renaming the project and the team, and reading the audit log
+    When Claude runs `opencms.py update-project "Harbor Site" --name "Harbor Website" --description "The public site"`
+    Then the command's output contains:
+      """
+      { "name": "Harbor Website", "slug": "harbor-site", "description": "The public site" }
+      """
+    When Claude runs `opencms.py update-team Harbor --description "Everything about the harbor"`
+    Then the command's output contains:
+      """
+      { "name": "Harbor", "description": "Everything about the harbor" }
+      """
+    When Claude runs `opencms.py audit-log harbor-site --limit 1`
+    Then the command's output contains:
+      """
+      [{ "action": "project.updated", "actor": { "name": "Olive Owner" } }]
+      """
+
+  Scenario: Saving a content type to the team library, and removing it
+    When Claude runs `opencms.py save-to-library "Harbor Site" content_type press_release`
+    Then the command succeeds
+    When Claude runs `opencms.py library Harbor`
+    Then the command's output contains:
+      """
+      [{ "kind": "content_type", "uid": "press_release", "version": 1 }]
+      """
+    When Claude runs `opencms.py remove-from-library Harbor press_release`
+    Then the command succeeds
+    When Claude runs `opencms.py library Harbor`
+    Then the command's output contains:
+      """
+      []
+      """
+
+  Scenario: Org admins add people and teams; other people can't
+    When Claude runs `opencms.py users`
+    Then the command fails with status 403
+    When Claude runs `opencms.py create-team Lighthouse`
+    Then the command fails with status 403
+    Given an org admin "Ada Admin"
+    And "Ada Admin" has given Claude a personal access token
+    When Claude runs `opencms.py create-user "Pat Person" pat.person@example.com N3w-Password!`
+    Then the command succeeds
+    When Claude runs `opencms.py create-team Lighthouse --owner pat.person@example.com`
+    Then the command's output contains:
+      """
+      { "name": "Lighthouse", "slug": "lighthouse" }
+      """
+    When Claude runs `opencms.py update-user pat.person@example.com --org-role org_admin --deactivate`
+    Then the command's output contains:
+      """
+      { "email": "pat.person@example.com", "orgRole": "org_admin", "isActive": false }
+      """
+    When Claude runs `opencms.py update-user "Ada Admin" --deactivate`
+    Then the command fails with status 400
+
+  Scenario: Deleting a project only once it's confirmed with its slug
+    When Claude runs `opencms.py delete-project "Harbor Site"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "deleted": false, "project": { "slug": "harbor-site" } }
+      """
+    When Claude runs `opencms.py delete-project "Harbor Site" --confirm harbor`
+    Then the command fails with status 400 and code "confirmation_required"
+    When Claude runs `opencms.py delete-project "Harbor Site" --confirm harbor-site`
+    Then the command succeeds
+    When "Olive Owner" sends GET "/api/projects/{project}"
+    Then the request is refused with status 404
+
+  Scenario: A revoked token stops working at once
+    Given "Olive Owner" has revoked Claude's token
+    When Claude runs `opencms.py whoami`
+    Then the command fails with status 401

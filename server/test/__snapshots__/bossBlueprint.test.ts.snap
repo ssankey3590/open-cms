@@ -1,0 +1,924 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`a complete BOSS > renders the PDF content 1`] = `
+[
+  [
+    "p",
+    "Business Objectives Software Supplement (BOSS)",
+  ],
+  [
+    "p",
+    "for WidgetTracker",
+  ],
+  [
+    "p",
+    "Acme Corporation",
+  ],
+  [
+    "p",
+    "Version 2.1",
+  ],
+  [
+    "p",
+    "2026-10-29",
+  ],
+  [
+    "h1",
+    "Revision History",
+  ],
+  [
+    "th",
+    "Document Revision",
+  ],
+  [
+    "th",
+    "Date",
+  ],
+  [
+    "th",
+    "Author(s)",
+  ],
+  [
+    "th",
+    "Summary of changes",
+  ],
+  [
+    "td",
+    "1.0",
+  ],
+  [
+    "td",
+    "2026-09-01",
+  ],
+  [
+    "td",
+    "Ada",
+  ],
+  [
+    "td",
+    "First draft",
+  ],
+  [
+    "td",
+    "2.0",
+  ],
+  [
+    "td",
+    "—",
+  ],
+  [
+    "td",
+    "Ada, Grace",
+  ],
+  [
+    "td",
+    "—",
+  ],
+  [
+    "h1",
+    "1 Introduction",
+  ],
+  [
+    "p",
+    "During initial discussions, it is often helpful to give the project a short name (typically 1–3 words). This will allow for the proposed project to be differentiated from any existing systems, products, or projects that may cause confusion.",
+  ],
+  [
+    "p",
+    "This document will refer to the system as WidgetTracker.",
+  ],
+  [
+    "h2",
+    "1.1 Document Intent",
+  ],
+  [
+    "p",
+    "Capture the business objectives before any design work starts.",
+  ],
+  [
+    "h2",
+    "1.2 Functional Purpose",
+  ],
+  [
+    "p",
+    "The functional purpose describes the elevator pitch summary of what the business problem this system will solve/improve.",
+  ],
+  [
+    "p",
+    "Track widgets from order to delivery.",
+  ],
+  [
+    "h2",
+    "1.3 Business Purpose",
+  ],
+  [
+    "p",
+    "The business purpose describes why someone would include funding in their budget for this project.",
+  ],
+  [
+    "p",
+    "Late deliveries cost Acme <$1M> a year & rising.",
+  ],
+  [
+    "h2",
+    "1.4 Measures of Success",
+  ],
+  [
+    "p",
+    "The measures of success list how the team will be measured against the business and functional purposes. The measures of success must always be concrete and measurable.",
+  ],
+  [
+    "li",
+    "On-time delivery above 98%",
+  ],
+  [
+    "li",
+    "Support calls down by half",
+  ],
+  [
+    "h2",
+    "1.5 Project Profile",
+  ],
+  [
+    "p",
+    "There is always an inherent conflict between scope, budget available, schedule, and limitations. The project profile helps the team determine what is most important, should a choice need to be made.",
+  ],
+  [
+    "th",
+    "Dimension",
+  ],
+  [
+    "th",
+    "Rating",
+  ],
+  [
+    "th",
+    "Reasoning",
+  ],
+  [
+    "td",
+    "Scope",
+  ],
+  [
+    "td",
+    "Highest",
+  ],
+  [
+    "td",
+    "Every widget type must be tracked.",
+  ],
+  [
+    "td",
+    "Schedule",
+  ],
+  [
+    "td",
+    "Mid",
+  ],
+  [
+    "td",
+    "—",
+  ],
+  [
+    "td",
+    "Cost",
+  ],
+  [
+    "td",
+    "Lowest",
+  ],
+  [
+    "td",
+    "Fixed budget.",
+  ],
+  [
+    "td",
+    "Limitations",
+  ],
+  [
+    "td",
+    "Mid",
+  ],
+  [
+    "td",
+    "Internal users only.",
+  ],
+  [
+    "h2",
+    "1.6 Risks",
+  ],
+  [
+    "p",
+    "Identify the project risks that the organization faces should the project, or some portion of it, fail.",
+  ],
+  [
+    "li",
+    "Carrier APIs change without notice",
+  ],
+  [
+    "h2",
+    "1.7 Stakeholders",
+  ],
+  [
+    "p",
+    "For a project to successfully solve the business problem, it is important to determine the impact on any personas/stakeholders that will interact with the resulting system. Stakeholders of WidgetTracker fall into four categories:",
+  ],
+  [
+    "h3",
+    "Those who will pay for the system (Payers)",
+  ],
+  [
+    "li",
+    "Operations",
+  ],
+  [
+    "h3",
+    "Those who will use the system (Users)",
+  ],
+  [
+    "li",
+    "Warehouse staff",
+  ],
+  [
+    "li",
+    "Customers",
+  ],
+  [
+    "h3",
+    "Those who will lose an advantage (Who Loses)",
+  ],
+  [
+    "li",
+    "Spreadsheet maintainers",
+  ],
+  [
+    "h3",
+    "Additional Notes",
+  ],
+  [
+    "p",
+    "Customers only see their own orders.",
+  ],
+  [
+    "h2",
+    "1.8 Context",
+  ],
+  [
+    "p",
+    "WidgetTracker sits between the warehouse and the carriers.",
+  ],
+  [
+    "h3",
+    "1.8.1 Work Context Diagram",
+  ],
+  [
+    "p",
+    "Figure 1 – Context Diagram shows the work context diagram for WidgetTracker. The work context diagram shows all entities that have knowledge of WidgetTracker and interact with it. The direction of the arrows indicates which entity will initiate the event.",
+  ],
+  [
+    "p",
+    "Figure 1 – WidgetTracker Context Diagram",
+  ],
+  [
+    "p",
+    "Carriers push status updates.",
+  ],
+  [
+    "h2",
+    "1.9 Assumptions",
+  ],
+  [
+    "p",
+    "It is valuable to list the assumptions that the project team and developers are making about things on which they will base their planning decisions.",
+  ],
+  [
+    "li",
+    "Carriers keep their APIs",
+  ],
+  [
+    "h2",
+    "1.10 Notes/Questions",
+  ],
+  [
+    "p",
+    "This is a generic area in which the team can place general notes, comments, or questions needing follow up.",
+  ],
+  [
+    "li",
+    "—",
+  ],
+  [
+    "h2",
+    "1.11 Glossary of Terms",
+  ],
+  [
+    "th",
+    "Term",
+  ],
+  [
+    "th",
+    "Definition",
+  ],
+  [
+    "td",
+    "SKU",
+  ],
+  [
+    "td",
+    "Stock keeping unit",
+  ],
+  [
+    "td",
+    "ETA",
+  ],
+  [
+    "td",
+    "—",
+  ],
+  [
+    "h1",
+    "2 Events",
+  ],
+  [
+    "p",
+    "This generated events list is the beginning of creating a backlog. Items in this list do not need to be prioritized nor are they necessarily needed for an initial version of software. The purpose of this activity is to brainstorm items that may be on the final list of functionality the system will provide.",
+  ],
+  [
+    "p",
+    "Each scenario below may also contain use cases which may elaborate on current processes or an "artist's conception" of how the scenario might be implemented. Use cases are NOT to be confused with user stories which are an agile construct.",
+  ],
+  [
+    "h2",
+    "2.1 Customer to System Desired Events/Actions/Behaviors",
+  ],
+  [
+    "p",
+    "This section describes how Customer interacts with WidgetTracker in relation to System.",
+  ],
+  [
+    "p",
+    "Customers check on their orders.",
+  ],
+  [
+    "h3",
+    "2.1.1 Track an order",
+  ],
+  [
+    "p",
+    "As a customer I want to see where my order is.",
+  ],
+  [
+    "h4",
+    "Use Case 1.1.1: Look up by number",
+  ],
+  [
+    "p",
+    "Precondition",
+  ],
+  [
+    "p",
+    "The order exists",
+  ],
+  [
+    "p",
+    "Post condition",
+  ],
+  [
+    "p",
+    "Status shown",
+  ],
+  [
+    "p",
+    "Triggers",
+  ],
+  [
+    "p",
+    "Customer enters a number",
+  ],
+  [
+    "p",
+    "Steps",
+  ],
+  [
+    "p",
+    "1. Enter number 2. See status",
+  ],
+  [
+    "p",
+    "Exceptions",
+  ],
+  [
+    "p",
+    "—",
+  ],
+  [
+    "h4",
+    "Use Case 1.1.2",
+  ],
+  [
+    "p",
+    "Precondition",
+  ],
+  [
+    "p",
+    "—",
+  ],
+  [
+    "p",
+    "Post condition",
+  ],
+  [
+    "p",
+    "—",
+  ],
+  [
+    "p",
+    "Triggers",
+  ],
+  [
+    "p",
+    "—",
+  ],
+  [
+    "p",
+    "Steps",
+  ],
+  [
+    "p",
+    "—",
+  ],
+  [
+    "p",
+    "Exceptions",
+  ],
+  [
+    "p",
+    "Unknown number",
+  ],
+  [
+    "h3",
+    "2.1.2 Event 1.2",
+  ],
+  [
+    "h2",
+    "2.2 System to Carrier Desired Events/Actions/Behaviors",
+  ],
+  [
+    "p",
+    "This section describes how System interacts with WidgetTracker in relation to Carrier.",
+  ],
+  [
+    "h2",
+    "2.3 Warehouse staff to Warehouse staff Desired Events/Actions/Behaviors",
+  ],
+  [
+    "p",
+    "This section describes how Warehouse staff interacts with WidgetTracker in relation to Warehouse staff.",
+  ],
+  [
+    "p",
+    "Hand-offs between shifts.",
+  ],
+]
+`;
+
+exports[`a complete BOSS > renders the Word content, header and footer > body 1`] = `
+[
+  "Business Objectives Software Supplement (BOSS)",
+  "for WidgetTracker",
+  "Acme Corporation",
+  "Version 2.1",
+  "2026-10-29",
+  "Table of Contents",
+  "Right-click the table below and select "Update Field → Update entire table" to populate page numbers.",
+  "Revision History",
+  "Document Revision",
+  "Date",
+  "Author(s)",
+  "Summary of changes",
+  "1.0",
+  "2026-09-01",
+  "Ada",
+  "First draft",
+  "2.0",
+  "—",
+  "Ada, Grace",
+  "—",
+  "1 Introduction",
+  "During initial discussions, it is often helpful to give the project a short name (typically 1–3 words). This will allow for the proposed project to be differentiated from any existing systems, products, or projects that may cause confusion.",
+  "This document will refer to the system as WidgetTracker.",
+  "1.1 Document Intent",
+  "Capture the business objectives before any design work starts.",
+  "1.2 Functional Purpose",
+  "The functional purpose describes the elevator pitch summary of what the business problem this system will solve/improve.",
+  "Track widgets from order to delivery.",
+  "1.3 Business Purpose",
+  "The business purpose describes why someone would include funding in their budget for this project.",
+  "Late deliveries cost Acme <$1M> a year & rising.",
+  "1.4 Measures of Success",
+  "The measures of success list how the team will be measured against the business and functional purposes. The measures of success must always be concrete and measurable.",
+  "On-time delivery above 98%",
+  "Support calls down by half",
+  "1.5 Project Profile",
+  "There is always an inherent conflict between scope, budget available, schedule, and limitations. The project profile helps the team determine what is most important, should a choice need to be made.",
+  "Dimension",
+  "Rating",
+  "Reasoning",
+  "Scope",
+  "Highest",
+  "Every widget type must be tracked.",
+  "Schedule",
+  "Mid",
+  "—",
+  "Cost",
+  "Lowest",
+  "Fixed budget.",
+  "Limitations",
+  "Mid",
+  "Internal users only.",
+  "1.6 Risks",
+  "Identify the project risks that the organization faces should the project, or some portion of it, fail.",
+  "Carrier APIs change without notice",
+  "1.7 Stakeholders",
+  "For a project to successfully solve the business problem, it is important to determine the impact on any personas/stakeholders that will interact with the resulting system. Stakeholders of WidgetTracker fall into four categories:",
+  "Those who will pay for the system (Payers)",
+  "Operations",
+  "Those who will use the system (Users)",
+  "Warehouse staff",
+  "Customers",
+  "Those who will lose an advantage (Who Loses)",
+  "Spreadsheet maintainers",
+  "Additional Notes",
+  "Customers only see their own orders.",
+  "1.8 Context",
+  "WidgetTracker sits between the warehouse and the carriers.",
+  "1.8.1 Work Context Diagram",
+  "Figure 1 – Context Diagram shows the work context diagram for WidgetTracker. The work context diagram shows all entities that have knowledge of WidgetTracker and interact with it. The direction of the arrows indicates which entity will initiate the event.",
+  "Figure 1 – WidgetTracker Context Diagram",
+  "Carriers push status updates.",
+  "1.9 Assumptions",
+  "It is valuable to list the assumptions that the project team and developers are making about things on which they will base their planning decisions.",
+  "Carriers keep their APIs",
+  "1.10 Notes/Questions",
+  "This is a generic area in which the team can place general notes, comments, or questions needing follow up.",
+  "—",
+  "1.11 Glossary of Terms",
+  "Term",
+  "Definition",
+  "SKU",
+  "Stock keeping unit",
+  "ETA",
+  "—",
+  "2 Events",
+  "This generated events list is the beginning of creating a backlog. Items in this list do not need to be prioritized nor are they necessarily needed for an initial version of software. The purpose of this activity is to brainstorm items that may be on the final list of functionality the system will provide.",
+  "Each scenario below may also contain use cases which may elaborate on current processes or an "artist's conception" of how the scenario might be implemented. Use cases are NOT to be confused with user stories which are an agile construct.",
+  "2.1 Customer to System Desired Events/Actions/Behaviors",
+  "This section describes how Customer interacts with WidgetTracker in relation to System.",
+  "Customers check on their orders.",
+  "2.1.1 Track an order",
+  "As a customer I want to see where my order is.",
+  "Use Case 1.1.1: Look up by number",
+  "Precondition",
+  "The order exists",
+  "Post condition",
+  "Status shown",
+  "Triggers",
+  "Customer enters a number",
+  "Steps",
+  "1. Enter number 2. See status",
+  "Exceptions",
+  "—",
+  "Use Case 1.1.2",
+  "Precondition",
+  "—",
+  "Post condition",
+  "—",
+  "Triggers",
+  "—",
+  "Steps",
+  "—",
+  "Exceptions",
+  "Unknown number",
+  "2.1.2 Event 1.2",
+  "2.2 System to Carrier Desired Events/Actions/Behaviors",
+  "This section describes how System interacts with WidgetTracker in relation to Carrier.",
+  "2.3 Warehouse staff to Warehouse staff Desired Events/Actions/Behaviors",
+  "This section describes how Warehouse staff interacts with WidgetTracker in relation to Warehouse staff.",
+  "Hand-offs between shifts.",
+]
+`;
+
+exports[`a complete BOSS > renders the Word content, header and footer > footer 1`] = `
+[
+  "OpenCMS | Proprietary Information Version 2.1",
+]
+`;
+
+exports[`a complete BOSS > renders the Word content, header and footer > header 1`] = `
+[
+  "BOSS for WidgetTracker",
+]
+`;
+
+exports[`a draft BOSS > renders the PDF content 1`] = `
+[
+  [
+    "p",
+    "Business Objectives Software Supplement (BOSS)",
+  ],
+  [
+    "p",
+    "for Untitled Project",
+  ],
+  [
+    "p",
+    "Version 1.0",
+  ],
+  [
+    "h1",
+    "Revision History",
+  ],
+  [
+    "h1",
+    "1 Introduction",
+  ],
+  [
+    "p",
+    "During initial discussions, it is often helpful to give the project a short name (typically 1–3 words). This will allow for the proposed project to be differentiated from any existing systems, products, or projects that may cause confusion.",
+  ],
+  [
+    "p",
+    "This document will refer to the system as Untitled Project.",
+  ],
+  [
+    "h2",
+    "1.1 Document Intent",
+  ],
+  [
+    "p",
+    "—",
+  ],
+  [
+    "h2",
+    "1.2 Functional Purpose",
+  ],
+  [
+    "p",
+    "The functional purpose describes the elevator pitch summary of what the business problem this system will solve/improve.",
+  ],
+  [
+    "p",
+    "—",
+  ],
+  [
+    "h2",
+    "1.3 Business Purpose",
+  ],
+  [
+    "p",
+    "The business purpose describes why someone would include funding in their budget for this project.",
+  ],
+  [
+    "p",
+    "—",
+  ],
+  [
+    "h2",
+    "1.4 Measures of Success",
+  ],
+  [
+    "p",
+    "The measures of success list how the team will be measured against the business and functional purposes. The measures of success must always be concrete and measurable.",
+  ],
+  [
+    "li",
+    "—",
+  ],
+  [
+    "h2",
+    "1.5 Project Profile",
+  ],
+  [
+    "p",
+    "There is always an inherent conflict between scope, budget available, schedule, and limitations. The project profile helps the team determine what is most important, should a choice need to be made.",
+  ],
+  [
+    "th",
+    "Dimension",
+  ],
+  [
+    "th",
+    "Rating",
+  ],
+  [
+    "th",
+    "Reasoning",
+  ],
+  [
+    "td",
+    "Scope",
+  ],
+  [
+    "td",
+    "—",
+  ],
+  [
+    "td",
+    "—",
+  ],
+  [
+    "td",
+    "Schedule",
+  ],
+  [
+    "td",
+    "—",
+  ],
+  [
+    "td",
+    "—",
+  ],
+  [
+    "td",
+    "Cost",
+  ],
+  [
+    "td",
+    "—",
+  ],
+  [
+    "td",
+    "—",
+  ],
+  [
+    "td",
+    "Limitations",
+  ],
+  [
+    "td",
+    "—",
+  ],
+  [
+    "td",
+    "—",
+  ],
+  [
+    "h2",
+    "1.6 Risks",
+  ],
+  [
+    "p",
+    "Identify the project risks that the organization faces should the project, or some portion of it, fail.",
+  ],
+  [
+    "li",
+    "—",
+  ],
+  [
+    "h2",
+    "1.7 Stakeholders",
+  ],
+  [
+    "p",
+    "For a project to successfully solve the business problem, it is important to determine the impact on any personas/stakeholders that will interact with the resulting system. Stakeholders of Untitled Project fall into four categories:",
+  ],
+  [
+    "h2",
+    "1.8 Context",
+  ],
+  [
+    "p",
+    "—",
+  ],
+  [
+    "h3",
+    "1.8.1 Work Context Diagram",
+  ],
+  [
+    "p",
+    "Figure 1 – Context Diagram shows the work context diagram for Untitled Project. The work context diagram shows all entities that have knowledge of Untitled Project and interact with it. The direction of the arrows indicates which entity will initiate the event.",
+  ],
+  [
+    "p",
+    "[Context diagram — see application for interactive view]",
+  ],
+  [
+    "h2",
+    "1.9 Assumptions",
+  ],
+  [
+    "p",
+    "It is valuable to list the assumptions that the project team and developers are making about things on which they will base their planning decisions.",
+  ],
+  [
+    "li",
+    "—",
+  ],
+  [
+    "h2",
+    "1.10 Notes/Questions",
+  ],
+  [
+    "p",
+    "This is a generic area in which the team can place general notes, comments, or questions needing follow up.",
+  ],
+  [
+    "li",
+    "—",
+  ],
+  [
+    "h2",
+    "1.11 Glossary of Terms",
+  ],
+  [
+    "li",
+    "—",
+  ],
+  [
+    "h1",
+    "2 Events",
+  ],
+  [
+    "p",
+    "This generated events list is the beginning of creating a backlog. Items in this list do not need to be prioritized nor are they necessarily needed for an initial version of software. The purpose of this activity is to brainstorm items that may be on the final list of functionality the system will provide.",
+  ],
+  [
+    "p",
+    "Each scenario below may also contain use cases which may elaborate on current processes or an "artist's conception" of how the scenario might be implemented. Use cases are NOT to be confused with user stories which are an agile construct.",
+  ],
+]
+`;
+
+exports[`a draft BOSS > renders the Word content, header and footer > body 1`] = `
+[
+  "Business Objectives Software Supplement (BOSS)",
+  "for Untitled Project",
+  "Version 1.0",
+  "Table of Contents",
+  "Right-click the table below and select "Update Field → Update entire table" to populate page numbers.",
+  "Revision History",
+  "1 Introduction",
+  "During initial discussions, it is often helpful to give the project a short name (typically 1–3 words). This will allow for the proposed project to be differentiated from any existing systems, products, or projects that may cause confusion.",
+  "This document will refer to the system as Untitled Project.",
+  "1.1 Document Intent",
+  "—",
+  "1.2 Functional Purpose",
+  "The functional purpose describes the elevator pitch summary of what the business problem this system will solve/improve.",
+  "—",
+  "1.3 Business Purpose",
+  "The business purpose describes why someone would include funding in their budget for this project.",
+  "—",
+  "1.4 Measures of Success",
+  "The measures of success list how the team will be measured against the business and functional purposes. The measures of success must always be concrete and measurable.",
+  "—",
+  "1.5 Project Profile",
+  "There is always an inherent conflict between scope, budget available, schedule, and limitations. The project profile helps the team determine what is most important, should a choice need to be made.",
+  "Dimension",
+  "Rating",
+  "Reasoning",
+  "Scope",
+  "—",
+  "—",
+  "Schedule",
+  "—",
+  "—",
+  "Cost",
+  "—",
+  "—",
+  "Limitations",
+  "—",
+  "—",
+  "1.6 Risks",
+  "Identify the project risks that the organization faces should the project, or some portion of it, fail.",
+  "—",
+  "1.7 Stakeholders",
+  "For a project to successfully solve the business problem, it is important to determine the impact on any personas/stakeholders that will interact with the resulting system. Stakeholders of Untitled Project fall into four categories:",
+  "1.8 Context",
+  "—",
+  "1.8.1 Work Context Diagram",
+  "Figure 1 – Context Diagram shows the work context diagram for Untitled Project. The work context diagram shows all entities that have knowledge of Untitled Project and interact with it. The direction of the arrows indicates which entity will initiate the event.",
+  "[Context diagram — see application for interactive view]",
+  "1.9 Assumptions",
+  "It is valuable to list the assumptions that the project team and developers are making about things on which they will base their planning decisions.",
+  "—",
+  "1.10 Notes/Questions",
+  "This is a generic area in which the team can place general notes, comments, or questions needing follow up.",
+  "—",
+  "1.11 Glossary of Terms",
+  "—",
+  "2 Events",
+  "This generated events list is the beginning of creating a backlog. Items in this list do not need to be prioritized nor are they necessarily needed for an initial version of software. The purpose of this activity is to brainstorm items that may be on the final list of functionality the system will provide.",
+  "Each scenario below may also contain use cases which may elaborate on current processes or an "artist's conception" of how the scenario might be implemented. Use cases are NOT to be confused with user stories which are an agile construct.",
+]
+`;
+
+exports[`a draft BOSS > renders the Word content, header and footer > footer 1`] = `
+[
+  "OpenCMS | Proprietary Information Version 1.0",
+]
+`;
+
+exports[`a draft BOSS > renders the Word content, header and footer > header 1`] = `
+[
+  "BOSS for Untitled Project",
+]
+`;

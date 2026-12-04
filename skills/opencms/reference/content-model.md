@@ -1,0 +1,201 @@
+# Content model reference
+
+## A content type
+
+```json
+{
+  "title": "Press release",
+  "uid": "press_release",
+  "description": "News for the website",
+  "titleField": "headline",
+  "schema": [ /* fields, below */ ],
+  "formLayout": { "steps": [ { "title": "Basics", "fields": ["headline", "date"] }, { "title": "Body", "fields": ["body"] } ] }
+}
+```
+
+- `uid` (optional, made from the title): lowercase letters, digits and `_`, starting with a letter.
+  It can't change later.
+- `titleField` (default `"title"`): a **top-level, required, single-value `text`** field. Its value
+  names each entry.
+- `formLayout` (optional): steps listing **top-level** field uids. Fields left out go into the last
+  step. Omit it for a single-page form.
+- Without `schema`, a content type starts with one required `title` text field.
+
+## Fields
+
+Every field has `uid`, `displayName` and `type`; optional on all: `helpText` (≤ 500),
+`required`, `multiple` (a list of values), `localized` (translatable; top-level fields only).
+
+| type | Extra keys | Entry value | Notes |
+|---|---|---|---|
+| `text` | `options: { minLength?, maxLength? (≤ 1000), format?: "email" \| "url" \| "slug" \| "regex", pattern?, patternMessage?, markdown? }` | `"string"` | `pattern` (≤ 500, only with `format: "regex"`): RE2 syntax, matched against the whole value (no `^`/`$` needed; `(?i)` ignores case; no backreferences or lookaround). `patternMessage` (≤ 200): the error shown on a mismatch. `markdown`: see below |
+| `multiline` | `options: { maxLength? (≤ 50000), markdown? }` | `"string"` (newlines kept) | `markdown`: see below |
+| `rich_text` | — | ProseMirror JSON, see below | Can't be `multiple` |
+| `number` | `options: { min?, max?, integer? }` | `12.5` | |
+| `boolean` | — | `true` / `false` | Can't be `required` or `multiple` |
+| `date` | `options: { min?, max? }` (`"YYYY-MM-DD"`) | `"2026-10-30"` | |
+| `select` | `options: { choices: [{ "value": "live", "label": "Live" }] }` (1–200) | the choice's `value` | `multiple` → list of values, each once |
+| `reference` | `refTo: ["author"]` (content type uids, 1–10) | an entry id `"6720…"` | must exist in the project |
+| `asset` | `options: { kind?: "image" }` | an asset id (from `upload`) | |
+| `table` | `options: { columns?: ["Item", "Price"], maxRows? (≤ 1000) }` | `{ "header": ["Item", "Price"], "rows": [["Tea", "2.50"]] }` or `null` | can't be `multiple`; see below |
+| `diagram` | none | `{ "xml": "<mxfile>…</mxfile>" }` or `null` | a draw.io diagram; can't be `multiple`; see below |
+| `group` | `fields: [ … ]` (≥ 1), `printAs?: "table"` | `{ "subfield": value, … }` | `required` only with `multiple`; `printAs`: see below |
+| `blocks` | `blocks: [{ "uid", "displayName", "type": "group", "fields": [ … ], "titleField"? }]` (1–20), or `library: true` | `[{ "_block": "quote", "text": "…" }, …]` | always a list; no blocks inside blocks; `library`: see Flexible documents |
+| `global_field` | `globalFieldUid: "address"`, `printAs?: "table"` | like a group | the global field must exist |
+
+With `multiple: true` the value is a list: `["a", "b"]`, or a list of objects for groups.
+
+`"markdown": true` in a `text` or `multiline` field's options means its value is Markdown
+(CommonMark plus `~~strikethrough~~`), still a plain string: write `"We **must** ship.\n\n- Tea"`.
+Single-line text holds inline formatting only (bold, italics, code, strikethrough, links). Forms
+show a **Preview Markdown** box; documents print it formatted in a `richText` block (the default
+template does) and as plain text, without the Markdown, in a `{{placeholder}}` and a Word
+template; Markdown templates and exports keep the Markdown; the Delivery API returns it as typed.
+HTML in it is shown as text, pictures as their alt text, and links only to `http(s):` and
+`mailto:`. Not with a `format`, `multiple` or on the title field (400 `invalid_schema`). Set it
+with `markdown-field <project> <schema> <field path>` (`--off` to undo; the schema as for
+`copy-field`). Prefer it over `rich_text` when the text comes as Markdown and needs no pictures.
+
+`"printAs": "table"` on a group (or global field) changes only how the generated document shows
+it: a list of groups as a table with a row per item and a column per field (a single group inside
+it adds columns; tables, diagrams, images and lists are left out), a single group as a two-column
+table of field names and values. The form and the values stay the same. Set it with
+`print-as-table <project> <content type> <field>` (`--off` to undo).
+
+To move a field into a group or out of one, use `move-field <project> <content type> <field path>
+--into <group path>` (top level: leave `--into` out): every entry's values move with it, also in its
+history and published copies. With `--global`, the first name is a global field's uid and the move
+is inside it: values move in every content type that uses it. Inside a team section:
+`move-section-field <team> <section> <field path> --into <group path>` (values move in its pages). A plain schema update that moves a
+field instead hides its values.
+
+To copy a field (with a group's fields or a blocks field's block types) as the builder's **Copy**
+and **Paste** do, use `copy-field <project> <source> <field path> [--to <schema>] [--to-project
+<project>] [--into <path>] [--after <uid>]`. A schema is named by a content type's uid,
+`global:<uid>` or `section:<uid>` (a section of the project's team); `--to` defaults to the source,
+so leaving it out duplicates the field. `--into` a blocks field's path pastes a group or block type
+(`sections.hero`) as a block type; anywhere else a block type becomes a group. A uid that's taken
+there gets a new one and a taken name gets " (copy)"; it's translatable only at the top level. It's
+refused where the schema can't have it (a reference in a section, a blocks field inside a block,
+a global field or blocks field in a global field). Values aren't copied: it's a new field.
+
+Limits and rules: at most 250 fields in all, groups nested at most 4 deep, uids unique among
+siblings. Reserved uids: `id uid version locale status workflow_stage content_type project_id
+created_at created_by updated_at updated_by published_at publish_details` (and JavaScript names
+like `constructor`). Unknown keys are refused.
+
+### Example schema
+
+```json
+[
+  { "uid": "headline", "displayName": "Headline", "type": "text", "required": true, "localized": true },
+  { "uid": "date", "displayName": "Release date", "type": "date", "required": true },
+  { "uid": "release_status", "displayName": "Status", "type": "select",
+    "options": { "choices": [ { "value": "draft", "label": "Draft" }, { "value": "final", "label": "Final" } ] } },
+  { "uid": "summary", "displayName": "Summary", "type": "multiline", "options": { "maxLength": 500 } },
+  { "uid": "body", "displayName": "Body", "type": "rich_text" },
+  { "uid": "contacts", "displayName": "Press contacts", "type": "group", "multiple": true, "fields": [
+      { "uid": "name", "displayName": "Name", "type": "text", "required": true },
+      { "uid": "email", "displayName": "Email", "type": "text", "options": { "format": "email" } } ] },
+  { "uid": "hero", "displayName": "Hero image", "type": "asset", "options": { "kind": "image" } }
+]
+```
+
+### Entry values for that schema
+
+```json
+{
+  "headline": "OpenCMS launches 2.0",
+  "date": "2026-11-02",
+  "release_status": "final",
+  "summary": "Short text.\nSecond line.",
+  "body": { "type": "doc", "content": [
+    { "type": "heading", "attrs": { "level": 2 }, "content": [ { "type": "text", "text": "What's new" } ] },
+    { "type": "paragraph", "content": [ { "type": "text", "text": "Faster " }, { "type": "text", "text": "exports", "marks": [ { "type": "bold" } ] } ] },
+    { "type": "bulletList", "content": [ { "type": "listItem", "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "Word templates" } ] } ] } ] }
+  ] },
+  "contacts": [ { "name": "Ada", "email": "ada@example.com" } ],
+  "hero": "<asset id from upload>"
+}
+```
+
+## Rich text
+
+ProseMirror JSON: `{ "type": "doc", "content": [ blocks ] }`. Blocks: `paragraph`, `heading`
+(`attrs.level` 2–4), `bulletList` / `orderedList` (of `listItem`, each holding blocks),
+`blockquote`, `image` (`attrs: { "assetId": "<asset id>", "alt": "…" }`), `diagram` (`attrs: { "xml":
+"<mxfile>…</mxfile>" }`, a draw.io diagram like a diagram field's value: the server draws it on save
+and adds `id`, `width` and `height`; at most 20 per field). Inline: `text` (with `marks`: `bold`,
+`italic`, `underline`, `strike`, `code`, `link` with `attrs.href` http(s) or mailto) and
+`hardBreak`. Anything else is refused; `null` means empty (no text, images or diagrams).
+`import-diagram` / `export-diagram` work on rich text fields too (see the **opencms-diagrams** skill).
+
+## Tables
+
+A `table` value is `{ "header": [column names], "rows": [[cell, …], …] }`: cells are text (numbers
+are turned into text), each row has at most as many cells as the header (shorter rows are padded),
+at most 30 columns, 1000 rows (or `maxRows`) and 2000 characters per cell. `null` means empty; a
+required table needs a row with a filled-in cell. With `options.columns`, the header must be
+exactly those columns before review and publishing (drafts may differ while being fixed).
+
+Fill tables from files, not by retyping: `import-table <project> <entry> <field> file.xlsx|.csv`
+reads a spreadsheet into an entry's table field (`--sheet`, `--range A1:D20`, `--no-header`,
+`--append`), and `read-table <project> file` prints the value for new entries. See the
+**opencms-spreadsheet-import** skill. Table fields can't be queried in the Delivery API.
+
+## Diagrams
+
+A `diagram` value is `{ "xml": "<mxfile>…</mxfile>" }`: draw.io's XML (what a `.drawio` file holds,
+at most 1,000,000 characters). On every save the server draws it with draw.io and adds the
+picture's `id` (the XML's sha256), `width` and `height`; anything else you send is ignored, and XML
+draw.io can't draw is refused (400 `invalid_entry` naming the field). `null` means empty.
+`import-diagram <project> <entry> <field> flow.drawio` puts a file in an entry's field,
+`render-diagram <project> flow.drawio --out flow.png` shows the picture first, and
+`export-diagram <project> <entry> <field> --out ./` saves the field's diagram as a `.drawio` file. The
+**opencms-diagrams** skill explains the XML. Diagram fields can't be queried in the Delivery API,
+which returns `{ "xml", "image": { "url", "width", "height" } }`.
+
+## Flexible documents
+
+A content type becomes a flexible document with one top-level blocks field marked
+`"library": true`: its block types are then the **team's sections**, which the server puts in on
+every save (send `"blocks": []`), and writers add pages (one section each) as they write. Each
+page starts on a new page in exported documents, under its title.
+
+```json
+{ "uid": "pages", "displayName": "Pages", "type": "blocks", "library": true, "blocks": [] }
+```
+
+A page's value is a block item: `{ "_block": "text", "title": "Background", "body": { …rich text } }`.
+Add one with `add-page <project> <entry> <section uid> --values '{…}'` (or MCP `opencms_add_page`).
+
+Sections are team-level (`sections <team>`): `{ "uid", "title", "description", "titleField"?,
+"fields": [ … ] }`. `titleField` names a single-line text field that titles each page. Their fields
+follow the rules above, but can't be references, global fields, blocks or translatable (a section
+is shared by all the team's projects; make the whole pages field translatable instead). Teams start
+with `text` (title, `body` rich text), `table` (title, `table`, `notes`), `diagram` (title, `diagram`,
+`notes`), `image` (title, `image`, `notes`) and `key_facts` (title, `facts`: a list of `item` /
+`detail`). Changing a section (team admins: `create-section`, `update-section`, `delete-section`)
+updates every flexible content type of the team's projects; changes that affect existing pages need
+`--acknowledge` like content type changes. Library files (`export-library`, `import-library`) carry
+the sections too, and importing one applies the same check.
+
+When a kind of flexible document has settled, `content-type-from-entry <project> <entry> "<name>"`
+makes a fixed content type shaped like that entry: its fixed fields, then one `group` per page (uid
+from the page title, holding the section's fields except the page title) and one form step per
+page, plus a draft copy of the entry (`--no-copy` for the content type only).
+
+## Global fields
+
+`{ "title": "Address", "uid": "address", "schema": [ … ] }`. They can't contain global fields or
+blocks. A content type uses one with `{ "uid": "office_address", "displayName": "Office address",
+"type": "global_field", "globalFieldUid": "address" }`.
+
+## Entries
+
+- `create-entry` makes a **draft**: required fields may be empty, but every given value must be
+  valid. Unknown field uids are ignored.
+- `workflow … in_review` (needs every required field), then `approved` by a reviewer; `draft` sends
+  it back. Editing an approved entry returns it to draft.
+- `publish` copies the saved entry (fully valid, not necessarily approved) to environments.
+- Translations: only `localized` fields, per locale code (`translate-entry … fr-fr {...}`).

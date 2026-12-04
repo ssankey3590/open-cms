@@ -1,0 +1,10 @@
+# LF everywhere, in the repo and in checkouts (including Windows/WSL with
+# core.autocrlf=true). Shell scripts in particular run inside Linux containers.
+* text=auto eol=lf
+
+# Binary: never convert.
+*.png binary
+*.jpg binary
+*.ico binary
+*.pdf binary
+*.docx binary

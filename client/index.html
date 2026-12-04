@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OpenCMS</title>
+    <script>
+      // Applies the saved light or dark mode before the app loads, so pages don't flash
+      // (the key and classes match theme.ts).
+      (function () {
+        try {
+          var mode = localStorage.getItem('opencms-color-scheme') || 'system';
+          var dark = mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.classList.add(dark ? 'dark' : 'light');
+        } catch (e) {}
+      })();
+    </script>
+    <style>
+      /* The boot screen, shown until React first renders into #root (which replaces it).
+         The theme's CSS variables don't exist yet, so these colors copy stock Material's
+         background.default and primary.main for each scheme, and the spinner copies
+         MUI's CircularProgress, so it carries on seamlessly into PageLoading. */
+      html.light { color-scheme: light; background: #fff; }
+      html.dark { color-scheme: dark; background: #121212; }
+      .boot-loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+      .boot-loading svg { width: 40px; height: 40px; color: #1976d2; animation: boot-rotate 1.4s linear infinite; }
+      html.dark .boot-loading svg { color: #90caf9; }
+      .boot-loading circle { stroke: currentColor; stroke-dasharray: 80px, 200px; stroke-dashoffset: 0; animation: boot-dash 1.4s ease-in-out infinite; }
+      @keyframes boot-rotate { 100% { transform: rotate(360deg); } }
+      @keyframes boot-dash {
+        0% { stroke-dasharray: 1px, 200px; stroke-dashoffset: 0; }
+        50% { stroke-dasharray: 100px, 200px; stroke-dashoffset: -15px; }
+        100% { stroke-dasharray: 1px, 200px; stroke-dashoffset: -126px; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div class="boot-loading" role="progressbar" aria-label="Loading OpenCMS">
+        <svg viewBox="22 22 44 44"><circle cx="44" cy="44" r="20.2" fill="none" stroke-width="3.6" /></svg>
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,299 @@
+// Signing in, sessions and passwords; user administration, preferences and personal
+// access tokens.
+import { Given, Then, When, type DataTable } from '@cucumber/cucumber';
+import { ObjectId } from 'mongodb';
+import type { Response } from 'supertest';
+import { collections } from '../../server/src/db/mongo';
+import { newPersonalToken } from '../../server/src/services/personalTokens';
+import { insertUser, PASSWORD } from '../support/fixtures';
+import { assert } from '../support/expect';
+import type { OpenCMSWorld, Method } from '../support/world';
+
+function setCookies(res: Response): string[] {
+  return ([] as string[]).concat(res.headers['set-cookie'] ?? []);
+}
+
+async function signIn(world: OpenCMSWorld, email: string, password: string) {
+  const res = await world.send(null, 'POST', '/api/auth/login', { email, password });
+  const attempts = (world.vars.get('sign-in attempts') as Response[] | undefined) ?? [];
+  world.vars.set('sign-in attempts', [...attempts, res]);
+  return res;
+}
+
+When('{string} signs in with email {string} and the right password', async function (this: OpenCMSWorld, _name: string, email: string) {
+  await signIn(this, email, PASSWORD);
+});
+
+When('someone signs in with email {string} and the right password', async function (this: OpenCMSWorld, email: string) {
+  await signIn(this, email, PASSWORD);
+});
+
+When('{string} signs in with email {string} and password {string}', async function (this: OpenCMSWorld, _name: string, email: string, password: string) {
+  await signIn(this, email, password);
+});
+
+Then('both sign-ins are refused with status {int} and the same message', function (this: OpenCMSWorld, status: number) {
+  const [a, b] = this.vars.get('sign-in attempts') as Response[];
+  assert.equal(a!.status, status);
+  assert.equal(b!.status, status);
+  assert.equal(a!.body.error, b!.body.error);
+});
+
+Then('a session cookie that scripts can\'t read is set', function (this: OpenCMSWorld) {
+  const cookie = setCookies(this.lastResponse()).find(c => c.startsWith('token='));
+  assert.ok(cookie, 'No token cookie was set');
+  assert.match(cookie, /HttpOnly/i);
+});
+
+Then('the response doesn\'t include the password hash', function (this: OpenCMSWorld) {
+  assert.doesNotMatch(JSON.stringify(this.lastResponse().body), /passwordHash|\$2[aby]\$/);
+});
+
+// A session is just the cookie; World.send adds it for any named person.
+Given('{string} is signed in', function (this: OpenCMSWorld, name: string) {
+  this.user(name);
+});
+
+When('an org admin deactivates {string}', async function (this: OpenCMSWorld, name: string) {
+  if (!this.users.has('An Admin')) this.users.set('An Admin', await insertUser('An Admin', { orgRole: 'org_admin' }));
+  await this.must('An Admin', 'PATCH', `/api/users/${this.user(name)._id.toHexString()}`, { isActive: false });
+});
+
+When('an anonymous visitor with the session cookie {string} asks who they are', async function (this: OpenCMSWorld, token: string) {
+  await this.send(null, 'GET', '/api/auth/me', undefined, { headers: { Cookie: `token=${token}` } });
+});
+
+When('{string} changes the password to {string} giving the current one', async function (this: OpenCMSWorld, name: string, password: string) {
+  await this.send(name, 'PATCH', '/api/auth/password', { currentPassword: PASSWORD, newPassword: password });
+});
+
+When('{string} changes the password to {string} giving {string} as the current one', async function (this: OpenCMSWorld, name: string, password: string, current: string) {
+  await this.send(name, 'PATCH', '/api/auth/password', { currentPassword: current, newPassword: password });
+});
+
+Then('{string} can sign in with {string}', async function (this: OpenCMSWorld, name: string, password: string) {
+  const res = await this.send(null, 'POST', '/api/auth/login', { email: this.user(name).email, password });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+});
+
+When('{string} signs out', async function (this: OpenCMSWorld, name: string) {
+  await this.send(name, 'POST', '/api/auth/logout');
+});
+
+Then('the session cookie is cleared', function (this: OpenCMSWorld) {
+  const cookie = setCookies(this.lastResponse()).find(c => c.startsWith('token='));
+  assert.ok(cookie, 'The token cookie wasn\'t touched');
+  assert.match(cookie, /Expires=Thu, 01 Jan 1970/);
+});
+
+// ── User administration (org admins) ────────────────────────────────────────────────
+
+const ORG_ROLE: Record<string, string> = { 'org admin': 'org_admin', member: 'member' };
+
+function orgRole(label: string): string {
+  const role = ORG_ROLE[label.trim().toLowerCase()];
+  if (!role) throw new Error(`Unknown org role "${label}" (org admin or member)`);
+  return role;
+}
+
+const userPath = (world: OpenCMSWorld, name: string) => `/api/users/${world.user(name)._id.toHexString()}`;
+
+When('{string} lists the organization\'s users', async function (this: OpenCMSWorld, actor: string) {
+  await this.send(actor, 'GET', '/api/users');
+});
+
+// A vertical table: | name | … | email | … | password | … | org role | … |
+When('{string} adds a user with:', async function (this: OpenCMSWorld, actor: string, table: DataTable) {
+  const row = table.rowsHash();
+  await this.send(actor, 'POST', '/api/users', {
+    name: row.name, email: row.email, password: row.password, ...(row['org role'] && { orgRole: orgRole(row['org role']) }),
+  });
+});
+
+When('{string} renames the user {string} to {string}', async function (this: OpenCMSWorld, actor: string, name: string, newName: string) {
+  await this.send(actor, 'PATCH', userPath(this, name), { name: newName });
+});
+
+// Org roles: "org admin" or "member".
+When('{string} changes the org role of {string} to {string}', async function (this: OpenCMSWorld, actor: string, name: string, role: string) {
+  await this.send(actor, 'PATCH', userPath(this, name), { orgRole: orgRole(role) });
+});
+
+When('{string} deactivates the account of {string}', async function (this: OpenCMSWorld, actor: string, name: string) {
+  await this.send(actor, 'PATCH', userPath(this, name), { isActive: false });
+});
+
+When('{string} reactivates the account of {string}', async function (this: OpenCMSWorld, actor: string, name: string) {
+  await this.send(actor, 'PATCH', userPath(this, name), { isActive: true });
+});
+
+Then('someone can sign in as {string} with password {string}', async function (this: OpenCMSWorld, email: string, password: string) {
+  const res = await this.send(null, 'POST', '/api/auth/login', { email, password });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+});
+
+// The people directory: active users, to add to teams.
+When('{string} opens the people directory', async function (this: OpenCMSWorld, actor: string) {
+  await this.send(actor, 'GET', '/api/users/directory');
+});
+
+When('{string} looks up the email {string}', async function (this: OpenCMSWorld, actor: string, email: string) {
+  await this.send(actor, 'GET', `/api/users/lookup?email=${encodeURIComponent(email)}`);
+});
+
+// A list of people (users, the directory), in order. Columns: name, and optionally
+// email, org role ("org admin" or "member") and active ("yes" or "no").
+Then('the response lists these people, in order:', function (this: OpenCMSWorld, table: DataTable) {
+  const body = this.lastResponse().body as { name: string; email: string; orgRole: string; isActive?: boolean }[];
+  assert.ok(Array.isArray(body), `Expected a list, got ${JSON.stringify(body)}`);
+  const rows = table.hashes();
+  const pick = (p: (typeof body)[number], row: Record<string, string>) => ({
+    name: p.name,
+    ...('email' in row && { email: p.email }),
+    ...('org role' in row && { orgRole: p.orgRole }),
+    ...('active' in row && { isActive: p.isActive }),
+  });
+  const expected = rows.map(row => ({
+    name: row.name,
+    ...('email' in row && { email: row.email }),
+    ...('org role' in row && { orgRole: orgRole(row['org role']!) }),
+    ...('active' in row && { isActive: /^yes$/i.test(row.active!.trim()) }),
+  }));
+  assert.deepStrictEqual(body.map((p, i) => pick(p, rows[i] ?? rows[0] ?? {})), expected);
+});
+
+Then('each person listed shows only their id, name, email and org role', function (this: OpenCMSWorld) {
+  const body = this.lastResponse().body as Record<string, unknown>[];
+  assert.ok(Array.isArray(body) && body.length > 0, JSON.stringify(body));
+  for (const person of body) assert.deepStrictEqual(Object.keys(person).sort(), ['email', 'id', 'name', 'orgRole']);
+});
+
+// ── Preferences ─────────────────────────────────────────────────────────────────────
+
+// JSON: some of colorScheme, entryView, entryPageSize.
+When('{string} changes their preferences to:', async function (this: OpenCMSWorld, actor: string, body: string) {
+  await this.send(actor, 'PATCH', '/api/account/preferences', this.json(body));
+});
+
+Given('{string} has changed their preferences to:', async function (this: OpenCMSWorld, actor: string, body: string) {
+  await this.must(actor, 'PATCH', '/api/account/preferences', this.json(body));
+});
+
+When('an anonymous visitor changes the preferences to:', async function (this: OpenCMSWorld, body: string) {
+  await this.send(null, 'PATCH', '/api/account/preferences', this.json(body));
+});
+
+// All of them, as the app reads them when it loads (GET /api/auth/me).
+Then('the preferences of {string} are:', async function (this: OpenCMSWorld, name: string, expected: string) {
+  const res = await this.must(name, 'GET', '/api/auth/me');
+  assert.deepStrictEqual(res.body.user.preferences, this.json(expected));
+});
+
+Then('the response shows no one\'s preferences', function (this: OpenCMSWorld) {
+  assert.doesNotMatch(JSON.stringify(this.lastResponse().body), /preferences|colorScheme/);
+});
+
+// ── Personal access tokens ──────────────────────────────────────────────────────────
+
+interface PersonalToken { id: string; token: string }
+
+function rememberToken(world: OpenCMSWorld, res: Response) {
+  if (res.status === 201) world.vars.set(`personal token:${res.body.name}`, { id: res.body.id, token: res.body.token } satisfies PersonalToken);
+}
+
+function personalToken(world: OpenCMSWorld, name: string): PersonalToken {
+  const t = world.vars.get(`personal token:${name}`) as PersonalToken | undefined;
+  if (!t) throw new Error(`No personal access token named "${name}" in this scenario`);
+  return t;
+}
+
+const bearer = (token: string) => ({ headers: { Authorization: `Bearer ${token}` } });
+
+When('{string} creates a personal access token named {string}', async function (this: OpenCMSWorld, actor: string, name: string) {
+  rememberToken(this, await this.send(actor, 'POST', '/api/account/tokens', { name }));
+});
+
+When('{string} creates a personal access token named {string} that expires in {int} days', async function (this: OpenCMSWorld, actor: string, name: string, days: number) {
+  rememberToken(this, await this.send(actor, 'POST', '/api/account/tokens', { name, expiresInDays: days }));
+});
+
+When('{string} creates a personal access token with:', async function (this: OpenCMSWorld, actor: string, body: string) {
+  rememberToken(this, await this.send(actor, 'POST', '/api/account/tokens', this.json(body)));
+});
+
+Given('{string} has a personal access token named {string}', async function (this: OpenCMSWorld, actor: string, name: string) {
+  rememberToken(this, await this.must(actor, 'POST', '/api/account/tokens', { name }));
+});
+
+// Straight into the database: one request each would be slow.
+Given('{string} already has {int} personal access tokens', async function (this: OpenCMSWorld, actor: string, count: number) {
+  const userId = this.user(actor)._id;
+  await collections().personalTokens.insertMany(Array.from({ length: count }, (_, i) => {
+    const { hash, display } = newPersonalToken();
+    return { _id: new ObjectId(), userId, name: `Script ${i + 1}`, hash, display, createdAt: new Date() };
+  }));
+});
+
+Given('the personal access token {string} has expired', async function (this: OpenCMSWorld, name: string) {
+  await collections().personalTokens.updateOne({ _id: new ObjectId(personalToken(this, name).id) }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
+});
+
+When('{string} lists their personal access tokens', async function (this: OpenCMSWorld, actor: string) {
+  await this.send(actor, 'GET', '/api/account/tokens');
+});
+
+When('{string} revokes the personal access token {string}', async function (this: OpenCMSWorld, actor: string, name: string) {
+  await this.send(actor, 'DELETE', `/api/account/tokens/${personalToken(this, name).id}`);
+});
+
+// A script calling the API with the token instead of a session.
+When('the token {string} is used to send {word} {string}', async function (this: OpenCMSWorld, name: string, method: Method, path: string) {
+  await this.send(null, method, path, undefined, bearer(personalToken(this, name).token));
+});
+
+When('the token {string} is used to send {word} {string} with:', async function (this: OpenCMSWorld, name: string, method: Method, path: string, body: string) {
+  await this.send(null, method, path, this.json(body), bearer(personalToken(this, name).token));
+});
+
+When('the token {string} is used to create a personal access token named {string}', async function (this: OpenCMSWorld, name: string, newName: string) {
+  await this.send(null, 'POST', '/api/account/tokens', { name: newName }, bearer(personalToken(this, name).token));
+});
+
+When('a script sends GET {string} with the bearer token {string}', async function (this: OpenCMSWorld, path: string, token: string) {
+  await this.send(null, 'GET', path, undefined, bearer(token));
+});
+
+Then('the new token is shown once, starting with {string}', function (this: OpenCMSWorld, prefix: string) {
+  const { token, display } = this.lastResponse().body as { token: string; display: string };
+  assert.ok(token.startsWith(prefix) && token.length > prefix.length + 30, `Unexpected token "${token}"`);
+  assert.equal(display, `${token.slice(0, 12)}…`);
+});
+
+Then('the token expires in {int} days', function (this: OpenCMSWorld, days: number) {
+  const { expiresAt, createdAt } = this.lastResponse().body as { expiresAt: string | null; createdAt: string };
+  assert.ok(expiresAt, 'The token has no expiry');
+  assert.equal(new Date(expiresAt).getTime() - new Date(createdAt).getTime(), days * 86_400_000);
+});
+
+Then('the token never expires', function (this: OpenCMSWorld) {
+  assert.equal(this.lastResponse().body.expiresAt, null);
+});
+
+// Columns: name, and optionally "last used" ("yes" or "no").
+Then('the personal access tokens listed are:', function (this: OpenCMSWorld, table: DataTable) {
+  const body = this.lastResponse().body as { name: string; lastUsedAt: string | null }[];
+  const rows = table.hashes();
+  assert.deepStrictEqual(
+    body.map((t, i) => ({ name: t.name, ...(rows[i] && 'last used' in rows[i] && { used: t.lastUsedAt !== null }) })),
+    rows.map(r => ({ name: r.name, ...('last used' in r && { used: /^yes$/i.test(r['last used']!.trim()) }) })),
+  );
+});
+
+Then('the list shows only the first characters of each token', function (this: OpenCMSWorld) {
+  const body = this.lastResponse().body as { display: string }[];
+  const text = JSON.stringify(body);
+  for (const [key, value] of this.vars) {
+    if (key.startsWith('personal token:')) assert.ok(!text.includes((value as PersonalToken).token), 'A token is listed in full');
+  }
+  for (const t of body) assert.match(t.display, /^gpat_.{7}…$/);
+});

@@ -1,0 +1,9 @@
+{
+  // Type-checking only. sharp's ESM types lack the namespace the server uses
+  // (sharp.Metadata), so tsc gets its CommonJS ones, as the server's own tsconfig does.
+  // Not in tsconfig.json: tsx applies `paths` at run time, and would load the types file.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": { "sharp": ["../node_modules/sharp/dist/index.d.cts"] }
+  }
+}

@@ -1,0 +1,161 @@
+import { ObjectId, type Db } from 'mongodb';
+import { BUILT_IN_SECTIONS, DEFAULT_ENVIRONMENTS, DEFAULT_LOCALE } from '@opencms/shared';
+import { collections } from './mongo';
+
+// Mongo has no schema migrations, but indexes (and later collection validators)
+// still need to be versioned. Append new migrations; never edit an applied one.
+// The container runs these on startup (dist/migrate.js) before the API starts.
+interface Migration {
+  id: string;
+  up(db: Db): Promise<void>;
+}
+
+const MIGRATIONS: Migration[] = [
+  {
+    id: '001-org-team-project-indexes',
+    async up(db) {
+      const c = collections(db);
+      await c.users.createIndex({ email: 1 }, { unique: true });
+      await c.teams.createIndex({ slug: 1 }, { unique: true });
+      await c.teamMembers.createIndex({ teamId: 1, userId: 1 }, { unique: true });
+      await c.teamMembers.createIndex({ userId: 1 });
+      await c.projects.createIndex({ teamId: 1, slug: 1 }, { unique: true });
+      // Project-scoped collections lead every index with projectId.
+      await c.projectMembers.createIndex({ projectId: 1, userId: 1 }, { unique: true });
+      await c.projectMembers.createIndex({ projectId: 1, role: 1 });
+      await c.projectMembers.createIndex({ userId: 1 });
+      await c.auditLog.createIndex({ projectId: 1, createdAt: -1 });
+      await c.auditLog.createIndex({ teamId: 1, createdAt: -1 });
+    },
+  },
+  {
+    id: '002-content-type-indexes',
+    async up(db) {
+      const c = collections(db);
+      await c.contentTypes.createIndex({ projectId: 1, uid: 1 }, { unique: true });
+      await c.globalFields.createIndex({ projectId: 1, uid: 1 }, { unique: true });
+      await c.contentTypeVersions.createIndex({ projectId: 1, contentTypeUid: 1, version: -1 }, { unique: true });
+    },
+  },
+  {
+    id: '003-entry-indexes',
+    async up(db) {
+      const c = collections(db);
+      await c.entries.createIndex({ projectId: 1, contentTypeUid: 1, updatedAt: -1 });
+      await c.entries.createIndex({ projectId: 1, updatedAt: -1 });
+      await c.entries.createIndex({ projectId: 1, workflowStage: 1, updatedAt: -1 });
+      await c.entryVersions.createIndex({ projectId: 1, entryId: 1, version: -1 }, { unique: true });
+    },
+  },
+  {
+    id: '004-documents',
+    async up(db) {
+      const c = collections(db);
+      await c.documentTemplates.createIndex({ projectId: 1, contentTypeUid: 1, name: 1 }, { unique: true });
+      await c.exports.createIndex({ projectId: 1, entryId: 1, createdAt: -1 });
+      await c.jobs.createIndex({ status: 1, runAt: 1 });
+    },
+  },
+  {
+    id: '005-delivery',
+    async up(db) {
+      const c = collections(db);
+      await c.environments.createIndex({ projectId: 1, uid: 1 }, { unique: true });
+      await c.publishedEntries.createIndex({ projectId: 1, environment: 1, entryId: 1 }, { unique: true });
+      await c.publishedEntries.createIndex({ projectId: 1, environment: 1, contentTypeUid: 1, publishedAt: -1 });
+      await c.publishedEntries.createIndex({ projectId: 1, entryId: 1 });
+      // Tokens are looked up by hash alone: the token is what identifies the project.
+      await c.deliveryTokens.createIndex({ hash: 1 }, { unique: true });
+      await c.deliveryTokens.createIndex({ projectId: 1, environment: 1 });
+      await c.webhooks.createIndex({ projectId: 1 });
+      await c.webhookDeliveries.createIndex({ projectId: 1, webhookId: 1, createdAt: -1 });
+      // Projects created before environments existed get the defaults.
+      const now = new Date();
+      for (const p of await c.projects.find({}, { projection: { _id: 1 } }).toArray()) {
+        for (const env of DEFAULT_ENVIRONMENTS) {
+          await c.environments.updateOne(
+            { projectId: p._id, uid: env.uid },
+            { $setOnInsert: { _id: new ObjectId(), projectId: p._id, uid: env.uid, name: env.name, createdAt: now } },
+            { upsert: true },
+          );
+        }
+      }
+    },
+  },
+  {
+    id: '006-assets',
+    async up(db) {
+      const c = collections(db);
+      await c.assets.createIndex({ projectId: 1, createdAt: -1 });
+      await c.assets.createIndex({ projectId: 1, kind: 1, createdAt: -1 });
+      await c.entries.createIndex({ projectId: 1, assetIds: 1 });
+      await c.publishedEntries.createIndex({ projectId: 1, assetIds: 1 });
+    },
+  },
+  {
+    id: '007-locales',
+    async up(db) {
+      // Every project starts with English as its (only, default) locale.
+      await collections(db).projects.updateMany(
+        { defaultLocale: { $exists: false } },
+        { $set: { locales: [DEFAULT_LOCALE], defaultLocale: DEFAULT_LOCALE.code } },
+      );
+    },
+  },
+  {
+    id: '008-team-library',
+    async up(db) {
+      await collections(db).teamBlueprints.createIndex({ teamId: 1, kind: 1, uid: 1 }, { unique: true });
+    },
+  },
+  {
+    id: '009-personal-tokens',
+    async up(db) {
+      const c = collections(db);
+      await c.personalTokens.createIndex({ hash: 1 }, { unique: true });
+      await c.personalTokens.createIndex({ userId: 1, createdAt: -1 });
+    },
+  },
+  {
+    id: '010-diagram-renders',
+    async up(db) {
+      await collections(db).diagramRenders.createIndex({ projectId: 1, hash: 1 }, { unique: true });
+    },
+  },
+  {
+    id: '011-team-sections',
+    async up(db) {
+      const c = collections(db);
+      await c.teamSections.createIndex({ teamId: 1, uid: 1 }, { unique: true });
+      // Existing teams get the sections new teams start with (services/sections.ts).
+      const now = new Date();
+      for (const team of await c.teams.find({}, { projection: { createdBy: 1 } }).toArray()) {
+        for (const [i, s] of BUILT_IN_SECTIONS.entries()) {
+          await c.teamSections.updateOne(
+            { teamId: team._id, uid: s.uid },
+            { $setOnInsert: { _id: new ObjectId(), ...s, version: 1, createdBy: team.createdBy, updatedBy: team.createdBy, createdAt: new Date(now.getTime() + i), updatedAt: now } },
+            { upsert: true },
+          );
+        }
+      }
+    },
+  },
+];
+
+// Not safe to run from two processes at once; the stack runs a single app container.
+export async function runMigrations(db: Db, log: (msg: string) => void = console.log): Promise<string[]> {
+  const { migrations } = collections(db);
+  const applied = new Set((await migrations.find().toArray()).map(m => m._id));
+  const ran: string[] = [];
+
+  for (const m of MIGRATIONS) {
+    if (applied.has(m.id)) continue;
+    log(`[migrate] applying ${m.id}`);
+    await m.up(db);
+    await migrations.insertOne({ _id: m.id, appliedAt: new Date() });
+    ran.push(m.id);
+  }
+
+  if (ran.length === 0) log('[migrate] up to date');
+  return ran;
+}

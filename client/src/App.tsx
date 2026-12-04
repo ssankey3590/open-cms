@@ -1,0 +1,52 @@
+import { lazy, Suspense } from 'react';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { AuthProvider } from './contexts/AuthProvider';
+import { ProtectedRoute } from './components/ProtectedRoute';
+import { ColorSchemeSync } from './components/ColorSchemeSync';
+import { RouteErrorBoundary } from './components/ErrorBoundary';
+import { LoginPage } from './pages/LoginPage';
+import { HomePage } from './pages/HomePage';
+import { TeamPage } from './pages/TeamPage';
+import { ProjectPage } from './pages/project/ProjectPage';
+import { UsersPage } from './pages/UsersPage';
+import { AccessTokensPage } from './pages/AccessTokensPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { SchemaBuilderPage, SectionBuilderPage } from './pages/schema/SchemaBuilderPage';
+import { EntryEditorPage } from './pages/entries/EntryEditorPage';
+import { TemplateEditorPage } from './pages/templates/TemplateEditorPage';
+import { Loading } from './components/ui';
+
+// The help site carries all the articles, so it loads only when opened.
+const HelpPage = lazy(() => import('./pages/help/HelpPage'));
+
+function App() {
+  return (
+    <BrowserRouter>
+      {/* A page that fails to render shows an error instead of a blank page. */}
+      <RouteErrorBoundary>
+      <AuthProvider>
+        <ColorSchemeSync />
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/" element={<ProtectedRoute><HomePage /></ProtectedRoute>} />
+          <Route path="/teams/:teamId" element={<ProtectedRoute><TeamPage /></ProtectedRoute>} />
+          <Route path="/teams/:teamId/sections/:uid" element={<ProtectedRoute><SectionBuilderPage /></ProtectedRoute>} />
+          <Route path="/projects/:projectId" element={<ProtectedRoute><ProjectPage /></ProtectedRoute>} />
+          <Route path="/projects/:projectId/content-types/:uid" element={<ProtectedRoute><SchemaBuilderPage kind="content-type" /></ProtectedRoute>} />
+          <Route path="/projects/:projectId/global-fields/:uid" element={<ProtectedRoute><SchemaBuilderPage kind="global-field" /></ProtectedRoute>} />
+          <Route path="/projects/:projectId/entries/:entryId" element={<ProtectedRoute><EntryEditorPage /></ProtectedRoute>} />
+          <Route path="/projects/:projectId/templates/:templateId" element={<ProtectedRoute><TemplateEditorPage /></ProtectedRoute>} />
+          <Route path="/account/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
+          <Route path="/account/tokens" element={<ProtectedRoute><AccessTokensPage /></ProtectedRoute>} />
+          <Route path="/admin/users" element={<ProtectedRoute requireOrgAdmin><UsersPage /></ProtectedRoute>} />
+          {/* No sign-in needed: it's how-to help, and it opens in its own tab. */}
+          <Route path="/help/*" element={<Suspense fallback={<Loading />}><HelpPage /></Suspense>} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </AuthProvider>
+      </RouteErrorBoundary>
+    </BrowserRouter>
+  );
+}
+
+export default App;

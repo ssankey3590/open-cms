@@ -1,0 +1,37 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import type { UserPreferences } from '@opencms/shared';
+import { AuthContext, type User } from './AuthContext';
+import { api } from '../utils/api';
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    api<{ user: User }>('/auth/me')
+      .then(data => setUser(data.user))
+      .catch(() => setUser(null))
+      .finally(() => setLoading(false));
+  }, []);
+
+  async function login(email: string, password: string) {
+    const { user } = await api<{ user: User }>('/auth/login', 'POST', { email, password });
+    setUser(user);
+  }
+
+  async function logout() {
+    await api('/auth/logout', 'POST');
+    setUser(null);
+  }
+
+  async function savePreferences(changes: Partial<UserPreferences>) {
+    const preferences = await api<UserPreferences>('/account/preferences', 'PATCH', changes);
+    setUser(u => u && { ...u, preferences });
+  }
+
+  return (
+    <AuthContext.Provider value={{ user, loading, login, logout, savePreferences }}>
+      {children}
+    </AuthContext.Provider>
+  );
+}

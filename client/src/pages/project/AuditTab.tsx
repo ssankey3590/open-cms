@@ -1,0 +1,97 @@
+import { OUTPUT_FORMAT_LABELS, ROLE_LABELS, STAGE_LABELS, isProjectRole, type OutputFormat, type WorkflowStage } from '@opencms/shared';
+import List from '@mui/material/List';
+import ListItem from '@mui/material/ListItem';
+import Typography from '@mui/material/Typography';
+import { Card, ErrorText, Loading, Muted } from '../../components/ui';
+import type { AuditEntry } from '../../types/api';
+import { useApi } from '../../utils/useApi';
+
+const entry = (d: Record<string, unknown>) => `entry "${d.title || 'Untitled'}"`;
+
+function describe(e: AuditEntry): string {
+  const d = e.details;
+  // A custom role's key isn't for people: its name was recorded with the event.
+  const role = (v: unknown, name?: unknown) => (isProjectRole(v) ? ROLE_LABELS[v] : typeof name === 'string' ? `"${name}"` : String(v));
+  switch (e.action) {
+    case 'project.created': return 'created the project';
+    case 'project.updated': return 'updated project settings';
+    case 'member.added': return `added a member as ${role(d.role, d.roleName)}`;
+    case 'member.role_changed': return `changed a member's role from ${role(d.from, d.fromName)} to ${role(d.to, d.toName)}`;
+    case 'member.removed': return 'removed a member';
+    case 'member.left': return 'left the project';
+    case 'role.permissions_changed': {
+      const target = e.target ? role(e.target.id, d.name) : 'a role';
+      if (d.resetToDefaults) return `reset ${target} permissions to defaults`;
+      const parts = [
+        ...((d.granted as string[]) ?? []).map(p => `+${p}`),
+        ...((d.revoked as string[]) ?? []).map(p => `−${p}`),
+        ...('contentTypes' in d ? [d.contentTypes ? `entries of ${(d.contentTypes as string[]).join(', ')} only` : 'entries of all content types'] : []),
+      ];
+      return `changed ${target} permissions (${parts.join(', ')})`;
+    }
+    case 'role.created': return `created the role "${d.name}" (starting from ${d.from})`;
+    case 'role.renamed': return `renamed the role "${d.from}" to "${d.to}"`;
+    case 'role.deleted': return `deleted the role "${d.name}"`;
+    case 'content_type.created': return `created content type "${e.target?.id}"`;
+    case 'content_type.updated': return `changed content type "${e.target?.id}" (version ${d.version})`;
+    case 'content_type.deleted': return `deleted content type "${e.target?.id}"`;
+    case 'global_field.created': return `created global field "${e.target?.id}"`;
+    case 'global_field.updated': return `changed global field "${e.target?.id}"`;
+    case 'global_field.deleted': return `deleted global field "${e.target?.id}"`;
+    case 'entry.created': return `created ${entry(d)}`;
+    case 'entry.deleted': return `deleted ${entry(d)}`;
+    case 'entry.restored': return `restored ${entry(d)} to version ${d.version}`;
+    case 'entry.workflow_changed': {
+      const from = d.from as WorkflowStage;
+      const to = d.to as WorkflowStage;
+      const comment = d.comment ? ` (“${d.comment}”)` : '';
+      if (d.byEdit) return `edited approved ${entry(d)}, returning it to draft`;
+      if (to === 'in_review') return `submitted ${entry(d)} for review${comment}`;
+      if (to === 'approved') return `approved ${entry(d)}${comment}`;
+      return `moved ${entry(d)} from ${STAGE_LABELS[from] ?? from} back to draft${comment}`;
+    }
+    case 'entry.exported': return `exported ${entry(d)} as ${OUTPUT_FORMAT_LABELS[d.format as OutputFormat] ?? 'PDF'} with "${d.template}"`;
+    case 'template.created': return `created document template "${d.name}"`;
+    case 'template.updated': return `changed document template "${d.name}"`;
+    case 'template.deleted': return `deleted document template "${d.name}"`;
+    case 'blueprint.installed': return `added "${d.title}" from ${d.blueprint === 'boss' ? 'the built-in blueprints' : 'the team library'}`;
+    case 'library.saved': return `saved "${d.title}" to the team library (version ${d.version})`;
+    case 'entry.published': return `published ${entry(d)} (version ${d.version}) to ${(d.environments as string[]).join(', ')}`;
+    case 'entry.unpublished': return `unpublished ${entry(d)} from ${(d.environments as string[]).join(', ')}`;
+    case 'environment.created': return `added the ${d.name} environment`;
+    case 'environment.deleted': return `deleted the ${d.name} environment`;
+    case 'token.created': return `created delivery token "${d.name}" for ${d.environment}`;
+    case 'token.revoked': return `revoked delivery token "${d.name}"`;
+    case 'webhook.created': return `added webhook "${d.name}"`;
+    case 'webhook.updated': return `changed webhook "${d.name}"`;
+    case 'webhook.deleted': return `deleted webhook "${d.name}"`;
+    case 'webhook.secret_rotated': return `rotated the secret of webhook "${d.name}"`;
+    case 'asset.uploaded': return `uploaded "${d.filename}"`;
+    case 'asset.replaced': return `replaced a file with "${d.filename}"`;
+    case 'asset.deleted': return `deleted "${d.filename}"`;
+    default: return e.action;
+  }
+}
+
+export function AuditTab({ projectId }: { projectId: string }) {
+  const audit = useApi<AuditEntry[]>(`/projects/${projectId}/audit?limit=100`);
+
+  return (
+    <Card title="Audit log">
+      {audit.loading && <Loading />}
+      <ErrorText>{audit.error}</ErrorText>
+      {audit.data?.length === 0 && <Muted>No activity yet.</Muted>}
+      <List disablePadding>
+        {audit.data?.map(e => (
+          <ListItem key={e.id} divider disableGutters sx={{ justifyContent: 'space-between', gap: 2, alignItems: 'baseline' }}>
+            <Typography variant="body2">
+              <Typography component="span" variant="body2" sx={{ fontWeight: 500 }}>{e.actor?.name ?? 'Unknown user'}</Typography>{' '}
+              <Typography component="span" variant="body2" color="text.secondary">{describe(e)}</Typography>
+            </Typography>
+            <Typography component="time" variant="body2" color="text.disabled" sx={{ whiteSpace: 'nowrap' }} dateTime={e.createdAt}>{new Date(e.createdAt).toLocaleString()}</Typography>
+          </ListItem>
+        ))}
+      </List>
+    </Card>
+  );
+}
