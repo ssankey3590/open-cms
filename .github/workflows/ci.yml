@@ -1,0 +1,184 @@
+# OpenCMS pipeline.
+#   checks  — lint, typecheck, unit/API tests, BDD features, browser (e2e) tests, npm audit (advisory)
+#   package — build the app image; push it to GitHub Container Registry on the default branch
+#             and on version tags (vX.Y.Z)
+# Code scanning and secret detection: security.yml. Scheduled draw.io updates: drawio-update.yml.
+# Job logic lives in .build/*.sh so every step can be run locally too (see README "CI/CD").
+name: CI
+
+# One run per change: pull requests, the default branch, and version tags.
+# (Plain pushes to other branches don't run — open a pull request to get checks.)
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # Chromium isn't needed for checks (the image installs it via apt).
+  PUPPETEER_SKIP_DOWNLOAD: "true"
+
+# The check jobs run in the node image — keep `container:` in sync with NODE_IMAGE in the
+# Dockerfile. Each installs dependencies from the lockfile (.github/actions/node-setup) and
+# runs one .build script. Only `audit` is advisory — the rest must pass for `package` to run.
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    container: node:22-bookworm-slim
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/node-setup
+      - run: sh .build/lint.sh
+
+  typecheck:
+    runs-on: ubuntu-latest
+    container: node:22-bookworm-slim
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/node-setup
+      - run: sh .build/typecheck.sh
+
+  test:
+    runs-on: ubuntu-latest
+    container: node:22-bookworm-slim
+    steps:
+      - uses: actions/checkout@v7
+      # mongod needs libcurl (and OpenSSL 3, which it pulls in); the slim image has neither.
+      - uses: ./.github/actions/node-setup
+        with:
+          apt-packages: libcurl4 ca-certificates
+      - run: sh .build/test.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-junit
+          path: |
+            packages/shared/junit.xml
+            client/junit.xml
+            server/junit.xml
+          retention-days: 30
+
+  # Behavior specifications: the Gherkin features in bdd/ (Cucumber.js) against the API and
+  # shared code, with an in-memory MongoDB. The Claude tools' features run the skills'
+  # Python scripts.
+  bdd:
+    runs-on: ubuntu-latest
+    container: node:22-bookworm-slim
+    steps:
+      - uses: actions/checkout@v7
+      # libcurl for mongod; Python for the Claude skills' scripts (skills/).
+      - uses: ./.github/actions/node-setup
+        with:
+          apt-packages: libcurl4 ca-certificates python3
+      - run: sh .build/bdd.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: bdd-reports
+          path: |
+            bdd/reports/
+            bdd/junit.xml
+          retention-days: 30
+
+  # draw.io's webapp for the browser tests' diagram fields, copied out of the image the
+  # Dockerfile pins (ARG DRAWIO_IMAGE), without the Java servlet parts.
+  drawio-files:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Copy draw.io out of the pinned image
+        run: |
+          image=$(sed -n 's/^ARG DRAWIO_IMAGE=//p' Dockerfile)
+          [ -n "$image" ] || { echo "The Dockerfile has no ARG DRAWIO_IMAGE." >&2; exit 1; }
+          id=$(docker create "$image")
+          mkdir drawio
+          docker cp "$id:/usr/local/tomcat/webapps/draw/." drawio/
+          docker rm "$id" > /dev/null
+          rm -rf drawio/WEB-INF drawio/META-INF
+      - uses: actions/upload-artifact@v7
+        with:
+          name: drawio
+          path: drawio/
+          include-hidden-files: true
+          retention-days: 1
+
+  # Browser tests: the built client and the API (from source) against an in-memory
+  # MongoDB, driven by Puppeteer's headless Chrome. Slower than `test` (a few
+  # minutes), so it runs alongside it.
+  e2e:
+    needs: drawio-files
+    runs-on: ubuntu-latest
+    container: node:22-bookworm-slim
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: drawio
+          path: drawio
+      # libcurl for mongod; fonts so pages and PDFs render text as on a desktop; Python with
+      # python-docx and pypdf for the Claude skills' scripts (skills/), which the tests run.
+      - uses: ./.github/actions/node-setup
+        with:
+          apt-packages: libcurl4 ca-certificates fonts-liberation python3 python3-docx python3-pypdf
+      # The headless Chrome build this Puppeteer version is pinned to, plus the system
+      # libraries it needs (the download is skipped when it's already in the cache).
+      - run: npm exec --workspace=e2e -- puppeteer browsers install chrome-headless-shell --install-deps
+      - run: DRAWIO_DIR="$GITHUB_WORKSPACE/drawio" sh .build/e2e.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: e2e-results
+          path: |
+            e2e/artifacts/
+            e2e/junit.xml
+          retention-days: 30
+
+  # Reports known-vulnerable dependencies without failing the run — some current
+  # findings need breaking upgrades (`npm audit fix --force`). Tighten to a hard
+  # failure once those are cleared.
+  audit:
+    runs-on: ubuntu-latest
+    container: node:22-bookworm-slim
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm audit --audit-level=high
+
+  # Builds the app image on every run (so pull requests prove the Dockerfile still
+  # builds) and pushes it only from the default branch and version tags.
+  package:
+    needs: [lint, typecheck, test, bdd, e2e]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PUSH: ${{ github.event_name == 'push' }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    # APP_VERSION and IMAGE_TAG for a future deploy job (`needs: package`).
+    outputs:
+      app_version: ${{ steps.package.outputs.APP_VERSION }}
+      image_tag: ${{ steps.package.outputs.IMAGE_TAG }}
+    steps:
+      # Full history + tags, needed for `git describe` in .build/package.sh.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: docker/login-action@v4
+        if: env.PUSH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: package
+        run: |
+          export REGISTRY_IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          sh .build/package.sh
+          cat build.env >> "$GITHUB_OUTPUT"

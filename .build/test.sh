@@ -2,10 +2,9 @@
 # Unit/API tests for shared, client and server (Vitest). Run from the repo root
 # after `npm ci`. The server tests start an in-memory MongoDB replica set
 # (mongodb-memory-server), which downloads a mongod binary on first run and
-# needs libcurl at runtime (see the `test` job in .gitlab/ci/test.gitlab-ci.yml).
+# needs libcurl at runtime (see the `test` job in .github/workflows/ci.yml).
 #
-# In CI, also writes JUnit reports (*/junit.xml) so results show up in the
-# merge request's test report.
+# In CI, also writes JUnit reports (*/junit.xml), kept as the run's artifacts.
 set -eu
 
 if [ -n "${CI:-}" ]; then

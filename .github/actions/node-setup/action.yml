@@ -1,0 +1,33 @@
+# Shared setup for the check jobs, which run in the node container (see ci.yml): Debian
+# packages, then `npm ci` from the lockfile. npm's cache, mongodb-memory-server's mongod
+# binary and Puppeteer's browser are cached per job, keyed by package-lock.json.
+name: Node setup
+description: Installs system packages and npm dependencies, with caches.
+inputs:
+  apt-packages:
+    description: Debian packages to install first (space-separated).
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Install system packages
+      if: inputs.apt-packages != ''
+      shell: sh
+      run: apt-get update -qq && apt-get install -y -qq --no-install-recommends ${{ inputs.apt-packages }} > /dev/null
+    - name: Locate caches
+      shell: sh
+      run: |
+        echo "MONGOMS_DOWNLOAD_DIR=$HOME/.cache/mongodb-binaries" >> "$GITHUB_ENV"
+        echo "PUPPETEER_CACHE_DIR=$HOME/.cache/puppeteer" >> "$GITHUB_ENV"
+    - uses: actions/cache@v6
+      with:
+        path: |
+          ~/.npm
+          ~/.cache/mongodb-binaries
+          ~/.cache/puppeteer
+        key: ${{ github.job }}-${{ hashFiles('package-lock.json') }}
+        restore-keys: ${{ github.job }}-
+    - name: npm ci
+      shell: sh
+      run: npm ci --prefer-offline --no-audit --no-fund

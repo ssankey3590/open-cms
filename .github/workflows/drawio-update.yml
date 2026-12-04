@@ -1,0 +1,32 @@
+# Keeps draw.io current while it stays pinned: every week (or on demand, "Run workflow"),
+# when jgraph has published a newer jgraph/drawio release, this opens a pull request moving
+# the Dockerfile's DRAWIO_IMAGE to it, pinned by digest. That pull request's CI runs the e2e
+# tests with the new draw.io (they draw and render diagrams), so a release that breaks the
+# editor or the PNG renderer fails there instead of reaching an image.
+# Setup (the DRAWIO_UPDATE_TOKEN secret): README "Keeping draw.io up to date".
+name: draw.io update
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: drawio-update
+
+permissions:
+  contents: read
+
+jobs:
+  drawio-update:
+    runs-on: ubuntu-latest
+    steps:
+      # Pushes and opens the pull request with DRAWIO_UPDATE_TOKEN, not GITHUB_TOKEN: pull
+      # requests opened with GITHUB_TOKEN don't trigger CI.
+      - uses: actions/checkout@v7
+        with:
+          token: ${{ secrets.DRAWIO_UPDATE_TOKEN || github.token }}
+      # curl, jq, docker (buildx, for the digest), git and gh come with the runner.
+      - run: sh .build/drawio-update.sh --pull-request
+        env:
+          GH_TOKEN: ${{ secrets.DRAWIO_UPDATE_TOKEN }}
