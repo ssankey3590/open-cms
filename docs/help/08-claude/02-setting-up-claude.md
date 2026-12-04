@@ -10,7 +10,7 @@ with the containers).
 In a terminal (WSL on Windows), from the repository folder:
 
 ```bash
-python3 skills/opencms-cms/scripts/opencms.py configure --url http://localhost:3001 --token gpat_...
+python3 skills/opencms/scripts/opencms.py configure --url http://localhost:3001 --token gpat_...
 ```
 
 This checks the token and saves it, readable only by you.
@@ -21,7 +21,7 @@ Link the skills into Claude Code's skills folder:
 
 ```bash
 mkdir -p ~/.claude/skills
-for s in opencms-cms opencms-document-import opencms-word-export; do ln -s "$PWD/skills/$s" ~/.claude/skills/$s; done
+for s in opencms opencms-document-import opencms-word-export; do ln -s "$PWD/skills/$s" ~/.claude/skills/$s; done
 ```
 
 ## Claude Desktop
@@ -33,9 +33,9 @@ Edit Config** and add:
 ```json
 {
   "mcpServers": {
-    "opencms-cms": {
+    "opencms": {
       "command": "wsl.exe",
-      "args": ["python3", "/home/<you>/<repopath>/opencms-cms/skills/mcp/opencms_mcp.py"]
+      "args": ["python3", "/home/<you>/<repopath>/opencms/skills/mcp/opencms_mcp.py"]
     }
   }
 }

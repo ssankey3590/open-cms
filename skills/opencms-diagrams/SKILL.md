@@ -8,9 +8,9 @@ description: Draw flowcharts and other diagrams (process flows, decision trees, 
 OpenCMS has a **Diagram (draw.io)** field type. Its value is a draw.io diagram (the XML a
 `.drawio` file holds); the server draws it with draw.io itself, documents print the picture, and
 editors can open it in the draw.io editor built into the app. This skill writes that XML from what
-a document says and puts it in the field. Uses the **opencms-cms** skill's `opencms.py` (install both
+a document says and puts it in the field. Uses the **opencms** skill's `opencms.py` (install both
 skills together, or use the packaged copy in `scripts/`; set up the token there first). Below, `G`
-stands for `python3 ../opencms-cms/scripts/opencms.py` (or `python3 scripts/opencms.py` where this
+stands for `python3 ../opencms/scripts/opencms.py` (or `python3 scripts/opencms.py` where this
 skill was packaged with its own copy). With the MCP server, the tools `opencms_render_diagram`,
 `opencms_import_diagram` and `opencms_export_diagram` do the same as the commands.
 

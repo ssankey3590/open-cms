@@ -4,9 +4,9 @@
 
 ARG NODE_IMAGE=docker.io/library/node:22-bookworm-slim
 # draw.io, for diagram fields: its webapp is copied out of jgraph's image (Apache 2.0),
-# pinned by digest. The same as DRAWIO_IMAGE in .gitlab-ci.yml (lint checks), and what
-# scripts/drawio.sh copies for host-based dev. .build/drawio-update.sh moves both to a
-# new release; a scheduled CI job runs it and opens a merge request.
+# pinned by digest. The only pin: CI's e2e job (drawio-files) and scripts/drawio.sh (for
+# host-based dev) read it from here. .build/drawio-update.sh moves it to a new release; a
+# scheduled workflow (.github/workflows/drawio-update.yml) runs it and opens a pull request.
 ARG DRAWIO_IMAGE=docker.io/jgraph/drawio:32.6.9@sha256:77bf6d04657320efc972575327461b5e3acc04a123182faf907f13fc7d75200b
 
 # ── draw.io's webapp, without the Java servlet parts (WEB-INF, META-INF) ─────
@@ -79,7 +79,7 @@ RUN sed -i 's/\r$//' /usr/local/bin/opencms-entrypoint.sh \
 ARG APP_VERSION=dev
 ARG GIT_SHA=unknown
 ENV APP_VERSION=${APP_VERSION}
-LABEL org.opencontainers.image.title="opencms-cms" \
+LABEL org.opencontainers.image.title="opencms" \
       org.opencontainers.image.version="${APP_VERSION}" \
       org.opencontainers.image.revision="${GIT_SHA}"
 

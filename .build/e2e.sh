@@ -3,7 +3,7 @@
 # driven by Puppeteer's headless Chrome. Run from the repo root after `npm ci`
 # and, once, `npx puppeteer browsers install chrome-headless-shell` (in CI with
 # --install-deps, which also installs Chrome's system libraries; see the `e2e`
-# job in .gitlab/ci/test.gitlab-ci.yml). Like the unit tests, the server side
+# job in .github/workflows/ci.yml). Like the unit tests, the server side
 # needs libcurl for mongod.
 #
 # In CI, also writes a JUnit report (e2e/junit.xml). Failing tests leave a

@@ -4,7 +4,7 @@
   python3 export_word.py "<project>" --content-type press_release --out ./exports/
   python3 export_word.py "<project>" --entry <id> [--entry <id> …] --out ./exports/ --template "Brochure"
 
-Uses opencms.py from the opencms-cms skill (installed next to this one).
+Uses opencms.py from the opencms skill (installed next to this one).
 """
 from __future__ import annotations
 
@@ -14,14 +14,14 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve()
-for candidate in (HERE.parents[2] / "opencms-cms" / "scripts", HERE.parents[1] / "scripts"):
+for candidate in (HERE.parents[2] / "opencms" / "scripts", HERE.parents[1] / "scripts"):
     if (candidate / "opencms.py").is_file():
         sys.path.insert(0, str(candidate))
         break
 try:
     from opencms import OpenCMS, OpenCMSError
 except ImportError:
-    sys.exit("opencms.py not found: install the opencms-cms skill next to this one.")
+    sys.exit("opencms.py not found: install the opencms skill next to this one.")
 
 
 def main() -> int:

@@ -54,7 +54,7 @@ and restart it:
 ```json
 {
   "mcpServers": {
-    "opencms-cms": {
+    "opencms": {
       "command": "wsl.exe",
       "args": ["python3", "/home/<you>/<repopath>/opencms/skills/mcp/opencms_mcp.py"]
     }

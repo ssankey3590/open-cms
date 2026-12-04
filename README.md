@@ -334,7 +334,7 @@ limits (the servers have no daemon-wide log limit), and `no-new-privileges`.
 
 ## Server Deployment
 
-> **Draft.** This will change once the GitLab pipeline and nginx site config are in
+> **Draft.** This will change once the CI pipeline and nginx site config are in
 > place. The servers run Docker too, follow the conventions in the
 > `staging-server` repo (phase 12, Blik360), and never use `compose.dev.yaml`,
 > `server/.env` or the dev seed accounts.
@@ -365,59 +365,59 @@ only `/` and `/api/`.
 
 ## CI/CD
 
-The GitLab pipeline ([.gitlab-ci.yml](.gitlab-ci.yml), jobs in [.gitlab/ci/](.gitlab/ci/))
-runs on merge requests, the default branch and version tags. Each job just runs a script
-in [.build/](.build/), so you can run the same check locally before pushing.
+GitHub Actions ([.github/workflows/](.github/workflows/)) runs the pipeline on pull requests,
+the default branch and version tags. Each job just runs a script in [.build/](.build/), so you
+can run the same check locally before pushing.
 
-| Stage | Job                    | What it does                                                                           | Run it locally           | Blocks the build? |
-|-------|------------------------|----------------------------------------------------------------------------------------|--------------------------|-------------------|
-| test  | `lint`                 | ESLint, shared + client + server + e2e + bdd                                           | `sh .build/lint.sh`      | Yes               |
-| test  | `typecheck`            | `tsc` for shared + client + server + e2e + bdd                                         | `sh .build/typecheck.sh` | Yes               |
-| test  | `test`                 | Vitest, shared + client + server (server tests start an in-memory MongoDB replica set) | `sh .build/test.sh`      | Yes               |
-| test  | `bdd`                  | Gherkin features (Cucumber.js) against the API and shared code, in-memory MongoDB      | `sh .build/bdd.sh`       | Yes               |
-| test  | `e2e`                  | Browser tests: built client + API in headless Chrome (failure screenshots kept)        | `sh .build/e2e.sh`       | Yes               |
-| test  | `audit`                | `npm audit --audit-level=high`                                                         | `npm audit`              | No (advisory)     |
-| test  | `drawio-update`        | Scheduled only: opens a merge request when there's a newer draw.io (below)             | `sh .build/drawio-update.sh` | —             |
-| test  | SAST, secret detection | GitLab security templates                                                              | —                        | No (report only)  |
-| build | `package`              | Builds the image; pushes it on the default branch and `v*` tags                        | `sh .build/package.sh`   | —                 |
+| Workflow | Job                | What it does                                                                           | Run it locally           | Blocks the build? |
+|----------|--------------------|----------------------------------------------------------------------------------------|--------------------------|-------------------|
+| CI       | `lint`             | ESLint, shared + client + server + e2e + bdd                                           | `sh .build/lint.sh`      | Yes               |
+| CI       | `typecheck`        | `tsc` for shared + client + server + e2e + bdd                                         | `sh .build/typecheck.sh` | Yes               |
+| CI       | `test`             | Vitest, shared + client + server (server tests start an in-memory MongoDB replica set) | `sh .build/test.sh`      | Yes               |
+| CI       | `bdd`              | Gherkin features (Cucumber.js) against the API and shared code, in-memory MongoDB      | `sh .build/bdd.sh`       | Yes               |
+| CI       | `e2e`              | Browser tests: built client + API in headless Chrome (failure screenshots kept)        | `sh .build/e2e.sh`       | Yes               |
+| CI       | `audit`            | `npm audit --audit-level=high`                                                         | `npm audit`              | No (advisory)     |
+| CI       | `package`          | Builds the image; pushes it on the default branch and `v*` tags                        | `sh .build/package.sh`   | —                 |
+| Security | `codeql`           | CodeQL code scanning (JavaScript/TypeScript, Python, workflows), in the Security tab    | —                        | No (report only)  |
+| Security | `secret-detection` | gitleaks over the git history                                                          | —                        | No (report only)  |
+| draw.io update | `drawio-update` | Weekly: opens a pull request when there's a newer draw.io (below)                  | `sh .build/drawio-update.sh` | —             |
 
-The `e2e` job installs the headless Chrome build Puppeteer is pinned to, with its system
-libraries (`puppeteer browsers install chrome-headless-shell --install-deps`), and caches it
-with npm's cache and the MongoDB binary. Chrome runs without its sandbox there, because CI
-containers run as root.
+The check jobs run in the `node:22-bookworm-slim` container (the Dockerfile's `NODE_IMAGE`;
+keep the two in sync) and share their setup in [.github/actions/node-setup](.github/actions/node-setup/action.yml),
+which caches npm's cache, the MongoDB binary and Puppeteer's Chrome per job. The `e2e` job
+installs the headless Chrome build Puppeteer is pinned to, with its system libraries
+(`puppeteer browsers install chrome-headless-shell --install-deps`). Chrome runs without its
+sandbox there, because the container runs as root. JUnit reports, the BDD HTML report and
+e2e failure screenshots are kept as the run's artifacts.
 
-Merge requests build the image without pushing it, which proves the Dockerfile still works.
-Only the default branch and version tags push, to the project's GitLab container registry
-(`$CI_REGISTRY_IMAGE`, currently `registry.staging.opencmstech.dev/stewart.sankey/opencms-cms`). The rules use
-`$CI_DEFAULT_BRANCH`, so moving from `master` to `main` only needs the default branch
-changed in GitLab settings. Other environments get their image by running this same
-pipeline in their own GitLab.
+Pull requests build the image without pushing it, which proves the Dockerfile still works.
+Only the default branch and version tags push, to the repository's GitHub Container Registry
+package (`ghcr.io/<owner>/<repo>`, lowercased), with the workflow's `GITHUB_TOKEN`. The default
+branch is `main` in the workflow's `push` trigger; change it there if the default branch moves.
+Other environments get their image by running the same workflows in their own repository.
 
 `.build/package.sh` uses `docker`. Locally it only
-builds (tagged `localhost/opencms:<sha>`). It pushes only when `PUSH=true`.
+builds (tagged `localhost/genova:<sha>`). It pushes only when `PUSH=true`.
 
 ### Keeping draw.io up to date
 
 draw.io (the diagram editor and renderer) comes from the `jgraph/drawio` image, pinned by
-digest in `DRAWIO_IMAGE`: the Dockerfile's for the app image and dev (`npm run drawio`), and
-`.gitlab-ci.yml`'s for the e2e job. The two must match (`lint` checks). Builds never pull
-an unpinned `latest`, so the same commit always builds the same draw.io, and a new release
-is tested before it's used.
+digest in the Dockerfile's `DRAWIO_IMAGE`: the app image, dev (`npm run drawio`) and CI's e2e
+job (`drawio-files`) all use that one pin. Builds never pull an unpinned `latest`, so the same
+commit always builds the same draw.io, and a new release is tested before it's used.
 
-New releases arrive as merge requests: a scheduled pipeline runs only the `drawio-update`
-job, which looks up jgraph's newest release on Docker Hub and, when it's newer than the pin,
-pushes `chore/drawio-<version>` with both pins moved to it and opens a merge request. That
-merge request's pipeline runs the e2e tests (which draw and render diagrams) and builds the
-image with the new draw.io. Merge it when it passes; then everyone runs `npm run drawio`.
-Each version is proposed once: delete its branch to have it proposed again.
+New releases arrive as pull requests: the `draw.io update` workflow runs every Monday (and on
+demand from the Actions tab, "Run workflow"). It looks up jgraph's newest release on Docker Hub
+and, when it's newer than the pin, pushes `chore/drawio-<version>` with the pin moved to it and
+opens a pull request. That pull request's CI runs the e2e tests (which draw and render
+diagrams) and builds the image with the new draw.io. Merge it when it passes; then everyone
+runs `npm run drawio`. Each version is proposed once: delete its branch to have it proposed
+again (turn on Settings → General → "Automatically delete head branches" to clean up merged ones).
 
-Setup, once per GitLab project:
-
-1. **Token**: Settings → Access tokens → add a project access token, role *Developer*, scope
-   `write_repository`. Add it under Settings → CI/CD → Variables as `DRAWIO_UPDATE_TOKEN`
-   (masked, protected).
-2. **Schedule**: Build → Pipeline schedules → new schedule on the default branch (weekly,
-   say), with the variable `DRAWIO_UPDATE` = `true`. "Run" on the schedule's row tries it at once.
+Setup, once per repository: create a fine-grained personal access token (or a GitHub App
+token) for this repository with **Contents** and **Pull requests** read and write, and add it
+under Settings → Secrets and variables → Actions as `DRAWIO_UPDATE_TOKEN`. The workflow's own
+`GITHUB_TOKEN` isn't enough: pull requests it opens don't trigger CI.
 
 To move the pin by hand: `sh .build/drawio-update.sh` (newest release) or
 `sh .build/drawio-update.sh 32.7.1` (that version), then `npm run drawio`. It needs `curl`,
@@ -430,13 +430,13 @@ Releases use [Semantic Versioning](https://semver.org/) git tags: `vMAJOR.MINOR.
 | Pipeline | `APP_VERSION` (in the image, shown by `/api/health`) | Image tags pushed |
 |---|---|---|
 | Tag `v1.4.2` | `1.4.2` | `1.4.2`, `1.4`, `<sha>` |
-| Default branch | `git describe`, e.g. `1.4.2-3-gabc1234` (3 commits after v1.4.2) | `<sha>`, `master` (default branch name), `latest` |
-| Merge request | same as default branch | nothing (build only) |
+| Default branch | `git describe`, e.g. `1.4.2-3-gabc1234` (3 commits after v1.4.2) | `<sha>`, `main` (default branch name), `latest` |
+| Pull request | same as default branch | nothing (build only) |
 
 To cut a release from the default branch:
 
 ```bash
-git checkout master && git pull
+git checkout main && git pull
 git tag -a v1.4.2 -m "Release 1.4.2"
 git push origin v1.4.2
 ```
@@ -452,7 +452,7 @@ never `latest`, so you always know what's running. Check a server with
 ## Project Structure
 
 ```
-opencms-cms/
+opencms/
 ├── packages/shared/         # @opencms/shared: permission catalog + default roles, org/team roles,
 │                            # helpers used by both client and server
 ├── client/                  # React frontend (Vite)
@@ -482,7 +482,7 @@ opencms-cms/
 ├── docs/help/               # Help articles (Markdown), shown at /help in the app
 ├── skills/                  # Claude skills and the MCP server (Python); see skills/README.md
 ├── .build/                  # CI job scripts: lint, typecheck, test, package (image), drawio-update
-├── .gitlab/ci/              # GitLab CI job definitions (included by .gitlab-ci.yml)
+├── .github/workflows/       # GitHub Actions: ci.yml, security.yml, drawio-update.yml
 ├── scripts/                 # startup.sh, init-secrets.sh, init-garage.sh, drawio.sh
 ├── docker/                  # Image entrypoint (loads *_FILE secrets)
 ├── secrets/                 # Docker secret files (git-ignored)
@@ -516,7 +516,7 @@ For host-based dev these live in `server/.env`. In the container, the non-secret
 | `WEBHOOK_ALLOW_PRIVATE_URLS` | Optional. Allow webhooks to private/local addresses. **Local development only** | `true` |
 | `ASSET_URL_SECRET` | Optional. Signs public asset URLs; derived from `JWT_SECRET` when not set (changing either changes every asset URL) | Long random string |
 | `STORAGE_DIR` | Optional. Folder for exported files when Garage isn't configured. Defaults to a folder in the system temp dir | `./.data/files` |
-| `DRAWIO_DIR` | draw.io's webapp, for diagram fields: the editor is served from it at `/drawio`, and the server renders diagrams with it. Without it, diagram fields can't be drawn (saves get a 503). Set in the image; in dev, the folder `npm run drawio` fills | `/home/me/opencms-cms/drawio` |
+| `DRAWIO_DIR` | draw.io's webapp, for diagram fields: the editor is served from it at `/drawio`, and the server renders diagrams with it. Without it, diagram fields can't be drawn (saves get a 503). Set in the image; in dev, the folder `npm run drawio` fills | `/home/me/opencms/drawio` |
 | `PUPPETEER_EXECUTABLE_PATH` | Chromium for PDF export (set in the image). Without it, Puppeteer's headless shell is used: `npx puppeteer browsers install chrome-headless-shell` | `/usr/bin/chromium` |
 | `CLIENT_DIST_DIR` | Optional. Serve the built client from this folder (set in the image) | `/app/client/dist` |
 
@@ -701,7 +701,7 @@ addresses; `WEBHOOK_ALLOW_PRIVATE_URLS=true` lifts that for local development.
 1. Pick up a user story from the current sprint in Tuleap
 2. Create a feature branch: `git checkout -b feature/your-story-name`
 3. Build and test locally
-4. Open a merge request in GitLab when ready for review
+4. Open a pull request on GitHub when ready for review
 
 ---
 

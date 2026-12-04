@@ -3,7 +3,7 @@
 Every user-facing feature of OpenCMS is described here in Gherkin (`features/**/*.feature`)
 and checked by [Cucumber.js](https://github.com/cucumber/cucumber-js). The features are the
 product's living documentation: written in the words people use in the app, organized like
-the help center (`docs/help/`), and run on every merge request.
+the help center (`docs/help/`), and run on every pull request.
 
 ```bash
 npm run test:bdd                                                 # every feature (from the repo root)

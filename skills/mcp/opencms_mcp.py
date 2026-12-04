@@ -7,7 +7,7 @@ abilities as the skills, as tools. Standard library only: MCP over stdio is
 newline-delimited JSON-RPC 2.0.
 
 Setup: create a personal access token in OpenCMS, then once:
-  python3 ../opencms-cms/scripts/opencms.py configure --url http://localhost:3001 --token gpat_...
+  python3 ../opencms/scripts/opencms.py configure --url http://localhost:3001 --token gpat_...
 and add this server to Claude Desktop's config (see README.md next to this file).
 """
 from __future__ import annotations
@@ -26,17 +26,17 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SKILLS = HERE.parent
-sys.path.insert(0, str(SKILLS / "opencms-cms" / "scripts"))
+sys.path.insert(0, str(SKILLS / "opencms" / "scripts"))
 sys.path.insert(0, str(SKILLS / "opencms-document-import" / "scripts"))
 
 from opencms import OpenCMS, OpenCMSError  # noqa: E402
 
-SERVER = {"name": "opencms-cms", "version": "1.0.0"}
+SERVER = {"name": "opencms", "version": "1.0.0"}
 PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 REFERENCES = {
-    "content-model": SKILLS / "opencms-cms" / "reference" / "content-model.md",
-    "templates": SKILLS / "opencms-cms" / "reference" / "templates.md",
-    "api": SKILLS / "opencms-cms" / "reference" / "api.md",
+    "content-model": SKILLS / "opencms" / "reference" / "content-model.md",
+    "templates": SKILLS / "opencms" / "reference" / "templates.md",
+    "api": SKILLS / "opencms" / "reference" / "api.md",
     "document-import": SKILLS / "opencms-document-import" / "SKILL.md",
     "spreadsheet-import": SKILLS / "opencms-spreadsheet-import" / "SKILL.md",
     "diagrams": SKILLS / "opencms-diagrams" / "SKILL.md",

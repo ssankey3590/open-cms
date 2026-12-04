@@ -465,7 +465,7 @@ project.get('/sections', requireAnyPermission('entries.read', 'content_types.man
 
 // GET /api/projects/:projectId/types — the Delivery API's types, as a file to download
 project.get('/types', requireAnyPermission('entries.read', 'content_types.manage', 'global_fields.manage'), async (req: Request, res: Response) => {
-  res.attachment(`${req.project!.slug}-types.ts`).type('text/plain').send(await projectTypes(req.project!));
+  res.set('Content-Disposition', `attachment; filename="${req.project!.slug}-types.ts"`).type('text/plain').send(await projectTypes(req.project!));
 });
 
 // ── Blueprints ───────────────────────────────────────────────────────────────

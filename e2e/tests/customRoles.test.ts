@@ -51,7 +51,7 @@ const until = async (check: () => Promise<boolean>) => {
 
 describe('custom roles', () => {
   it('lets an owner create a role and set its permissions', async () => {
-    await ui.login('admin@genovatech.com');
+    await ui.login('admin@opencms.dev');
     await ui.clickLink('Demo Project');
     await page.waitForFunction(() => location.pathname.startsWith('/projects/'));
     projectId = new URL(page.url()).pathname.split('/')[2]!;
@@ -79,7 +79,7 @@ describe('custom roles', () => {
   });
 
   it('gives the role to a member, who then works with it', async () => {
-    const member = (await ui.api<{ user: { id: string; name: string; email: string } }[]>(`/projects/${projectId}/members`)).find(m => m.user.email === 'user@genovatech.com')!;
+    const member = (await ui.api<{ user: { id: string; name: string; email: string } }[]>(`/projects/${projectId}/members`)).find(m => m.user.email === 'user@opencms.dev')!;
     userName = member.user.name;
     userId = member.user.id;
     await ui.clickTab('Members');
@@ -87,7 +87,7 @@ describe('custom roles', () => {
     await until(async () => (await roles()).roles.find(r => r.name === 'Legal Reviewer')!.members === 1);
     await ui.logout();
 
-    await ui.login('user@genovatech.com');
+    await ui.login('user@opencms.dev');
     await ui.goto(`/projects/${projectId}`);
     await ui.expectText('Legal Reviewer');
     const me = await ui.api<{ roleName: string; permissions: string[] }>(`/projects/${projectId}/me`);
@@ -97,7 +97,7 @@ describe('custom roles', () => {
   });
 
   it('can be deleted once nobody holds it', async () => {
-    await ui.login('admin@genovatech.com');
+    await ui.login('admin@opencms.dev');
     await ui.goto(`/projects/${projectId}?tab=roles`);
     expect(await (await ui.byLabel(page, 'Delete Legal Reviewer', ROLES_PAGE_TIMEOUT)).evaluate(b => (b as HTMLButtonElement).disabled)).toBe(true);
 
