@@ -26,7 +26,7 @@ Feature: Claude Desktop's connector
 
   Scenario Outline: Claude Desktop starts the connector
     When Claude Desktop starts the OpenCMS connector asking for protocol "<asked>"
-    Then the connector introduces itself as "opencms-cms" speaking protocol "<spoken>"
+    Then the connector introduces itself as "opencms" speaking protocol "<spoken>"
     And the connector answers only the request, not the notification
 
     Examples:

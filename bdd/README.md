@@ -26,7 +26,7 @@ BDD_PARALLEL=0 npm run test:bdd --workspace=bdd                  # one process (
   the client runs: `packages/shared` and the framework-free modules in `client/src/utils` and
   `client/src/help`.
 - **Through the Claude tools.** `features/11-claude/` starts the app on a local port and runs
-  `skills/opencms-cms/scripts/opencms.py` and the MCP server against it (needs `python3`).
+  `skills/opencms/scripts/opencms.py` and the MCP server against it (needs `python3`).
 - **Not here:** Chromium. PDF rendering and draw.io are replaced by stand-ins
   (`support/env.ts`): a "PDF" holds the HTML Chromium would print, a diagram renders as a fixed
   PNG, and XML containing `broken` can't be drawn. The browser tests (`e2e/`) run the real ones,

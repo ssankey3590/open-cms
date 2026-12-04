@@ -6,14 +6,14 @@ description: Produce Word (.docx), PDF or Markdown documents from OpenCMS entrie
 # Word export
 
 OpenCMS renders documents itself: an entry plus a **document template** gives a Word, PDF or
-Markdown file, the same as **Export → Export Word** (or PDF, or Markdown) in the app. Uses the **opencms-cms** skill's
+Markdown file, the same as **Export → Export Word** (or PDF, or Markdown) in the app. Uses the **opencms** skill's
 `opencms.py` (install both skills together, or use the packaged copy in `scripts/`; set up the
 token there first).
 
 ## One entry
 
 ```bash
-python3 ../opencms-cms/scripts/opencms.py export "<project>" <entry id> --format docx --out ./exports/
+python3 ../opencms/scripts/opencms.py export "<project>" <entry id> --format docx --out ./exports/
 ```
 
 - `--template "<name or id>"`: one of the content type's templates (list them with
@@ -43,7 +43,7 @@ Exports each entry and prints a summary of the files made (and any that failed, 
 ## A document from data
 
 When the user has the values but no entry yet (for example "make the Word brief for this
-customer"): create the entry with the values (`opencms.py create-entry`, see the opencms-cms skill),
+customer"): create the entry with the values (`opencms.py create-entry`, see the opencms skill),
 export it, and tell the user the entry was created (they can delete it if it was a one-off).
 
 ## Notes

@@ -54,7 +54,7 @@ function py(script: string, args: string[], input?: string) {
   const parse = (s: string) => { try { return JSON.parse(s); } catch { return null; } };
   return { code: r.status, out: parse(r.stdout), err: parse(r.stderr), stdout: r.stdout, stderr: r.stderr };
 }
-const opencms = (...args: string[]) => py('opencms-cms/scripts/opencms.py', args);
+const opencms = (...args: string[]) => py('opencms/scripts/opencms.py', args);
 
 const SCHEMA = [
   { uid: 'headline', displayName: 'Headline', type: 'text', required: true },
@@ -91,7 +91,7 @@ describe.skipIf(!hasPython)('Claude skills', () => {
     // Flags after the command name, and nothing in the environment: only the saved file.
     const config = path.join(work, 'config.json');
     const bare = { ...process.env, OPENCMS_CONFIG: config, OPENCMS_URL: '', OPENCMS_TOKEN: '' };
-    const run = (args: string[]) => spawnSync(PYTHON, [path.join(ROOT, 'skills/opencms-cms/scripts/opencms.py'), ...args], { env: bare, encoding: 'utf8' });
+    const run = (args: string[]) => spawnSync(PYTHON, [path.join(ROOT, 'skills/opencms/scripts/opencms.py'), ...args], { env: bare, encoding: 'utf8' });
     const saved = run(['configure', '--url', inject('baseUrl'), '--token', token]);
     expect(saved.status, saved.stderr).toBe(0);
     expect(JSON.parse(saved.stdout)).toMatchObject({ saved: config, signedInAs: { email: 'admin@opencms.dev' } });
@@ -132,7 +132,7 @@ describe.skipIf(!hasPython)('Claude skills', () => {
         { type: 'paragraph', content: [{ type: 'text', text: 'Imports documents and exports Word files.' }] }] },
       contacts: [{ name: 'Ada Lovelace', email: 'ada@example.com' }], hero: asset.id,
     };
-    const created = py('opencms-cms/scripts/opencms.py', ['create-entry', 'Demo Project', 'press_release', '-'], JSON.stringify(values));
+    const created = py('opencms/scripts/opencms.py', ['create-entry', 'Demo Project', 'press_release', '-'], JSON.stringify(values));
     expect(created.code, created.stderr).toBe(0);
     entryId = created.out.id;
     expect(opencms('update-entry', 'Demo Project', entryId, '{"summary": "Claude works in the CMS."}').out).toMatchObject({ version: 2, fields: { summary: 'Claude works in the CMS.', headline: 'OpenCMS launches skills' } });
@@ -797,7 +797,7 @@ describe.skipIf(!hasPython)('Claude skills', () => {
     const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
     const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
     expect(replies.map(m => m.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);   // nothing for the notification
-    expect(replies[0].result).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { name: 'opencms-cms' } });
+    expect(replies[0].result).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { name: 'opencms' } });
     expect(replies[1].result.tools.map((t: { name: string }) => t.name)).toEqual(expect.arrayContaining(['opencms_create_entry', 'opencms_export_entry', 'opencms_extract_document', 'opencms_import_table', 'opencms_export_table', 'opencms_entry_columns', 'opencms_export_entries', 'opencms_api']));
     expect(JSON.parse(replies[2].result.content[0].text).total).toBe(docLibs ? 2 : 1);
     expect(JSON.parse(replies[3].result.content[0].text).filename).toMatch(/\.docx$/);

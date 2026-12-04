@@ -8,9 +8,9 @@ description: Bring spreadsheet data (Excel .xlsx, CSV or TSV files) and tables f
 OpenCMS has a **table** field type: a header row and rows of text cells. Editors can add rows
 and columns in the entry form, or import a spreadsheet; documents print it as a table. This skill
 gets spreadsheet data into those fields **from the file itself**, never by retyping or pasting cell
-text. Uses the **opencms-cms** skill's `opencms.py` (install both skills together, or use the
+text. Uses the **opencms** skill's `opencms.py` (install both skills together, or use the
 packaged copy in `scripts/`; set up the token there first). Below, `G` stands for
-`python3 ../opencms-cms/scripts/opencms.py` (or `python3 scripts/opencms.py` where this skill was
+`python3 ../opencms/scripts/opencms.py` (or `python3 scripts/opencms.py` where this skill was
 packaged with its own copy).
 
 The server reads the files, exactly as the app's **Import spreadsheet** button does: every sheet

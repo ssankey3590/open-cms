@@ -1,5 +1,5 @@
 ---
-name: opencms-cms
+name: opencms
 description: Work in a OpenCMS instance through its API - list teams and projects, create projects, define content types and global fields (schemas), create, edit, translate, review and publish entries, upload files, manage document templates, and export entries as Word, PDF or Markdown. Use whenever the user asks to do something in OpenCMS or with its content.
 ---
 

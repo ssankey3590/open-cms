@@ -4,12 +4,12 @@
 set -eu
 cd "$(dirname "$0")"
 rm -rf dist && mkdir -p dist
-for skill in opencms-cms opencms-document-import opencms-spreadsheet-import opencms-diagrams opencms-word-export; do
+for skill in opencms opencms-document-import opencms-spreadsheet-import opencms-diagrams opencms-word-export; do
   stage="dist/$skill"
   mkdir -p "$stage"
   cp -R "$skill/." "$stage/"
   mkdir -p "$stage/scripts"
-  cp opencms-cms/scripts/opencms.py "$stage/scripts/opencms.py"
+  cp opencms/scripts/opencms.py "$stage/scripts/opencms.py"
   find "$stage" -name '__pycache__' -prune -exec rm -rf {} +
   (cd dist && python3 -m zipfile -c "$skill.zip" "$skill")
   rm -rf "$stage"

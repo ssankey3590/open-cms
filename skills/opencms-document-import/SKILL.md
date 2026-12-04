@@ -5,7 +5,7 @@ description: Convert documents (Word .docx, PDF, Markdown or text) into OpenCMS 
 
 # Document import
 
-Turns documents into OpenCMS content types, entries and templates. Uses the **opencms-cms**
+Turns documents into OpenCMS content types, entries and templates. Uses the **opencms**
 skill's `opencms.py` for the API (install both skills together; set up the token there first), and
 these scripts:
 
@@ -18,7 +18,7 @@ these scripts:
 
 Reading .docx needs `python-docx` and PDF needs `pypdf` (`pip install python-docx pypdf`). PDFs
 give text only: no headings or tables, and scans can't be read. Below, `G` stands for
-`python3 ../opencms-cms/scripts/opencms.py` (or `python3 scripts/opencms.py` where this skill was
+`python3 ../opencms/scripts/opencms.py` (or `python3 scripts/opencms.py` where this skill was
 packaged with its own copy).
 
 ## 1. Read the document
@@ -52,7 +52,7 @@ columns, appending rows).
 
 If the user names a content type, or one fits (`G content-types <project>`, then
 `G content-type <project> <uid>`), use it. Otherwise design one from the structure, following
-`../opencms-cms`:
+`../opencms`:
 
 | In the document | Field |
 |---|---|
@@ -110,7 +110,7 @@ on its own line prints the diagram). For PDF output or images, build a
 **block template** instead: headings as `heading` blocks, values as `text` blocks with
 placeholders, prose as `richText`, lists as `list`, table fields as `tableField`, multiple groups
 as `table` with a `path`, repeating
-sections as `repeat` (see `../opencms-cms`), then
+sections as `repeat` (see `../opencms`), then
 `G create-template <project> <content type uid> "<name>" --definition @template.json`.
 
 ## 5. Check the result

@@ -652,7 +652,7 @@ Given('the entry\'s values in the document view are:', function (this: OpenCMSWo
   documentView(this).values = this.json<EntryValues>(values);
 });
 
-// A JSON array of template blocks (the template format in skills/opencms-cms/reference/).
+// A JSON array of template blocks (the template format in skills/opencms/reference/).
 When('the entry is shown in the document view with the template:', function (this: OpenCMSWorld, layout: string) {
   show(this, this.json<TemplateBlock[]>(layout));
 });

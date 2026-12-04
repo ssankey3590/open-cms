@@ -79,7 +79,7 @@ RUN sed -i 's/\r$//' /usr/local/bin/opencms-entrypoint.sh \
 ARG APP_VERSION=dev
 ARG GIT_SHA=unknown
 ENV APP_VERSION=${APP_VERSION}
-LABEL org.opencontainers.image.title="opencms-cms" \
+LABEL org.opencontainers.image.title="opencms" \
       org.opencontainers.image.version="${APP_VERSION}" \
       org.opencontainers.image.revision="${GIT_SHA}"
 

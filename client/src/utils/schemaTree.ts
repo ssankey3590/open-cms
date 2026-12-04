@@ -165,7 +165,7 @@ function contains(f: FieldDef, test: (f: FieldDef) => boolean): boolean {
 // Why `field` can't be pasted into the list under parentPath ([] = top level) of a
 // schema of that kind, or null if it can. The same rules as validateSchema's, so a
 // paste never makes the schema invalid for where it went. opencms.py's paste_problem and
-// pasted_field (skills/opencms-cms/scripts) do the same for Claude: keep them alike.
+// pasted_field (skills/opencms/scripts) do the same for Claude: keep them alike.
 export function pasteProblem(schema: FieldDef[], field: FieldDef, parentPath: FieldPath, kind: SchemaKind): string | null {
   const target = parentPath.length ? getField(schema, parentPath) : undefined;
   if (parentPath.length && target?.type !== 'group' && target?.type !== 'blocks') return 'Fields can only be pasted into a group or modular blocks';

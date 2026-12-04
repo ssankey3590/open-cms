@@ -115,7 +115,7 @@ Given('the project has a content type {string} with fields:', async function (th
   await this.must(await this.ownerOf(), 'POST', this.projectPath('/content-types'), { title, schema });
 });
 
-// A JSON array of field definitions (the schema format in skills/opencms-cms/reference/).
+// A JSON array of field definitions (the schema format in skills/opencms/reference/).
 Given('the project has a content type {string} with schema:', async function (this: OpenCMSWorld, title: string, schema: string) {
   await this.must(await this.ownerOf(), 'POST', this.projectPath('/content-types'), { title, schema: this.json<FieldDef[]>(schema) });
 });

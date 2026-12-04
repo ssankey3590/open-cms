@@ -452,7 +452,7 @@ never `latest`, so you always know what's running. Check a server with
 ## Project Structure
 
 ```
-opencms-cms/
+opencms/
 ├── packages/shared/         # @opencms/shared: permission catalog + default roles, org/team roles,
 │                            # helpers used by both client and server
 ├── client/                  # React frontend (Vite)
@@ -516,7 +516,7 @@ For host-based dev these live in `server/.env`. In the container, the non-secret
 | `WEBHOOK_ALLOW_PRIVATE_URLS` | Optional. Allow webhooks to private/local addresses. **Local development only** | `true` |
 | `ASSET_URL_SECRET` | Optional. Signs public asset URLs; derived from `JWT_SECRET` when not set (changing either changes every asset URL) | Long random string |
 | `STORAGE_DIR` | Optional. Folder for exported files when Garage isn't configured. Defaults to a folder in the system temp dir | `./.data/files` |
-| `DRAWIO_DIR` | draw.io's webapp, for diagram fields: the editor is served from it at `/drawio`, and the server renders diagrams with it. Without it, diagram fields can't be drawn (saves get a 503). Set in the image; in dev, the folder `npm run drawio` fills | `/home/me/opencms-cms/drawio` |
+| `DRAWIO_DIR` | draw.io's webapp, for diagram fields: the editor is served from it at `/drawio`, and the server renders diagrams with it. Without it, diagram fields can't be drawn (saves get a 503). Set in the image; in dev, the folder `npm run drawio` fills | `/home/me/opencms/drawio` |
 | `PUPPETEER_EXECUTABLE_PATH` | Chromium for PDF export (set in the image). Without it, Puppeteer's headless shell is used: `npx puppeteer browsers install chrome-headless-shell` | `/usr/bin/chromium` |
 | `CLIENT_DIST_DIR` | Optional. Serve the built client from this folder (set in the image) | `/app/client/dist` |
 
