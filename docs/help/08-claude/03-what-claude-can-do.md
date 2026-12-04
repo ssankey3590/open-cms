@@ -26,6 +26,9 @@ Once set up, ask Claude in your own words. Some examples:
 - New entries are drafts. Claude doesn't submit them for review or publish them unless you ask.
 - Everything Claude does appears in the project's [audit log](../07-administration/06-audit-log.md)
   under your name, like your own changes.
+- On big jobs, OpenCMS may ask Claude to slow down
+  ([too many requests](../01-getting-started/02-finding-your-way.md#too-many-requests)). Claude then
+  waits the seconds it says, at most a minute, and carries on.
 
 ## Documents Claude can read
 

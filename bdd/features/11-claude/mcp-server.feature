@@ -733,6 +733,17 @@ Feature: Claude Desktop's connector
       { "status": 401 }
       """
 
+  Scenario: When OpenCMS asks Claude to slow down, the tool waits and carries on
+    Given the API allows 3 requests a minute
+    And Claude has used up this minute's requests, which come back in 2 seconds
+    When Claude Desktop calls the tool "opencms_whoami"
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "email": "olive.owner@example.com" }
+      """
+    And Claude waited about 2 seconds for OpenCMS
+
   Scenario: Before setup, Claude is told how to get a token
     Given Claude has no token
     When Claude Desktop calls the tool "opencms_whoami"

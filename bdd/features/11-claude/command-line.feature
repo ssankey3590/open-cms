@@ -841,6 +841,17 @@ Feature: Claude's command line
     When Claude runs `opencms.py teams`
     Then the command fails with status 403 and code "password_change_required"
 
+  Scenario: When OpenCMS asks Claude to slow down, the command waits and carries on
+    Given the API allows 3 requests a minute
+    And Claude has used up this minute's requests, which come back in 2 seconds
+    When Claude runs `opencms.py whoami`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "email": "olive.owner@example.com" }
+      """
+    And Claude waited about 2 seconds for OpenCMS
+
   Scenario: Deleting a project only once it's confirmed with its slug
     When Claude runs `opencms.py delete-project "Harbor Site"`
     Then the command succeeds

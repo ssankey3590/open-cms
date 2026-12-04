@@ -3,6 +3,9 @@
 All paths are under `/api` and need `Authorization: Bearer gpat_…` (opencms.py adds both).
 `P` = `/projects/:projectId`. Bodies are JSON unless noted. Errors: `{ "error", "details"? }`.
 Ids in paths are 24-hex strings; an unknown id or no access gives 404.
+Past the request limit (1000 a minute unless the CMS sets another; a token's requests count for
+the address they come from) any call answers 429 `rate_limited` with `Retry-After` and
+`details.retryAfter`, the seconds until that minute is up; opencms.py waits that long and resends once.
 
 ## You, teams and projects
 

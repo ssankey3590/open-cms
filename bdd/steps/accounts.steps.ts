@@ -7,8 +7,9 @@ import request, { type Response } from 'supertest';
 import { collections } from '../../server/src/db/mongo';
 import { newPersonalToken } from '../../server/src/services/personalTokens';
 import { insertUser, PASSWORD } from '../support/fixtures';
+import { earlier } from '../support/clock';
 import { assert } from '../support/expect';
-import { app, type OpenCMSWorld, type Method } from '../support/world';
+import { app, type OpenCMSWorld, type Method, type SendOptions } from '../support/world';
 
 function setCookies(res: Response): string[] {
   return ([] as string[]).concat(res.headers['set-cookie'] ?? []);
@@ -535,4 +536,44 @@ Then('the audit log has {string} resetting the password of {string}', async func
   const entry = await collections().auditLog.findOne({ action: 'user.password_reset', 'target.id': this.user(name)._id });
   assert.ok(entry, 'No audit entry for the password reset');
   assert.ok(entry.actorId.equals(this.user(actor)._id), 'The audit entry names someone else');
+});
+
+// ── Limits on how fast the API may be called ────────────────────────────────────────
+
+// Requests the limit lets through (any answer but 429), as someone or as no one.
+async function requests(world: OpenCMSWorld, actor: string | null, times: number, opts?: SendOptions) {
+  for (let i = 0; i < times; i++) {
+    const res = await world.send(actor, 'GET', '/api/auth/me', undefined, opts);
+    assert.notEqual(res.status, 429, `Request ${i + 1} of ${times} was already refused`);
+  }
+}
+
+const tokenFrom = (world: OpenCMSWorld, name: string, address: string): SendOptions =>
+  ({ headers: { ...bearer(personalToken(world, name).token).headers, ...from(address).headers } });
+
+Given('{string} has made {int} requests', async function (this: OpenCMSWorld, name: string, times: number) {
+  await requests(this, name, times);
+});
+
+Given('{string} made {int} requests over a minute ago', async function (this: OpenCMSWorld, name: string, times: number) {
+  await earlier(61_000, () => requests(this, name, times));
+});
+
+Given('the token {string} has been used for {int} requests from the address {string}', async function (this: OpenCMSWorld, name: string, times: number, address: string) {
+  await requests(this, null, times, tokenFrom(this, name, address));
+});
+
+Given('someone who isn\'t signed in has made {int} requests from the address {string}', async function (this: OpenCMSWorld, times: number, address: string) {
+  await requests(this, null, times, from(address));
+});
+
+When('the token {string} is used to send {word} {string} from the address {string}', async function (this: OpenCMSWorld, name: string, method: Method, path: string, address: string) {
+  await this.send(null, method, path, undefined, tokenFrom(this, name, address));
+});
+
+Then('the response says to try again within a minute', function (this: OpenCMSWorld) {
+  const res = this.lastResponse();
+  const seconds = Number(res.headers['retry-after']);
+  assert.ok(seconds > 0 && seconds <= 60, `Retry-After is "${res.headers['retry-after']}"`);
+  assert.equal(res.body?.details?.retryAfter, seconds);
 });

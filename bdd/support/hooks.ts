@@ -1,10 +1,11 @@
 // Lifecycle: one in-memory MongoDB replica set per Cucumber worker (transactions need a
-// replica set), migrated once; every scenario starts from empty collections and a fresh
-// in-memory file store.
+// replica set), migrated once; every scenario starts from empty collections, a fresh
+// in-memory file store and fresh API request counts.
 import { After, AfterAll, Before, BeforeAll, setDefaultTimeout } from '@cucumber/cucumber';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { closeDb, connectDb, getDb } from '../../server/src/db/mongo';
 import { runMigrations } from '../../server/src/db/migrations';
+import { resetApiRateLimits } from '../../server/src/http/rateLimit';
 import { memoryStore, setStore } from '../../server/src/services/storage';
 import { renderers } from './env';
 import type { OpenCMSWorld } from './world';
@@ -31,6 +32,7 @@ Before(function (this: OpenCMSWorld) {
 After(async function (this: OpenCMSWorld) {
   await this.cleanup();
   setStore(null);
+  await resetApiRateLimits();
   const db = getDb();
   const colls = await db.listCollections({}, { nameOnly: true }).toArray();
   await Promise.all(colls.filter(c => c.name !== 'migrations').map(c => db.collection(c.name).deleteMany({})));

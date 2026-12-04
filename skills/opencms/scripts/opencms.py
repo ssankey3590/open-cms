@@ -19,7 +19,9 @@ Configuration, first match wins:
   python3 opencms.py import-diagram <project> <entry id> body flow.drawio        # a rich text field: adds it at the end
 
 Every command prints JSON. On an error it prints {"error", "status", "details"}
-to stderr and exits 1; details carry validation issues to fix.
+to stderr and exits 1; details carry validation issues to fix. When OpenCMS asks
+to slow down (429 rate_limited, past its requests a minute), a request waits the
+seconds it says, at most a minute, and is sent once more.
 """
 from __future__ import annotations
 
@@ -57,6 +59,23 @@ class OpenCMSError(Exception):
         return {"error": self.message, "status": self.status, **({"details": self.details} if self.details is not None else {})}
 
 
+# Past its requests a minute, OpenCMS answers 429 rate_limited with Retry-After: the seconds
+# until that minute is up. The request did nothing, so it's sent once more after that wait.
+MAX_RATE_LIMIT_WAIT = 60
+
+
+def rate_limit_wait(status: int, headers: Any, err: Any) -> float | None:
+    """Seconds to wait before sending a request again, or None to give up on it."""
+    details = err.get("details") if isinstance(err, dict) else None
+    if status != 429 or not isinstance(details, dict) or details.get("code") != "rate_limited":
+        return None
+    try:
+        seconds = float(headers.get("Retry-After") or "")
+    except ValueError:
+        return None
+    return seconds if 0 <= seconds <= MAX_RATE_LIMIT_WAIT else None
+
+
 def load_config() -> dict:
     try:
         return json.loads(CONFIG_PATH.read_text())
@@ -92,24 +111,29 @@ class OpenCMS:
             content_type = "application/json"
         if content_type:
             h["Content-Type"] = content_type
-        req = urllib.request.Request(url, data=data, method=method.upper(), headers=h)
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as res:
-                payload = res.read()
-                if response_headers is not None:
-                    response_headers.update({k.lower(): v for k, v in res.headers.items()})
-                if raw:
-                    return payload
-                return json.loads(payload) if payload else None
-        except urllib.error.HTTPError as e:
-            text = e.read().decode(errors="replace")
+        for attempt in range(2):
+            req = urllib.request.Request(url, data=data, method=method.upper(), headers=h)
             try:
-                err = json.loads(text)
-            except ValueError:
-                err = {"error": text[:500] or e.reason}
-            raise OpenCMSError(e.code, err.get("error", str(e.reason)), err.get("details")) from None
-        except urllib.error.URLError as e:
-            raise OpenCMSError(0, f"Can't reach OpenCMS at {self.url}: {e.reason}. Is it running, and is the address right?") from None
+                with urllib.request.urlopen(req, timeout=self.timeout) as res:
+                    payload = res.read()
+                    if response_headers is not None:
+                        response_headers.update({k.lower(): v for k, v in res.headers.items()})
+                    if raw:
+                        return payload
+                    return json.loads(payload) if payload else None
+            except urllib.error.HTTPError as e:
+                text = e.read().decode(errors="replace")
+                try:
+                    err = json.loads(text)
+                except ValueError:
+                    err = {"error": text[:500] or e.reason}
+                wait = rate_limit_wait(e.code, e.headers, err) if attempt == 0 else None
+                if wait is not None:
+                    time.sleep(wait)
+                    continue
+                raise OpenCMSError(e.code, err.get("error", str(e.reason)), err.get("details")) from None
+            except urllib.error.URLError as e:
+                raise OpenCMSError(0, f"Can't reach OpenCMS at {self.url}: {e.reason}. Is it running, and is the address right?") from None
 
     def get(self, path: str, **query: Any) -> Any:
         return self.request("GET", path, query=query or None)

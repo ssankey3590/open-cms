@@ -121,6 +121,11 @@ The `api` command reaches every endpoint the app uses (see `reference/api.md`). 
   value shapes are right. Updates are applied over the current version automatically.
 - **Validation errors are specific.** A 400 lists issues with a path (`details.issues` for schemas,
   `details.errors` for entry fields, keyed like `contacts.0.email`). Fix those and retry.
+- **Slowing down is automatic.** Past the API's requests a minute (1000 unless the CMS sets
+  another limit; a token's requests count for the address they come from), a call gets 429
+  `rate_limited` with `Retry-After`. `opencms.py` and the connector wait that long, at most a
+  minute, and send it once more, so a long job just pauses. If a command still fails with it,
+  wait `details.retryAfter` seconds before going on, and run bulk work one command at a time.
 - **Breaking changes need the user's OK.** Changing a content type in a way that could hide or
   invalidate existing entries returns 409 with `details.code = "breaking_changes"` and the list of
   changes. Show the user the list; only then rerun with `--acknowledge`.

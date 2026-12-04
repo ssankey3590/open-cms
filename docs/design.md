@@ -68,6 +68,14 @@ Organization (OpenCMS, one document; kept as a model so a second org isn't a rew
 - **Addresses** come from `req.ip`. Behind a reverse proxy that needs Express's `trust proxy` (`TRUST_PROXY`); the default trusts proxies on loopback and private networks (nginx in compose), not clients connecting straight from the internet, who could otherwise forge `X-Forwarded-For`.
 - **Org admins** see a paused account on the Users page (`signInLockedUntil` in `GET /users`: the later of its account and account-and-address pauses) and can unlock it (`DELETE /users/:id/sign-in-lock`, audited as `user.sign_in_unlocked`), which deletes all of that account's failures. An address-wide pause belongs to no account and simply runs out.
 
+### Request limits
+
+- **Every call to the management API counts** (`http/rateLimit.ts`, with express-rate-limit), apart from the health check: at most `API_RATE_LIMIT` requests a minute (default 1000), far more than a person working in the app sends, so only floods, runaway scripts and loops reach it. Past it the API answers 429 `rate_limited` with `Retry-After` and `details.retryAfter` (the seconds until that minute is up) and the message "Too many requests. Try again in N seconds."; every answer carries `X-RateLimit-Limit`, `-Remaining` and `-Reset`, as the Delivery API's do.
+- **Who a request counts for.** A request with the sign-in cookie counts for that person, wherever it comes from, so colleagues behind one office address don't share an allowance. Everything else counts for its address (`req.ip`, so `TRUST_PROXY` as above; IPv6 by /56): personal access tokens, signing in and anyone not signed in. Telling a real token from a made-up one takes a database lookup, which is what the limit is there to spare, so a token can't choose whose allowance it uses; a cookie's signature is checked without one.
+- **It runs first**: before the request body is read and before `requireAuth` loads anything, so a refused request costs a signature check and a counter.
+- **Counted in memory** per fixed minute, like the Delivery API's per-token limit: the stack runs one app container, and a restart only gives everyone a fresh minute. More containers would need a shared store (express-rate-limit has Redis and others).
+- Claude's tools (`opencms.py` and the MCP connector) wait the `Retry-After` seconds, at most a minute, and send a refused call once more.
+
 ### Org-level and team-level roles (fixed)
 
 | Role | Can do |
@@ -362,7 +370,7 @@ A second API with a separate purpose:
 ### Tokens and limits
 
 - Tokens are random and shown once. Only a sha256 hash is stored, with a visible prefix (`gdt_AbCd…`), `lastUsedAt` and an optional expiry. Creating and revoking them needs `tokens.manage`.
-- Rate limiting is per token, in memory (the stack runs one app container).
+- Rate limiting is per token, in memory (the stack runs one app container). The management API has its own limit (§2, "Request limits").
 
 ### Webhooks and background jobs
 
