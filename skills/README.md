@@ -24,7 +24,7 @@ Claude acts as you, with your permissions. In OpenCMS, select your name in the t
 will run scripts (WSL on Windows):
 
 ```bash
-python3 skills/opencms/scripts/opencms.py configure --url http://localhost:3001 --token gpat_...
+python3 skills/opencms-cms/scripts/opencms.py configure --url http://localhost:3001 --token gpat_...
 ```
 
 Use `http://localhost:3001` with `npm run dev`, `http://localhost:8080` with the containers, or the

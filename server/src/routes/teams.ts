@@ -249,7 +249,7 @@ team.get('/library/export', async (req: Request, res: Response) => {
   const sections = typeof req.query.sections === 'string' ? req.query.sections.split(',').filter(Boolean) : undefined;
   const file = await exportLibrary(req.team!, ids, sections);
   await recordAudit({ teamId: req.team!._id, actorId: req.user!.id, action: 'library.exported', details: { items: file.items.length } });
-  res.attachment(`${req.team!.slug}-library-${file.exportedAt.slice(0, 10)}.json`).json(file);
+  res.set('Content-Disposition', `attachment; filename="${req.team!.slug}-library-${file.exportedAt.slice(0, 10)}.json"`).json(file);
 });
 
 // The file is the raw request body (any content type), so it isn't held to the

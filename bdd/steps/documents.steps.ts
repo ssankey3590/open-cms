@@ -134,7 +134,7 @@ Given('the project has a document template {string} for {string}', async functio
   await givenTemplate(this, name, contentType);
 });
 
-// A JSON array of blocks (the template format in skills/opencms/reference/).
+// A JSON array of blocks (the template format in skills/opencms-cms/reference/).
 Given('the project has a document template {string} for {string} with layout:', async function (this: OpenCMSWorld, name: string, contentType: string, layout: string) {
   await givenTemplate(this, name, contentType, { layout: this.json(layout) });
 });

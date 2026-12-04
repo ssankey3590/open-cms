@@ -54,7 +54,7 @@ function py(script: string, args: string[], input?: string) {
   const parse = (s: string) => { try { return JSON.parse(s); } catch { return null; } };
   return { code: r.status, out: parse(r.stdout), err: parse(r.stderr), stdout: r.stdout, stderr: r.stderr };
 }
-const opencms = (...args: string[]) => py('opencms/scripts/opencms.py', args);
+const opencms = (...args: string[]) => py('opencms-cms/scripts/opencms.py', args);
 
 const SCHEMA = [
   { uid: 'headline', displayName: 'Headline', type: 'text', required: true },
@@ -91,7 +91,7 @@ describe.skipIf(!hasPython)('Claude skills', () => {
     // Flags after the command name, and nothing in the environment: only the saved file.
     const config = path.join(work, 'config.json');
     const bare = { ...process.env, OPENCMS_CONFIG: config, OPENCMS_URL: '', OPENCMS_TOKEN: '' };
-    const run = (args: string[]) => spawnSync(PYTHON, [path.join(ROOT, 'skills/opencms/scripts/opencms.py'), ...args], { env: bare, encoding: 'utf8' });
+    const run = (args: string[]) => spawnSync(PYTHON, [path.join(ROOT, 'skills/opencms-cms/scripts/opencms.py'), ...args], { env: bare, encoding: 'utf8' });
     const saved = run(['configure', '--url', inject('baseUrl'), '--token', token]);
     expect(saved.status, saved.stderr).toBe(0);
     expect(JSON.parse(saved.stdout)).toMatchObject({ saved: config, signedInAs: { email: 'admin@opencms.dev' } });
@@ -132,7 +132,7 @@ describe.skipIf(!hasPython)('Claude skills', () => {
         { type: 'paragraph', content: [{ type: 'text', text: 'Imports documents and exports Word files.' }] }] },
       contacts: [{ name: 'Ada Lovelace', email: 'ada@example.com' }], hero: asset.id,
     };
-    const created = py('opencms/scripts/opencms.py', ['create-entry', 'Demo Project', 'press_release', '-'], JSON.stringify(values));
+    const created = py('opencms-cms/scripts/opencms.py', ['create-entry', 'Demo Project', 'press_release', '-'], JSON.stringify(values));
     expect(created.code, created.stderr).toBe(0);
     entryId = created.out.id;
     expect(opencms('update-entry', 'Demo Project', entryId, '{"summary": "Claude works in the CMS."}').out).toMatchObject({ version: 2, fields: { summary: 'Claude works in the CMS.', headline: 'OpenCMS launches skills' } });

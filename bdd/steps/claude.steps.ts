@@ -13,7 +13,7 @@ import { assert, expectSubset, valueAt } from '../support/expect';
 import type { OpenCMSWorld } from '../support/world';
 
 const ROOT = path.resolve(__dirname, '../..');
-const OPENCMS_PY = path.join(ROOT, 'skills/opencms/scripts/opencms.py');
+const OPENCMS_PY = path.join(ROOT, 'skills/opencms-cms/scripts/opencms.py');
 const MCP_PY = path.join(ROOT, 'skills/mcp/opencms_mcp.py');
 const PYTHON = process.env.OPENCMS_PYTHON ?? 'python3';
 // Python starts in well under a second, but a busy CI runner can be much slower.
