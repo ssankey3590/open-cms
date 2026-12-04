@@ -163,7 +163,7 @@ The steps below are what it does, for doing them by hand.
 ### 1. Clone the repository
 
 ```bash
-git clone https://gitlab.staging.opencmstech.dev/stewart.sankey/opencms-cms.git
+git clone https://github.com/ssankey3590/open-cms.git
 cd opencms
 ```
 
