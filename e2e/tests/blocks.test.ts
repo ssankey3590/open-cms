@@ -36,7 +36,7 @@ let entryId: string;
 
 describe('modular blocks', () => {
   it('are defined as block types in the schema builder', async () => {
-    await ui.login('admin@genovatech.com');
+    await ui.login('admin@opencms.dev');
     await ui.clickLink('Demo Project');
     await page.waitForFunction(() => location.pathname.startsWith('/projects/'));
     projectId = new URL(page.url()).pathname.split('/')[2]!;
