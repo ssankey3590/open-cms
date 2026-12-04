@@ -1,14 +1,16 @@
 import { Router, type Request, type Response } from 'express';
 import bcrypt from 'bcryptjs';
+import { ObjectId } from 'mongodb';
 import { z } from 'zod';
 import { PASSWORD_RULES, isStrongPassword } from '@opencms/shared';
 import { collections } from '../db/mongo';
 import { HttpError, badRequest } from '../http/errors';
 import { parseBody } from '../http/validate';
 import { requireAuth } from '../middleware/auth';
-import { TOKEN_COOKIE, cookieOptions, signToken } from '../services/authTokens';
+import { TOKEN_COOKIE, cookieOptions, signToken, verifyToken } from '../services/authTokens';
 import { currentUserDto } from '../services/dto';
 import { clearSignInFailures, recordSignInFailure, signInWait, waitMessage } from '../services/loginThrottle';
+import { createSession, endSessions } from '../services/sessions';
 
 const router = Router();
 
@@ -41,12 +43,17 @@ router.post('/login', async (req: Request, res: Response) => {
   }
 
   await clearSignInFailures(email, ip);
-  res.cookie(TOKEN_COOKIE, signToken(user._id), cookieOptions());
+  const session = await createSession(user._id, { userAgent: req.get('user-agent'), ip });
+  res.cookie(TOKEN_COOKIE, signToken(user._id, session._id), cookieOptions());
   res.json({ user: currentUserDto(user) });
 });
 
-// POST /api/auth/logout
-router.post('/logout', (_req: Request, res: Response) => {
+// POST /api/auth/logout — ends this session (services/sessions.ts) and clears the cookie
+router.post('/logout', async (req: Request, res: Response) => {
+  const claims = verifyToken(req.cookies?.[TOKEN_COOKIE] ?? '');
+  if (claims && ObjectId.isValid(claims.sessionId) && ObjectId.isValid(claims.userId)) {
+    await collections().sessions.deleteOne({ _id: new ObjectId(claims.sessionId), userId: new ObjectId(claims.userId) });
+  }
   res.clearCookie(TOKEN_COOKIE);
   res.json({ message: 'Logged out' });
 });
@@ -62,7 +69,8 @@ const passwordBody = z.object({
   newPassword: z.string(),
 });
 
-// PATCH /api/auth/password — change own password
+// PATCH /api/auth/password — change own password. Ends your other sessions (all of them
+// through a personal access token, which has none of its own).
 router.patch('/password', requireAuth, async (req: Request, res: Response) => {
   const { currentPassword, newPassword } = parseBody(passwordBody, req.body);
   const { users } = collections();
@@ -77,7 +85,8 @@ router.patch('/password', requireAuth, async (req: Request, res: Response) => {
     { _id: user._id },
     { $set: { passwordHash: await bcrypt.hash(newPassword, 12), updatedAt: new Date() } },
   );
-  res.json({ message: 'Password updated successfully' });
+  const endedSessions = await endSessions(user._id, req.sessionId);
+  res.json({ message: 'Password updated successfully', endedSessions });
 });
 
 export default router;

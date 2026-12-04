@@ -16,6 +16,9 @@ Ids in paths are 24-hex strings; an unknown id or no access gives 404.
 | `GET /teams/:t/projects` · `POST /teams/:t/projects {name, slug?, description?, ownerId?}` | projects (creating: team admins; the owner defaults to you) |
 | `GET /users` · `POST /users {name, email, password, orgRole?}` · `PATCH /users/:id {name?, orgRole?, isActive?}` | people (org admins); each has `signInLockedUntil` (when sign-in, paused after too many wrong passwords, opens again; null if it isn't) |
 | `DELETE /users/:id/sign-in-lock` | lets someone sign in again at once; returns the user (org admins). `POST /auth/login` answers 429 `too_many_attempts` with `Retry-After` while paused |
+| `DELETE /users/:id/sessions` | signs someone out of every browser (org admins; audited); `{ended}`. Their personal access tokens keep working. Deactivating someone (`isActive: false`) ends their sessions too |
+| `GET /account/sessions` | where you're signed in (browsers), newest first: `[{id, device, userAgent, ip, current, createdAt, lastSeenAt, expiresAt}]`; `device` reads like "Chrome on Windows". Through a token none is `current` |
+| `DELETE /account/sessions/:id` · `DELETE /account/sessions?others=true` | signs out one of your browsers (204; 404 for someone else's) / every one but the current (through a token: all of them); `{ended}`. Tokens aren't sessions and keep working; changing your password (`PATCH /auth/password`) also ends your other sessions |
 | `GET /users/directory` · `GET /users/lookup?email=` | the organization's active users / find one by email (org admins, team admins and owners) |
 
 ## A project

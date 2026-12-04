@@ -4,26 +4,35 @@ import { collections } from '../db/mongo';
 import { HttpError, forbidden } from '../http/errors';
 import { TOKEN_COOKIE, verifyToken } from '../services/authTokens';
 import { isPersonalToken, personalTokenOwner } from '../services/personalTokens';
+import { activeSession } from '../services/sessions';
 
 // Loads the user on every request so deactivation and org-role changes take
-// effect immediately rather than when the 7-day token expires. Scripts and
-// assistants send a personal access token instead of the cookie
+// effect immediately rather than when the 7-day token expires. The cookie's
+// session is checked too, so it can be ended at any time (services/sessions.ts).
+// Scripts and assistants send a personal access token instead of the cookie
 // (Authorization: Bearer gpat_…); it acts as its owner, checked the same way.
 export async function requireAuth(req: Request, _res: Response, next: NextFunction) {
   const bearer = req.get('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1];
-  let userId: string | null;
+  let userId: ObjectId | null = null;
   if (bearer) {
     if (!isPersonalToken(bearer)) throw new HttpError(401, 'Send a personal access token: Authorization: Bearer gpat_…');
-    userId = (await personalTokenOwner(bearer))?.toHexString() ?? null;
+    userId = await personalTokenOwner(bearer);
     if (!userId) throw new HttpError(401, 'Unknown, revoked or expired personal access token');
     req.authVia = 'token';
   } else {
-    userId = verifyToken(req.cookies?.[TOKEN_COOKIE] ?? '');
+    const claims = verifyToken(req.cookies?.[TOKEN_COOKIE] ?? '');
+    if (claims && ObjectId.isValid(claims.userId)) {
+      const session = await activeSession(claims.sessionId, new ObjectId(claims.userId));
+      if (session) {
+        userId = session.userId;
+        req.sessionId = session._id;
+      }
+    }
     req.authVia = 'session';
   }
-  if (!userId || !ObjectId.isValid(userId)) throw new HttpError(401, 'Not authenticated');
+  if (!userId) throw new HttpError(401, 'Not authenticated');
 
-  const user = await collections().users.findOne({ _id: new ObjectId(userId) });
+  const user = await collections().users.findOne({ _id: userId });
   if (!user || !user.isActive) throw new HttpError(401, 'Not authenticated');
 
   req.user = { id: user._id, email: user.email, name: user.name, orgRole: user.orgRole, preferences: user.preferences };

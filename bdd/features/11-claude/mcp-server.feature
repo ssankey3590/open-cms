@@ -74,6 +74,7 @@ Feature: Claude Desktop's connector
       | opencms_settings        |
       | opencms_library         |
       | opencms_users           |
+      | opencms_sessions        |
       | opencms_delete_project  |
       | opencms_api             |
     And every tool says what it does and which arguments it needs
@@ -616,6 +617,53 @@ Feature: Claude Desktop's connector
       { "email": "mo.member@example.com", "signInLockedUntil": null }
       """
     And "Mo Member" can sign in again
+
+  Scenario: Seeing where you're signed in and signing out of other devices with a tool
+    Given "Olive Owner" has signed in on the phone
+    When Claude Desktop calls the tool "opencms_sessions"
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      [
+        { "device": "Safari on iPhone", "current": false },
+        { "device": "Firefox on Linux", "current": false }
+      ]
+      """
+    When Claude Desktop calls the tool "opencms_sessions" with:
+      """
+      { "action": "end", "session": "Safari on iPhone" }
+      """
+    Then the tool's result contains:
+      """
+      { "ended": 1, "device": "Safari on iPhone" }
+      """
+    And "Olive Owner" is signed out on the phone
+    And "Olive Owner" is still signed in on the browser
+    When Claude Desktop calls the tool "opencms_sessions" with:
+      """
+      { "action": "end_others" }
+      """
+    Then the tool's result contains:
+      """
+      { "ended": 1 }
+      """
+    And "Olive Owner" is signed out on the browser
+
+  Scenario: Signing someone out everywhere with a tool
+    Given an org admin "Ada Admin"
+    And "Ada Admin" has given Claude a personal access token
+    And a user "Mo Member"
+    And "Mo Member" has signed in on the laptop
+    When Claude Desktop calls the tool "opencms_users" with:
+      """
+      { "action": "sign_out", "person": "Mo Member" }
+      """
+    Then the tool's result contains:
+      """
+      { "email": "mo.member@example.com", "ended": 1 }
+      """
+    And "Mo Member" is signed out on the laptop
+    And the audit log has "Ada Admin" signing "Mo Member" out everywhere
 
   Scenario: Reference documents for writing schemas and values
     When Claude Desktop calls the tool "opencms_reference" with:

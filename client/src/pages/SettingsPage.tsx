@@ -15,6 +15,7 @@ import { AppShell } from '../components/AppShell';
 import { Card, ErrorText, Muted } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { errorMessage } from '../utils/api';
+import { SessionsCard } from './SessionsCard';
 
 const SCHEMES: { value: ColorScheme; label: string; icon: ReactNode }[] = [
   { value: 'system', label: 'Match my device', icon: <SystemModeIcon fontSize="small" /> },
@@ -63,6 +64,7 @@ export function SettingsPage() {
           </FormControl>
           <ErrorText>{error}</ErrorText>
         </Card>
+        <SessionsCard />
       </Stack>
     </AppShell>
   );

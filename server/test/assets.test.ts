@@ -29,8 +29,8 @@ async function setup() {
   const team = await createTeam();
   const project = await createProject(team._id, [[users.owner, 'owner'], [users.author, 'author'], [users.author2, 'author'], [users.subscriber, 'subscriber']]);
   const base = `/api/projects/${project._id}`;
-  const as = (u: { _id: unknown }) => {
-    const cookie = cookieFor(u as never);
+  const as = async (u: { _id: unknown }) => {
+    const cookie = await cookieFor(u as never);
     return {
       get: (p: string) => api().get(base + p).set('Cookie', cookie),
       post: (p: string, b: object = {}) => api().post(base + p).set('Cookie', cookie).send(b),
@@ -41,9 +41,9 @@ async function setup() {
         api()[method](base + path).set('Cookie', cookie).set('Content-Type', type).set('X-Filename', encodeURIComponent(filename)).send(data),
     };
   };
-  const owner = as(users.owner);
+  const owner = await as(users.owner);
   await owner.post('/content-types', { title: 'Article', schema }).expect(201);
-  return { owner, author: as(users.author), author2: as(users.author2), subscriber: as(users.subscriber), users, project };
+  return { owner, author: await as(users.author), author2: await as(users.author2), subscriber: await as(users.subscriber), users, project };
 }
 
 describe('uploading', () => {
@@ -134,7 +134,7 @@ describe('asset fields', () => {
     expect(wrongKind.body.details.errors).toEqual({ photo: 'Choose an image' });
 
     const other = await createProject(project.teamId, [[users.owner, 'owner']]);
-    const foreign = (await api().post(`/api/projects/${other._id}/assets`).set('Cookie', cookieFor(users.owner)).set('Content-Type', 'image/png').set('X-Filename', 'f.png').send(await png())).body;
+    const foreign = (await api().post(`/api/projects/${other._id}/assets`).set('Cookie', await cookieFor(users.owner)).set('Content-Type', 'image/png').set('X-Filename', 'f.png').send(await png())).body;
     expect((await owner.post('/entries', { contentType: 'article', fields: { title: 'x', photo: foreign.id } })).body.details.errors).toEqual({ photo: 'That file no longer exists' });
 
     const ok = await owner.post('/entries', { contentType: 'article', fields: { title: 'x', photo: img.id, files: [doc.id] } });

@@ -24,9 +24,9 @@ const schema: FieldDef[] = [
   { uid: 'tags', displayName: 'Tags', type: 'text', multiple: true },
 ];
 
-type Actor = ReturnType<typeof actor>;
-function actor(user: { _id: unknown }, base: string) {
-  const cookie = cookieFor(user as never);
+type Actor = Awaited<ReturnType<typeof actor>>;
+async function actor(user: { _id: unknown }, base: string) {
+  const cookie = await cookieFor(user as never);
   return {
     get: (path: string) => api().get(base + path).set('Cookie', cookie),
     post: (path: string, body: object = {}) => api().post(base + path).set('Cookie', cookie).send(body),
@@ -50,7 +50,7 @@ async function setup() {
     [users.owner, 'owner'], [users.author, 'author'], [users.contributor, 'contributor'], [users.publisher, 'publisher'],
   ]);
   const base = `/api/projects/${project._id}`;
-  const as = Object.fromEntries(Object.entries(users).map(([k, u]) => [k, actor(u, base)])) as Record<keyof typeof users, Actor>;
+  const as = Object.fromEntries(await Promise.all(Object.entries(users).map(async ([k, u]) => [k, await actor(u, base)]))) as Record<keyof typeof users, Actor>;
   await as.owner.post('/content-types', { title: 'Product', schema }).expect(201);
   return { as, project };
 }

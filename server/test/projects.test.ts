@@ -20,19 +20,19 @@ describe('project isolation', () => {
     const otherTeam = await createTeam([[owner, 'member']]);
     const other = await createProject(otherTeam._id);
 
-    expect((await api().get(`/api/projects/${other._id}`).set('Cookie', cookieFor(owner))).status).toBe(404);
-    expect((await api().get(`/api/projects/${other._id}/members`).set('Cookie', cookieFor(owner))).status).toBe(404);
+    expect((await api().get(`/api/projects/${other._id}`).set('Cookie', await cookieFor(owner))).status).toBe(404);
+    expect((await api().get(`/api/projects/${other._id}/members`).set('Cookie', await cookieFor(owner))).status).toBe(404);
   });
 
   it('lists only this project’s members and audit entries', async () => {
     const { owner, team, base } = await setup();
     const other = await createProject(team._id, [[owner, 'owner'], [await createUser(), 'author']]);
-    await api().patch(`/api/projects/${other._id}`).set('Cookie', cookieFor(owner)).send({ name: 'Other' });
+    await api().patch(`/api/projects/${other._id}`).set('Cookie', await cookieFor(owner)).send({ name: 'Other' });
 
-    const members = await api().get(`${base}/members`).set('Cookie', cookieFor(owner));
+    const members = await api().get(`${base}/members`).set('Cookie', await cookieFor(owner));
     expect(members.body).toHaveLength(3);
 
-    const audit = await api().get(`${base}/audit`).set('Cookie', cookieFor(owner));
+    const audit = await api().get(`${base}/audit`).set('Cookie', await cookieFor(owner));
     expect(audit.body).toEqual([]);
   });
 });
@@ -40,14 +40,14 @@ describe('project isolation', () => {
 describe('effective permissions', () => {
   it('reports each member’s role and default permissions', async () => {
     const { editor, base } = await setup();
-    const res = await api().get(`${base}/me`).set('Cookie', cookieFor(editor));
+    const res = await api().get(`${base}/me`).set('Cookie', await cookieFor(editor));
     expect(res.body.role).toBe('editor');
     expect(res.body.permissions).toEqual([...DEFAULT_ROLE_PERMISSIONS.editor].sort());
   });
 
   it('gives a non-member team admin oversight but no content access', async () => {
     const { teamAdmin, base } = await setup();
-    const res = await api().get(`${base}/me`).set('Cookie', cookieFor(teamAdmin));
+    const res = await api().get(`${base}/me`).set('Cookie', await cookieFor(teamAdmin));
     expect(res.body).toMatchObject({ role: null, isTeamAdmin: true });
     expect(res.body.permissions).toContain('members.manage');
     expect(res.body.permissions).not.toContain('entries.read');
@@ -55,15 +55,15 @@ describe('effective permissions', () => {
 
   it('enforces permissions on settings', async () => {
     const { editor, admin, base } = await setup();
-    expect((await api().patch(base).set('Cookie', cookieFor(editor)).send({ name: 'X' })).status).toBe(403);
-    expect((await api().patch(base).set('Cookie', cookieFor(admin)).send({ name: 'X' })).status).toBe(200);
+    expect((await api().patch(base).set('Cookie', await cookieFor(editor)).send({ name: 'X' })).status).toBe(403);
+    expect((await api().patch(base).set('Cookie', await cookieFor(admin)).send({ name: 'X' })).status).toBe(200);
   });
 });
 
 describe('role permissions (owners only)', () => {
   it('lets only owners change role permissions', async () => {
     const { admin, base } = await setup();
-    const res = await api().put(`${base}/roles/editor`).set('Cookie', cookieFor(admin))
+    const res = await api().put(`${base}/roles/editor`).set('Cookie', await cookieFor(admin))
       .send({ permissions: ['entries.read'], permissionsVersion: 0 });
     expect(res.status).toBe(403);
   });
@@ -72,7 +72,7 @@ describe('role permissions (owners only)', () => {
     const { owner, editor, base, project } = await setup();
     const permissions = [...DEFAULT_ROLE_PERMISSIONS.editor, 'content_types.manage'];
 
-    const res = await api().put(`${base}/roles/editor`).set('Cookie', cookieFor(owner))
+    const res = await api().put(`${base}/roles/editor`).set('Cookie', await cookieFor(owner))
       .send({ permissions, permissionsVersion: 0 });
     expect(res.status).toBe(200);
     expect(res.body.permissionsVersion).toBe(1);
@@ -80,15 +80,15 @@ describe('role permissions (owners only)', () => {
     const stored = await collections().projects.findOne({ _id: project._id });
     expect(stored!.roleOverrides).toEqual({ editor: { grant: ['content_types.manage'], revoke: [] } });
 
-    const me = await api().get(`${base}/me`).set('Cookie', cookieFor(editor));
+    const me = await api().get(`${base}/me`).set('Cookie', await cookieFor(editor));
     expect(me.body.permissions).toContain('content_types.manage');
   });
 
   it('removes the override when reset to defaults', async () => {
     const { owner, base, project } = await setup();
-    await api().put(`${base}/roles/author`).set('Cookie', cookieFor(owner))
+    await api().put(`${base}/roles/author`).set('Cookie', await cookieFor(owner))
       .send({ permissions: ['entries.read'], permissionsVersion: 0 });
-    const reset = await api().put(`${base}/roles/author`).set('Cookie', cookieFor(owner))
+    const reset = await api().put(`${base}/roles/author`).set('Cookie', await cookieFor(owner))
       .send({ permissions: DEFAULT_ROLE_PERMISSIONS.author, permissionsVersion: 1 });
     expect(reset.status).toBe(200);
 
@@ -97,7 +97,7 @@ describe('role permissions (owners only)', () => {
 
   it('rejects a stale version, the owner role, owner-only and unknown permissions', async () => {
     const { owner, base } = await setup();
-    const cookie = cookieFor(owner);
+    const cookie = await cookieFor(owner);
     const put = (role: string, body: object) => api().put(`${base}/roles/${role}`).set('Cookie', cookie).send(body);
 
     expect((await put('editor', { permissions: ['entries.read'], permissionsVersion: 5 })).status).toBe(409);
@@ -109,10 +109,10 @@ describe('role permissions (owners only)', () => {
 
   it('records permission changes in the audit log', async () => {
     const { owner, base } = await setup();
-    await api().put(`${base}/roles/editor`).set('Cookie', cookieFor(owner))
+    await api().put(`${base}/roles/editor`).set('Cookie', await cookieFor(owner))
       .send({ permissions: [...DEFAULT_ROLE_PERMISSIONS.editor, 'templates.manage'], permissionsVersion: 0 });
 
-    const audit = await api().get(`${base}/audit`).set('Cookie', cookieFor(owner));
+    const audit = await api().get(`${base}/audit`).set('Cookie', await cookieFor(owner));
     expect(audit.body[0]).toMatchObject({
       action: 'role.permissions_changed',
       details: { granted: ['templates.manage'], revoked: [] },
@@ -124,12 +124,12 @@ describe('members', () => {
   it('only adds users who are on the project’s team', async () => {
     const { admin, team, base } = await setup();
     const outsider = await createUser();
-    const res = await api().post(`${base}/members`).set('Cookie', cookieFor(admin))
+    const res = await api().post(`${base}/members`).set('Cookie', await cookieFor(admin))
       .send({ userId: outsider._id.toHexString(), role: 'author' });
     expect(res.status).toBe(400);
 
     await addTeamMember(team._id, outsider);
-    const ok = await api().post(`${base}/members`).set('Cookie', cookieFor(admin))
+    const ok = await api().post(`${base}/members`).set('Cookie', await cookieFor(admin))
       .send({ userId: outsider._id.toHexString(), role: 'author' });
     expect(ok.status).toBe(201);
   });
@@ -137,31 +137,31 @@ describe('members', () => {
   it('stops admins from appointing or demoting owners; owners and team admins can', async () => {
     const { owner, admin, editor, teamAdmin, base } = await setup();
 
-    const promote = (who: typeof owner) =>
-      api().patch(`${base}/members/${editor._id}`).set('Cookie', cookieFor(who)).send({ role: 'owner' });
+    const promote = async (who: typeof owner) =>
+      api().patch(`${base}/members/${editor._id}`).set('Cookie', await cookieFor(who)).send({ role: 'owner' });
     expect((await promote(admin)).status).toBe(403);
     expect((await promote(owner)).status).toBe(200);
 
-    const demote = await api().patch(`${base}/members/${owner._id}`).set('Cookie', cookieFor(teamAdmin)).send({ role: 'editor' });
+    const demote = await api().patch(`${base}/members/${owner._id}`).set('Cookie', await cookieFor(teamAdmin)).send({ role: 'editor' });
     expect(demote.status).toBe(200);
   });
 
   it('never leaves a project without an owner', async () => {
     const { owner, teamAdmin, base } = await setup();
 
-    const demoteSelf = await api().patch(`${base}/members/${owner._id}`).set('Cookie', cookieFor(owner)).send({ role: 'admin' });
+    const demoteSelf = await api().patch(`${base}/members/${owner._id}`).set('Cookie', await cookieFor(owner)).send({ role: 'admin' });
     expect(demoteSelf.status).toBe(409);
 
-    const remove = await api().delete(`${base}/members/${owner._id}`).set('Cookie', cookieFor(teamAdmin));
+    const remove = await api().delete(`${base}/members/${owner._id}`).set('Cookie', await cookieFor(teamAdmin));
     expect(remove.status).toBe(409);
 
-    const leave = await api().delete(`${base}/members/${owner._id}`).set('Cookie', cookieFor(owner));
+    const leave = await api().delete(`${base}/members/${owner._id}`).set('Cookie', await cookieFor(owner));
     expect(leave.status).toBe(409);
   });
 
   it('lets two owners demote each other concurrently without losing both', async () => {
     const { owner, editor, base } = await setup();
-    await api().patch(`${base}/members/${editor._id}`).set('Cookie', cookieFor(owner)).send({ role: 'owner' });
+    await api().patch(`${base}/members/${editor._id}`).set('Cookie', await cookieFor(owner)).send({ role: 'owner' });
 
     // Hold both requests at the start of their transactions (changeMembership's first
     // write) until both are there. Both have then been let in as owners, so this tests
@@ -180,14 +180,14 @@ describe('members', () => {
     let results;
     try {
       results = await Promise.all([
-        api().patch(`${base}/members/${editor._id}`).set('Cookie', cookieFor(owner)).send({ role: 'admin' }),
-        api().patch(`${base}/members/${owner._id}`).set('Cookie', cookieFor(editor)).send({ role: 'admin' }),
+        api().patch(`${base}/members/${editor._id}`).set('Cookie', await cookieFor(owner)).send({ role: 'admin' }),
+        api().patch(`${base}/members/${owner._id}`).set('Cookie', await cookieFor(editor)).send({ role: 'admin' }),
       ]);
     } finally {
       hold.mockRestore();
     }
 
-    const members = await api().get(`${base}/members`).set('Cookie', cookieFor(owner));
+    const members = await api().get(`${base}/members`).set('Cookie', await cookieFor(owner));
     const owners = (members.body as { role: string }[]).filter(m => m.role === 'owner');
     expect(owners).toHaveLength(1);
     expect(results.map(r => r.status).sort()).toEqual([200, 409]);
@@ -196,14 +196,14 @@ describe('members', () => {
 
   it('lets any member leave without members.manage', async () => {
     const { editor, base } = await setup();
-    const res = await api().delete(`${base}/members/${editor._id}`).set('Cookie', cookieFor(editor));
+    const res = await api().delete(`${base}/members/${editor._id}`).set('Cookie', await cookieFor(editor));
     expect(res.status).toBe(204);
-    expect((await api().get(base).set('Cookie', cookieFor(editor))).status).toBe(404);
+    expect((await api().get(base).set('Cookie', await cookieFor(editor))).status).toBe(404);
   });
 
   it('stops editors from managing members', async () => {
     const { editor, admin, base } = await setup();
-    const res = await api().patch(`${base}/members/${admin._id}`).set('Cookie', cookieFor(editor)).send({ role: 'subscriber' });
+    const res = await api().patch(`${base}/members/${admin._id}`).set('Cookie', await cookieFor(editor)).send({ role: 'subscriber' });
     expect(res.status).toBe(403);
   });
 });

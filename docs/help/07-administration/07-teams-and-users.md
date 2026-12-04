@@ -4,7 +4,17 @@
 
 **Users** in the top menu lists everyone in the organization. Under **Add a user**, enter the
 person's **Name**, **Email** and a **Temporary password**, choose their **Org role**, and select
-**Create user**. **Deactivate** blocks someone's access immediately; **Reactivate** restores it.
+**Create user**. **Deactivate** blocks someone's access immediately and signs them out of every
+browser; **Reactivate** restores it.
+
+### Signing someone out everywhere
+
+If someone's laptop is lost or their password may be known to others, select **Sign out everywhere**
+in their row: every browser they're signed in on is signed out straight away, and they have to sign
+in again. Their personal access tokens keep working (they revoke those themselves on the **Access
+tokens** page, or you deactivate the account). It's recorded in the audit log. People can sign
+themselves out of other browsers on their **Settings** page (see
+[Signing in](../01-getting-started/01-signing-in.md)).
 
 ### Unlocking someone's sign-in
 

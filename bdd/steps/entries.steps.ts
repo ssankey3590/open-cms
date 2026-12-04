@@ -43,7 +43,7 @@ const entryPath = (world: OpenCMSWorld, title: string, sub = '') => world.projec
 // The entry as it is now, read by one of the project's owners.
 async function entryNow(world: OpenCMSWorld, title: string) {
   const owner = await world.ownerOf();
-  const res = await request(app).get(world.interpolate(entryPath(world, title))).set('Cookie', world.cookie(owner));
+  const res = await request(app).get(world.interpolate(entryPath(world, title))).set('Cookie', await world.cookie(owner));
   assert.equal(res.status, 200, describeResponse(res));
   return res.body as { version: number; workflowStage: string; fields: EntryValues; translations: Record<string, EntryValues> };
 }
@@ -89,7 +89,7 @@ Then('the entry {string} has the values:', async function (this: OpenCMSWorld, t
 Then('the entry {string} can no longer be found', async function (this: OpenCMSWorld, title: string) {
   const owner = await this.ownerOf();
   for (const sub of ['', '/versions']) {
-    const res = await request(app).get(entryPath(this, title, sub)).set('Cookie', this.cookie(owner));
+    const res = await request(app).get(entryPath(this, title, sub)).set('Cookie', await this.cookie(owner));
     assert.equal(res.status, 404, `GET ${sub || 'entry'}: ${describeResponse(res)}`);
   }
 });
@@ -407,7 +407,7 @@ Then('the entry {string} has no translations', async function (this: OpenCMSWorl
 
 // The file as bytes (JSON errors as JSON), kept as the last response.
 async function exportEntries(world: OpenCMSWorld, actor: string, body: Record<string, unknown>) {
-  const res = await request(app).post(world.projectPath('/entries/spreadsheet')).set('Cookie', world.cookie(actor)).send(body)
+  const res = await request(app).post(world.projectPath('/entries/spreadsheet')).set('Cookie', await world.cookie(actor)).send(body)
     .buffer(true).parse((r, cb) => {
       const chunks: Buffer[] = [];
       r.on('data', (c: Buffer) => chunks.push(c));

@@ -82,8 +82,12 @@ Claude can rename a project or team, read the project's [audit
 log](../07-administration/06-audit-log.md), and save content types and global fields to the [team
 library](../05-content-model/05-sharing/02-team-library.md) or remove them. Organization
 administrators can have it create teams and accounts, change people's organization role,
-deactivate or reactivate accounts, and unlock the sign-in of someone paused after [too many
-wrong passwords](../01-getting-started/01-signing-in.md).
+deactivate or reactivate accounts, unlock the sign-in of someone paused after [too many
+wrong passwords](../01-getting-started/01-signing-in.md), and sign someone out of every browser.
+
+Claude can also show [where you're signed in](../01-getting-started/01-signing-in.md) and sign you
+out of one browser or all of them. Its own token isn't a session, so it keeps working; as Claude
+isn't signed in in a browser, "all other sessions" means every browser you're signed in on.
 
 For websites, Claude can add, rename and delete [environments](../06-delivery/01-environments.md)
 (deleting one only after you confirm, since it unpublishes everything in it), revoke [delivery

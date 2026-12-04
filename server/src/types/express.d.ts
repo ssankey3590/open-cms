@@ -10,6 +10,8 @@ declare global {
       user?: { id: ObjectId; email: string; name: string; orgRole: OrgRole; preferences?: Partial<UserPreferences> };
       // How the request was authenticated: the sign-in cookie, or a personal access token.
       authVia?: 'session' | 'token';
+      // The signed-in session the cookie names (services/sessions.ts); unset for tokens.
+      sessionId?: ObjectId;
       // Set by loadTeam. teamRole is the effective role: org admins act as team admins.
       team?: TeamDoc;
       teamRole?: TeamRole;

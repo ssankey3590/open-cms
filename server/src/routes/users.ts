@@ -11,6 +11,7 @@ import type { UserDoc } from '../db/schema';
 import { recordAudit, target } from '../services/audit';
 import { adminUserDto, userDto } from '../services/dto';
 import { signInLocks, unlockSignIn } from '../services/loginThrottle';
+import { endSessions } from '../services/sessions';
 
 const router = Router();
 
@@ -65,6 +66,16 @@ router.delete('/:userId/sign-in-lock', async (req: Request<{ userId: string }>, 
   res.json(adminUserDto(user));
 });
 
+// DELETE /api/users/:userId/sessions — signs someone out everywhere (services/sessions.ts);
+// their personal access tokens keep working. Returns how many sessions ended.
+router.delete('/:userId/sessions', async (req: Request<{ userId: string }>, res: Response) => {
+  const user = await collections().users.findOne({ _id: parseId(req.params.userId) });
+  if (!user) throw notFound('User not found');
+  const ended = await endSessions(user._id);
+  await recordAudit({ actorId: req.user!.id, action: 'user.signed_out_everywhere', target: target('user', user._id), details: { sessions: ended } });
+  res.json({ ended });
+});
+
 const createBody = z.object({
   email: z.email().trim().toLowerCase(),
   name: z.string().trim().min(1).max(120),
@@ -117,6 +128,7 @@ router.patch('/:userId', async (req: Request<{ userId: string }>, res: Response)
     { returnDocument: 'after' },
   );
   if (!updated) throw notFound('User not found');
+  if (body.isActive === false) await endSessions(id);
   res.json((await adminUsers([updated]))[0]);
 });
 

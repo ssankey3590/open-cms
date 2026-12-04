@@ -375,6 +375,31 @@ class OpenCMS:
         users shows signInLockedUntil). Returns the person, now with signInLockedUntil null."""
         return self.delete(f"/users/{self._user(person)['id']}/sign-in-lock")
 
+    def sign_out_user(self, person: str) -> dict:
+        """Signs someone out everywhere: ends every session they have in a browser (org admins; audited). Their personal
+        access tokens keep working. Returns {email, ended}: how many sessions ended."""
+        u = self._user(person)
+        return {"email": u["email"], **self.delete(f"/users/{u['id']}/sessions")}
+
+    # ── Your sessions (where you're signed in) ────────────────────────────────
+
+    def sessions(self) -> list:
+        """Where you're signed in, newest first: [{id, device (e.g. "Chrome on Windows"), ip, current, createdAt, lastSeenAt,
+        expiresAt}]. Through a token none is current: a token isn't a session."""
+        return self.get("/account/sessions")
+
+    def end_session(self, session: str) -> dict:
+        """Signs you out of one browser: session is its id or its device name when only one session has it."""
+        found = [s for s in self.sessions() if session in (s["id"], s["device"])]
+        if len(found) != 1:
+            raise OpenCMSError(404, f'No session "{session}"' if not found else f'More than one session is "{session}": use its id')
+        self.delete(f"/account/sessions/{found[0]['id']}")
+        return {"ended": 1, "id": found[0]["id"], "device": found[0]["device"]}
+
+    def end_other_sessions(self) -> dict:
+        """Signs you out of every browser (through a token, every session: none is this one). Tokens keep working. {ended}."""
+        return self.delete("/account/sessions?others=true")
+
     # ── Delivery: environments, tokens, webhooks, types ───────────────────────
 
     def environments(self, pid: str) -> list:
@@ -1659,6 +1684,10 @@ def main(argv: list[str] | None = None) -> int:
         (("--name",), {}), (("--org-role",), {"choices": ["member", "org_admin"]}),
         (("--deactivate",), {"action": "store_true"}), (("--activate",), {"action": "store_true"}))
     cmd("unlock-user", "let someone sign in again after too many wrong passwords paused it (org admins)", (("person",), {"help": "email, name or id"}))
+    cmd("sign-out-user", "sign someone out of every browser; their tokens keep working (org admins)", (("person",), {"help": "email, name or id"}))
+    cmd("sessions", "where you're signed in (browsers), newest first")
+    cmd("end-session", "sign out of one browser", (("session",), {"help": "its id, or its device (e.g. \"Chrome on Windows\") when only one has it"}))
+    cmd("end-other-sessions", "sign out of every browser (tokens keep working)")
     cmd("environments", "where a project's entries can be published", pid)
     cmd("add-environment", "a new environment", pid, (("uid",), {"help": "e.g. preview"}), (("name",), {"help": "e.g. Preview"}))
     cmd("rename-environment", "rename an environment", pid, (("uid",), {}), (("name",), {}))
@@ -1856,6 +1885,10 @@ def main(argv: list[str] | None = None) -> int:
                     raise OpenCMSError(400, "Give --activate or --deactivate, not both")
                 result = g.update_user(args.person, args.name, args.org_role, True if args.activate else False if args.deactivate else None)
             elif c == "unlock-user": result = g.unlock_user(args.person)
+            elif c == "sign-out-user": result = g.sign_out_user(args.person)
+            elif c == "sessions": result = g.sessions()
+            elif c == "end-session": result = g.end_session(args.session)
+            elif c == "end-other-sessions": result = g.end_other_sessions()
             elif c == "environments": result = g.environments(project())
             elif c == "add-environment": result = g.create_environment(project(), args.uid, args.name)
             elif c == "rename-environment": result = g.rename_environment(project(), args.uid, args.name)

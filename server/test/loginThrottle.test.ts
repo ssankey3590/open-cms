@@ -137,12 +137,12 @@ describe('sign-in locks for org admins', () => {
     const user = await createUser();
     await failures(user.email, LOGIN_THROTTLE.perAccountAndAddress);
 
-    const list = await api().get('/api/users').set('Cookie', cookieFor(admin));
+    const list = await api().get('/api/users').set('Cookie', await cookieFor(admin));
     const row = list.body.find((u: { id: string }) => u.id === user._id.toHexString());
     expect(row.signInLockedUntil).toEqual(expect.any(String));
     expect(list.body.find((u: { id: string }) => u.id === admin._id.toHexString()).signInLockedUntil).toBeNull();
 
-    const res = await api().delete(`/api/users/${user._id}/sign-in-lock`).set('Cookie', cookieFor(admin));
+    const res = await api().delete(`/api/users/${user._id}/sign-in-lock`).set('Cookie', await cookieFor(admin));
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ id: user._id.toHexString(), signInLockedUntil: null });
     expect((await signIn(user.email, PASSWORD)).status).toBe(200);
@@ -154,8 +154,8 @@ describe('sign-in locks for org admins', () => {
   it('is for org admins only, and 404s for an unknown user', async () => {
     const admin = await createUser({ orgRole: 'org_admin' });
     const member = await createUser();
-    expect((await api().delete(`/api/users/${admin._id}/sign-in-lock`).set('Cookie', cookieFor(member))).status).toBe(403);
-    expect((await api().delete('/api/users/0123456789abcdef01234567/sign-in-lock').set('Cookie', cookieFor(admin))).status).toBe(404);
+    expect((await api().delete(`/api/users/${admin._id}/sign-in-lock`).set('Cookie', await cookieFor(member))).status).toBe(403);
+    expect((await api().delete('/api/users/0123456789abcdef01234567/sign-in-lock').set('Cookie', await cookieFor(admin))).status).toBe(404);
   });
 });
 

@@ -37,6 +37,11 @@ export function UsersPage() {
   }
   const update = (id: string, body: Partial<AdminUser>) => call(`/users/${id}`, 'PATCH', body);
 
+  function signOutEverywhere(u: AdminUser) {
+    if (!confirm(`Sign ${u.name} out of every browser? Their access tokens keep working.`)) return;
+    void call(`/users/${u.id}/sessions`, 'DELETE');
+  }
+
   return (
     <AppShell>
       <Typography variant="h4" component="h1" sx={{ mb: 3 }}>Users</Typography>
@@ -71,6 +76,15 @@ export function UsersPage() {
                         {u.signInLockedUntil && (
                           <Button variant="outlined" onClick={() => call(`/users/${u.id}/sign-in-lock`, 'DELETE')} aria-label={`Unlock sign-in for ${u.name}`}>
                             Unlock
+                          </Button>
+                        )}
+                        {u.isActive && !isMe && (
+                          <Button
+                            variant="outlined"
+                            aria-label={`Sign out ${u.name} everywhere`}
+                            onClick={() => signOutEverywhere(u)}
+                          >
+                            Sign out everywhere
                           </Button>
                         )}
                         <TextField

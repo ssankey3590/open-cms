@@ -89,3 +89,25 @@ describe('color scheme setting', () => {
     expect(consoleErrors).toEqual([]);
   });
 });
+
+describe("where you're signed in", () => {
+  it('lists this browser and the others, and signs out of the others, then this one', async () => {
+    // The browser of the test above is still signed in as the same person.
+    await ui.goto('/account/settings');
+    const card = await ui.card("Where you're signed in");
+    await ui.expectText('This device');
+    await ui.expectText('Chrome on Linux');
+    const sessions = () => page.$$eval('[aria-label="Sessions"] li', items => items.length);
+    expect(await sessions()).toBeGreaterThanOrEqual(2);
+
+    page.once('dialog', d => void d.accept());
+    await ui.click(card, 'Sign out of all other sessions');
+    await page.waitForFunction(() => document.querySelectorAll('[aria-label="Sessions"] li').length === 1);
+    expect((await ui.api<{ current: boolean }[]>('/account/sessions')).map(s => s.current)).toEqual([true]);
+
+    await (await ui.byLabel(card, 'Sign out this device')).click();
+    await page.waitForFunction(() => location.pathname === '/login');
+    expect((await page.evaluate(() => fetch('/api/auth/me').then(r => r.status)))).toBe(401);
+    expect(consoleErrors).toEqual([]);
+  });
+});

@@ -86,6 +86,18 @@ export interface Project {
 }
 
 // GET /account/tokens (the token itself only comes back once, when created)
+// A browser you're signed in on (GET /account/sessions).
+export interface Session {
+  id: string;
+  device: string;
+  userAgent: string;
+  ip: string;
+  current: boolean;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+}
+
 export interface PersonalToken {
   id: string;
   name: string;

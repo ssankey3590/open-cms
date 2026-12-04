@@ -758,6 +758,55 @@ Feature: Claude's command line
     When Claude runs `opencms.py unlock-user nobody@example.com`
     Then the command fails with status 404
 
+  Scenario: Seeing where you're signed in and signing out of other devices
+    Given "Olive Owner" has signed in on the phone
+    When Claude runs `opencms.py sessions`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      [
+        { "device": "Safari on iPhone", "current": false },
+        { "device": "Firefox on Linux", "current": false }
+      ]
+      """
+    When Claude runs `opencms.py end-session "Safari on iPhone"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "ended": 1, "device": "Safari on iPhone" }
+      """
+    And "Olive Owner" is signed out on the phone
+    And "Olive Owner" is still signed in on the browser
+    When Claude runs `opencms.py end-session "Safari on iPhone"`
+    Then the command fails with status 404
+    When Claude runs `opencms.py end-other-sessions`
+    Then the command's output contains:
+      """
+      { "ended": 1 }
+      """
+    And "Olive Owner" is signed out on the browser
+    When Claude runs `opencms.py whoami`
+    Then the command succeeds
+
+  Scenario: Signing someone out everywhere
+    Given an org admin "Ada Admin"
+    And a user "Mo Member"
+    And "Mo Member" has signed in on the laptop
+    And "Mo Member" has signed in on the phone
+    When Claude runs `opencms.py sign-out-user mo.member@example.com`
+    Then the command fails with status 403
+    And "Mo Member" is still signed in on the phone
+    Given "Ada Admin" has given Claude a personal access token
+    When Claude runs `opencms.py sign-out-user mo.member@example.com`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "email": "mo.member@example.com", "ended": 2 }
+      """
+    And "Mo Member" is signed out on the laptop
+    And "Mo Member" is signed out on the phone
+    And the audit log has "Ada Admin" signing "Mo Member" out everywhere
+
   Scenario: Deleting a project only once it's confirmed with its slug
     When Claude runs `opencms.py delete-project "Harbor Site"`
     Then the command succeeds

@@ -102,6 +102,8 @@ python3 scripts/opencms.py save-to-library "Demo Project" content_type sdp  # li
 python3 scripts/opencms.py audit-log "Demo Project" --limit 20             # who did what, newest first
 python3 scripts/opencms.py users                                           # org admins: create-user, update-user --deactivate
 python3 scripts/opencms.py unlock-user pat@example.com                     # org admins: sign-in paused by wrong passwords (signInLockedUntil)
+python3 scripts/opencms.py sign-out-user pat@example.com                   # org admins: end every browser session (tokens keep working)
+python3 scripts/opencms.py sessions                                        # where you're signed in; end-session <id|device>, end-other-sessions
 python3 scripts/opencms.py delete-project "Old Project"              # what deleting it would delete (nothing deleted)
 python3 scripts/opencms.py delete-project "Old Project" --confirm old-project   # deletes it and all it holds (owners)
 python3 scripts/opencms.py delete-team "Old Team"                    # what deleting it would delete (nothing deleted)
@@ -127,6 +129,9 @@ The `api` command reaches every endpoint the app uses (see `reference/api.md`). 
   templates, assets and files (a team: every project, plus its library and sections), and can't
   be undone. Run `delete-project` / `delete-team` without `--confirm` first, show the user the
   summary, and pass `--confirm <slug>` only after they confirm by giving the slug.
+- **Signing out is only when asked.** `end-other-sessions` signs the user out of every browser,
+  including the one they're using (Claude's token isn't a session, so none is "this one");
+  `sign-out-user` does the same to someone else. Say so first. Tokens keep working either way.
 - A 403 means the token's owner lacks that permission in the project; a 404 can also mean they
   aren't in the project. Say so rather than retrying.
 - Drafts may leave required fields empty; submitting for review and publishing need them filled.

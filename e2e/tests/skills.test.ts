@@ -745,6 +745,35 @@ describe.skipIf(!hasPython)('Claude skills', () => {
     expect(JSON.parse(JSON.parse(unlock.stdout.trim().split('\n')[1]!).result.content[0].text)).toMatchObject({ email: 'locked.out@example.com', signInLockedUntil: null });
     expect((await signIn('Str0ng-Password!')).status).toBe(200);
 
+    // Where people are signed in: Claude lists the token owner's sessions, ends one, and signs
+    // someone else out everywhere (the browser these tests drive stays signed in).
+    const cookieOf = (res: Response) => res.headers.getSetCookie().find(c => c.startsWith('token='))!.split(';')[0]!;
+    const me = (cookie: string) => fetch(`${inject('baseUrl')}/api/auth/me`, { headers: { Cookie: cookie } });
+    const script = cookieOf(await fetch(`${inject('baseUrl')}/api/auth/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': 'curl/8.5.0' }, body: JSON.stringify({ email: 'admin@opencms.dev', password: 'password123' }),
+    }));
+    const mine = opencms('sessions').out as { id: string; device: string; current: boolean }[];
+    const curl = mine.find(s => s.device === 'curl');
+    expect(curl).toMatchObject({ current: false });
+    expect(opencms('end-session', curl!.id).out).toMatchObject({ ended: 1, device: 'curl' });
+    expect((await me(script)).status).toBe(401);
+    const lockedOut = [cookieOf(await signIn('Str0ng-Password!')), cookieOf(await signIn('Str0ng-Password!'))];
+    expect(opencms('sign-out-user', 'locked.out@example.com').out).toMatchObject({ email: 'locked.out@example.com', ended: 3 });
+    for (const c of lockedOut) expect((await me(c)).status).toBe(401);
+    const again = cookieOf(await signIn('Str0ng-Password!'));
+    const sessionTools = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], {
+      env: env(), encoding: 'utf8', timeout: 120_000,
+      input: [
+        { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+        { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_sessions', arguments: {} } },
+        { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'opencms_users', arguments: { action: 'sign_out', person: 'Locked Out' } } },
+      ].map(m => JSON.stringify(m)).join('\n') + '\n',
+    });
+    const sessionReplies = sessionTools.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(JSON.parse(sessionReplies[1].result.content[0].text)).toEqual(expect.arrayContaining([expect.objectContaining({ current: false })]));
+    expect(JSON.parse(sessionReplies[2].result.content[0].text)).toMatchObject({ email: 'locked.out@example.com', ended: 1 });
+    expect((await me(again)).status).toBe(401);
+
     const messages = [
       { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
       { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_users', arguments: {} } },

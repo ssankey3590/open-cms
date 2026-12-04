@@ -10,6 +10,27 @@ administrator creates your account and gives you a temporary password.
 Your session is checked on every request, so if an administrator changes your role or deactivates
 your account, the change applies straight away.
 
+## Where you're signed in
+
+Each browser you sign in on stays signed in for 7 days, unless you sign out. To see them all, select
+**your name** at the top right, then **Settings**: **Where you're signed in** lists each one by its
+browser and system (for example "Chrome on Windows"), with its address and when it was last used.
+The one you're using is marked **This device**.
+
+- **Sign out** next to a session signs that browser out straight away. On **This device** it signs
+  you out here.
+- **Sign out of all other sessions** signs out every browser except this one. Use it if you signed in
+  on a shared computer, or if you see a session you don't recognize (then change your password too).
+- **Changing your password** signs out all your other sessions.
+- If your account is deactivated, or an administrator signs you out everywhere, every session ends
+  and you sign in again.
+
+[Personal access tokens](../08-claude/01-access-tokens.md) that you gave Claude or a script aren't
+sessions: signing out doesn't affect them. Revoke them on the **Access tokens** page.
+
+After an upgrade to the version that introduced this list, everyone is signed out once and signs in
+again.
+
 ## Too many wrong passwords
 
 To stop anyone guessing passwords, OpenCMS pauses sign-in for a while after too many wrong ones

@@ -19,6 +19,10 @@ How it's designed (tenancy, permissions, data model, documents, delivery) is in
 - Org admin user management, team and project membership, audit log
 - Protection against password guessing: sign-in pauses after too many wrong passwords (per
   account and address, per account, per address), and org admins can unlock it
+- Revocable sessions: Settings lists where you're signed in (browser and system, this device
+  marked) and signs out of any of them or all the others; changing your password signs out the
+  others, deactivating someone signs them out everywhere, and org admins can sign anyone out
+  everywhere. Personal access tokens are separate and keep working
 - `packages/shared`: permission model and helpers used by client and server
 
 **Content model**
@@ -362,6 +366,14 @@ container's IP.
 
 The nginx site must proxy every path to the app, including `/v1/` (the Delivery API), not
 only `/` and `/api/`.
+
+### Upgrade notes
+
+- **Revocable sessions (migration `013-sessions`).** Sign-in cookies now name a session stored
+  in the `sessions` collection, and cookies from earlier versions don't, so they're refused:
+  after this upgrade **everyone is signed out once and signs in again**. Nothing else is needed
+  (the migration runs on startup). Personal access tokens, delivery tokens and webhooks keep
+  working.
 
 ---
 

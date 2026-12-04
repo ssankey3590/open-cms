@@ -10,7 +10,7 @@ async function setup() {
   const reader = await createUser();
   const project = await createProject((await createTeam())._id, [[owner, 'owner'], [reader, 'subscriber']]);
   const make = async (u: { _id: unknown }, body: object = { name: 'Claude' }) =>
-    (await api().post('/api/account/tokens').set('Cookie', cookieFor(u as never)).send(body));
+    (await api().post('/api/account/tokens').set('Cookie', await cookieFor(u as never)).send(body));
   return { owner, reader, project, make };
 }
 
@@ -30,7 +30,7 @@ describe('personal access tokens', () => {
 
     // The token itself is never stored or listed.
     expect(JSON.stringify(await collections().personalTokens.find().toArray())).not.toContain(token);
-    const list = await api().get('/api/account/tokens').set('Cookie', cookieFor(owner));
+    const list = await api().get('/api/account/tokens').set('Cookie', await cookieFor(owner));
     expect(list.body).toEqual([expect.objectContaining({ name: 'Claude Desktop', lastUsedAt: null })]);
     expect(JSON.stringify(list.body)).not.toContain(token);
 
@@ -56,7 +56,7 @@ describe('personal access tokens', () => {
     const { owner, make } = await setup();
     const a = (await make(owner)).body;
     expect((await as(a.token).get('/api/auth/me')).status).toBe(200);
-    await api().delete(`/api/account/tokens/${a.id}`).set('Cookie', cookieFor(owner)).expect(204);
+    await api().delete(`/api/account/tokens/${a.id}`).set('Cookie', await cookieFor(owner)).expect(204);
     expect((await as(a.token).get('/api/auth/me')).body.error).toBe('Unknown, revoked or expired personal access token');
 
     const b = (await make(owner)).body;
@@ -74,7 +74,7 @@ describe('personal access tokens', () => {
     expect((await as('gpat_madeup').get('/api/auth/me')).status).toBe(401);
     // Someone else's token can't be revoked.
     const mine = (await make(owner)).body;
-    expect((await api().delete(`/api/account/tokens/${mine.id}`).set('Cookie', cookieFor(reader))).status).toBe(404);
+    expect((await api().delete(`/api/account/tokens/${mine.id}`).set('Cookie', await cookieFor(reader))).status).toBe(404);
 
     // Up to the limit in the database (one request each would be slow on a busy CI runner),
     // then the last allowed one and one too many through the API.

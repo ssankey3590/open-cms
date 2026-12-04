@@ -9,7 +9,9 @@ import { parseBody, parseId } from '../http/validate';
 import { requireAuth } from '../middleware/auth';
 import { recordAudit, target } from '../services/audit';
 import { preferencesDto } from '../services/dto';
+import { TOKEN_COOKIE } from '../services/authTokens';
 import { newPersonalToken, personalTokenDto } from '../services/personalTokens';
+import { endSessions, sessionDto } from '../services/sessions';
 
 // Mounted at /api/account: the signed-in person's own settings.
 const router = Router();
@@ -32,6 +34,28 @@ router.patch('/preferences', async (req: Request, res: Response) => {
   );
   if (!user) throw notFound('User not found');
   res.json(preferencesDto(user.preferences));
+});
+
+// GET /api/account/sessions — where you're signed in, newest first; `current` marks the
+// session making this request (none through a personal access token).
+router.get('/sessions', async (req: Request, res: Response) => {
+  const list = await collections().sessions.find({ userId: req.user!.id, expiresAt: { $gt: new Date() } }).sort({ createdAt: -1, _id: -1 }).toArray();
+  res.json(list.map(s => sessionDto(s, req.sessionId)));
+});
+
+// DELETE /api/account/sessions?others=true — signs you out everywhere else: every session
+// but this one (through a personal access token, every session). Returns how many ended.
+router.delete('/sessions', async (req: Request, res: Response) => {
+  if (req.query.others !== 'true') throw badRequest('Add ?others=true to end all your other sessions');
+  res.json({ ended: await endSessions(req.user!.id, req.sessionId) });
+});
+
+// DELETE /api/account/sessions/:id — ends one of your sessions (this one signs you out)
+router.delete('/sessions/:id', async (req: Request<{ id: string }>, res: Response) => {
+  const doc = await collections().sessions.findOneAndDelete({ _id: parseId(req.params.id), userId: req.user!.id });
+  if (!doc) throw notFound('Session not found');
+  if (req.sessionId?.equals(doc._id)) res.clearCookie(TOKEN_COOKIE);
+  res.status(204).send();
 });
 
 // GET /api/account/tokens — your personal access tokens (never the tokens themselves)

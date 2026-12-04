@@ -18,8 +18,8 @@ async function setup() {
   const there = await createTeam([[admin, 'team_admin'], [member, 'member']]);
   const source = await createProject(here._id, [[admin, 'owner']]);
   const target = await createProject(there._id, [[admin, 'owner']]);
-  const as = (u: { _id: unknown }) => {
-    const cookie = cookieFor(u as never);
+  const as = async (u: { _id: unknown }) => {
+    const cookie = await cookieFor(u as never);
     return {
       get: (p: string) => api().get(p).set('Cookie', cookie),
       post: (p: string, b: object = {}) => api().post(p).set('Cookie', cookie).send(b),
@@ -27,14 +27,14 @@ async function setup() {
       send: (p: string, body: string) => api().post(p).set('Cookie', cookie).set('Content-Type', 'text/plain').send(body),
     };
   };
-  const a = as(admin);
+  const a = await as(admin);
   const S = `/api/projects/${source._id}`;
   await a.post(`${S}/global-fields`, { title: 'Address', schema: address }).expect(201);
   await a.post(`${S}/content-types`, { title: 'Office', schema: office }).expect(201);
   await a.post(`${S}/templates`, { contentType: 'office', name: 'Brochure' }).expect(201);
   await a.post(`${S}/library`, { kind: 'content_type', uid: 'office' }).expect(200);
   await a.post(`${S}/library`, { kind: 'global_field', uid: 'address' }).expect(200);
-  return { admin: a, member: as(member), here, there, S, T: `/api/projects/${target._id}` };
+  return { admin: a, member: await as(member), here, there, S, T: `/api/projects/${target._id}` };
 }
 
 describe('moving a team library between installations', () => {

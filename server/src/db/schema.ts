@@ -403,6 +403,18 @@ export interface LoginFailureDoc {
   at: Date;
 }
 
+// Org-level. One signed-in browser (services/sessions.ts): the sign-in cookie's token names
+// it, and requireAuth refuses the cookie once it's gone. A TTL index removes it at expiresAt.
+export interface SessionDoc {
+  _id: ObjectId;
+  userId: ObjectId;
+  createdAt: Date;
+  lastSeenAt: Date;             // updated at most about once a minute
+  expiresAt: Date;
+  userAgent: string;            // as the browser sent it at sign-in
+  ip: string;                   // req.ip (see TRUST_PROXY)
+}
+
 export interface MigrationDoc {
   _id: string;
   appliedAt: Date;

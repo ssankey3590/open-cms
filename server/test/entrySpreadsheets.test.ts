@@ -20,7 +20,7 @@ async function setup() {
   const outsider = await createUser();
   const project = await createProject((await createTeam())._id, [[owner, 'owner']]);
   const base = `/api/projects/${project._id}`;
-  const cookie = cookieFor(owner);
+  const cookie = await cookieFor(owner);
   const get = (path: string, c = cookie) => api().get(base + path).set('Cookie', c);
   const post = (path: string, b: object = {}, c = cookie) => api().post(base + path).set('Cookie', c).send(b);
   const put = (path: string, b: object) => api().put(base + path).set('Cookie', cookie).send(b);
@@ -44,7 +44,7 @@ async function setup() {
   } }).expect(201)).body.id as string;
   await put(`/entries/${mug}/translations/fr-fr`, { fields: { title: 'Tasse' }, version: 1 }).expect(200);
   const plate = (await post('/entries', { contentType: 'product', fields: { title: 'Plate', price: 8 } }).expect(201)).body.id as string;
-  return { get, post, sheet, maker, mug, plate, outsider: cookieFor(outsider) };
+  return { get, post, sheet, maker, mug, plate, outsider: await cookieFor(outsider) };
 }
 
 describe('entry spreadsheets', () => {

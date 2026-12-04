@@ -1,13 +1,14 @@
 // Signing in, sessions and passwords; user administration, preferences and personal
 // access tokens.
+import { createHmac } from 'node:crypto';
 import { Given, Then, When, type DataTable } from '@cucumber/cucumber';
 import { ObjectId } from 'mongodb';
-import type { Response } from 'supertest';
+import request, { type Response } from 'supertest';
 import { collections } from '../../server/src/db/mongo';
 import { newPersonalToken } from '../../server/src/services/personalTokens';
 import { insertUser, PASSWORD } from '../support/fixtures';
 import { assert } from '../support/expect';
-import type { OpenCMSWorld, Method } from '../support/world';
+import { app, type OpenCMSWorld, type Method } from '../support/world';
 
 function setCookies(res: Response): string[] {
   return ([] as string[]).concat(res.headers['set-cookie'] ?? []);
@@ -49,9 +50,9 @@ Then('the response doesn\'t include the password hash', function (this: OpenCMSW
   assert.doesNotMatch(JSON.stringify(this.lastResponse().body), /passwordHash|\$2[aby]\$/);
 });
 
-// A session is just the cookie; World.send adds it for any named person.
-Given('{string} is signed in', function (this: OpenCMSWorld, name: string) {
-  this.user(name);
+// A session in "the browser", which World.send uses for any named person.
+Given('{string} is signed in', async function (this: OpenCMSWorld, name: string) {
+  await this.cookie(name);
 });
 
 When('an org admin deactivates {string}', async function (this: OpenCMSWorld, name: string) {
@@ -390,4 +391,121 @@ Then('the list shows only the first characters of each token', function (this: O
     if (key.startsWith('personal token:')) assert.ok(!text.includes((value as PersonalToken).token), 'A token is listed in full');
   }
   for (const t of body) assert.match(t.display, /^gpat_.{7}…$/);
+});
+
+// ── Where you're signed in (sessions) ───────────────────────────────────────────────
+
+// The devices people sign in on, by the browser each one sends. "the browser" is the session
+// every other step uses for that person (OpenCMSWorld.cookie, Firefox on Linux).
+const DEVICES: Record<string, string> = {
+  laptop: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  phone: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+  tablet: 'Mozilla/5.0 (iPad; CPU OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1',
+};
+
+const deviceKey = (name: string, device: string) => `session:${name}:${device}`;
+
+async function deviceCookie(world: OpenCMSWorld, name: string, device: string): Promise<string> {
+  if (device === 'browser') return world.cookie(name);
+  const cookie = world.vars.get(deviceKey(name, device)) as string | undefined;
+  if (!cookie) throw new Error(`"${name}" hasn't signed in on the ${device} in this scenario`);
+  return cookie;
+}
+
+// The session id inside the cookie's token (its payload's sid).
+function sessionId(cookie: string): string {
+  const payload = JSON.parse(Buffer.from(cookie.slice('token='.length).split('.')[1]!, 'base64url').toString()) as { sid?: string };
+  if (!payload.sid) throw new Error('The cookie names no session');
+  return payload.sid;
+}
+
+async function sendOn(world: OpenCMSWorld, name: string, device: string, method: Method, path: string, body?: unknown) {
+  return world.send(null, method, path, body, { headers: { Cookie: await deviceCookie(world, name, device) } });
+}
+
+async function signedIn(world: OpenCMSWorld, name: string, device: string): Promise<boolean> {
+  const res = await request(app).get('/api/auth/me').set('Cookie', await deviceCookie(world, name, device));
+  if (res.status !== 200 && res.status !== 401) throw new Error(`GET /api/auth/me → ${res.status}: ${JSON.stringify(res.body)}`);
+  return res.status === 200 && res.body.user.email === world.user(name).email;
+}
+
+Given('{string} has signed in on the {word}', async function (this: OpenCMSWorld, name: string, device: string) {
+  const userAgent = DEVICES[device];
+  if (!userAgent) throw new Error(`Unknown device "${device}" (${Object.keys(DEVICES).join(', ')})`);
+  const res = await this.send(null, 'POST', '/api/auth/login', { email: this.user(name).email, password: PASSWORD }, { headers: { 'User-Agent': userAgent } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const cookie = setCookies(res).find(c => c.startsWith('token='));
+  assert.ok(cookie, 'No token cookie was set');
+  this.vars.set(deviceKey(name, device), cookie.split(';')[0]!);
+});
+
+When('{string} lists their sessions on the {word}', async function (this: OpenCMSWorld, name: string, device: string) {
+  await sendOn(this, name, device, 'GET', '/api/account/sessions');
+});
+
+// Columns: device (as the Settings page names it) and "this device" (yes or no).
+Then('the sessions listed are, newest first:', function (this: OpenCMSWorld, table: DataTable) {
+  const body = this.lastResponse().body as { device: string; current: boolean }[];
+  assert.deepStrictEqual(
+    body.map(s => ({ device: s.device, current: s.current })),
+    table.hashes().map(r => ({ device: r.device!, current: /^yes$/i.test(r['this device']!.trim()) })),
+  );
+});
+
+When('{string} signs out on the {word}', async function (this: OpenCMSWorld, name: string, device: string) {
+  await sendOn(this, name, device, 'POST', '/api/auth/logout');
+});
+
+When('{string} ends the session on the {word} from the {word}', async function (this: OpenCMSWorld, name: string, target: string, device: string) {
+  const id = sessionId(await deviceCookie(this, name, target));
+  await sendOn(this, name, device, 'DELETE', `/api/account/sessions/${id}`);
+});
+
+When('{string} ends the session of {string} on the {word} from the {word}', async function (this: OpenCMSWorld, name: string, owner: string, target: string, device: string) {
+  const id = sessionId(await deviceCookie(this, owner, target));
+  await sendOn(this, name, device, 'DELETE', `/api/account/sessions/${id}`);
+});
+
+When('{string} signs out of all other sessions on the {word}', async function (this: OpenCMSWorld, name: string, device: string) {
+  await sendOn(this, name, device, 'DELETE', '/api/account/sessions?others=true');
+});
+
+When('{string} changes the password to {string} on the {word}', async function (this: OpenCMSWorld, name: string, password: string, device: string) {
+  await sendOn(this, name, device, 'PATCH', '/api/auth/password', { currentPassword: PASSWORD, newPassword: password });
+});
+
+Then('{string} is signed out on the {word}', async function (this: OpenCMSWorld, name: string, device: string) {
+  assert.equal(await signedIn(this, name, device), false, `"${name}" is still signed in on the ${device}`);
+});
+
+Then('{string} is still signed in on the {word}', async function (this: OpenCMSWorld, name: string, device: string) {
+  assert.equal(await signedIn(this, name, device), true, `"${name}" was signed out on the ${device}`);
+});
+
+When('{string} signs {string} out everywhere', async function (this: OpenCMSWorld, actor: string, name: string) {
+  await this.send(actor, 'DELETE', `/api/users/${this.user(name)._id.toHexString()}/sessions`);
+});
+
+Then('the audit log has {string} signing {string} out everywhere', async function (this: OpenCMSWorld, actor: string, name: string) {
+  const entry = await collections().auditLog.findOne({ action: 'user.signed_out_everywhere', 'target.id': this.user(name)._id });
+  assert.ok(entry, 'No audit entry for signing out everywhere');
+  assert.ok(entry.actorId.equals(this.user(actor)._id), 'The audit entry names someone else');
+});
+
+Given('the session of {string} on the {word} is {int} days old', async function (this: OpenCMSWorld, name: string, device: string, days: number) {
+  const createdAt = new Date(Date.now() - days * 86_400_000);
+  const res = await collections().sessions.updateOne(
+    { _id: new ObjectId(sessionId(await deviceCookie(this, name, device))) },
+    { $set: { createdAt, lastSeenAt: createdAt, expiresAt: new Date(createdAt.getTime() + 7 * 86_400_000) } },
+  );
+  assert.equal(res.matchedCount, 1, 'No such session');
+});
+
+// A token signed the way OpenCMS signed them before sessions: the user id and nothing else.
+When('{string} uses a sign-in cookie from before sessions', async function (this: OpenCMSWorld, name: string) {
+  const part = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const unsigned = `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ sub: this.user(name)._id.toHexString(), iat: now, exp: now + 86_400 })}`;
+  const signature = createHmac('sha256', process.env.JWT_SECRET!).update(unsigned).digest('base64url');
+  await this.send(null, 'GET', '/api/auth/me', undefined, { headers: { Cookie: `token=${unsigned}.${signature}` } });
 });

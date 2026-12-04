@@ -13,8 +13,8 @@ async function setup() {
   const project = await createProject(team._id, [[owner, 'owner'], [editor, 'editor']]);
   await addTeamMember(team._id, newcomer);
   const base = `/api/projects/${project._id}`;
-  const as = (u: { _id: unknown }) => {
-    const cookie = cookieFor(u as never);
+  const as = async (u: { _id: unknown }) => {
+    const cookie = await cookieFor(u as never);
     return {
       get: (p: string) => api().get(base + p).set('Cookie', cookie),
       post: (p: string, b: object = {}) => api().post(base + p).set('Cookie', cookie).send(b),
@@ -23,12 +23,12 @@ async function setup() {
       del: (p: string) => api().delete(base + p).set('Cookie', cookie),
     };
   };
-  const o = as(owner);
+  const o = await as(owner);
   await o.post('/content-types', { title: 'Contract', schema }).expect(201);
   await o.post('/content-types', { title: 'Memo', schema }).expect(201);
   const version = async () => (await o.get('/roles')).body.permissionsVersion as number;
   const create = async (name: string, from: string) => o.post('/roles', { name, from, permissionsVersion: await version() });
-  return { owner: o, editor: as(editor), newcomer: as(newcomer), newcomerId: newcomer._id.toHexString(), project, team, version, create };
+  return { owner: o, editor: await as(editor), newcomer: await as(newcomer), newcomerId: newcomer._id.toHexString(), project, team, version, create };
 }
 
 describe('custom roles', () => {
@@ -84,7 +84,7 @@ describe('custom roles', () => {
     await create('Legal', 'editor');
     await owner.post('/members', { userId: newcomerId, role: 'custom:legal' }).expect(201);
     const holder = (await collections().projectMembers.findOne({ role: 'custom:legal' }))!.userId;
-    expect((await api().get(`/api/teams/${team._id}/projects`).set('Cookie', cookieFor({ _id: holder }))).body[0]).toMatchObject({ myRole: 'custom:legal', myRoleName: 'Legal' });
+    expect((await api().get(`/api/teams/${team._id}/projects`).set('Cookie', await cookieFor({ _id: holder }))).body[0]).toMatchObject({ myRole: 'custom:legal', myRoleName: 'Legal' });
     const blocked = await owner.del(`/roles/custom:legal?permissionsVersion=${await version()}`);
     expect(blocked.status).toBe(409);
     expect(blocked.body.details).toEqual({ code: 'role_in_use', members: 1 });

@@ -278,7 +278,7 @@ Then('nothing of the spreadsheet was kept', async function (this: OpenCMSWorld) 
 
 async function writeSpreadsheet(world: OpenCMSWorld, actor: string, format: string, name: string, body: string) {
   const res = await request(app).post(world.projectPath(`/spreadsheets/write`))
-    .query({ format, name }).set('Cookie', world.cookie(actor)).set('Content-Type', 'text/plain').send(body)
+    .query({ format, name }).set('Cookie', await world.cookie(actor)).set('Content-Type', 'text/plain').send(body)
     .buffer(true).parse((r, cb) => {
       const chunks: Buffer[] = [];
       r.on('data', (c: Buffer) => chunks.push(c));
