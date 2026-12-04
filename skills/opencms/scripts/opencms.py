@@ -381,6 +381,14 @@ class OpenCMS:
         u = self._user(person)
         return {"email": u["email"], **self.delete(f"/users/{u['id']}/sessions")}
 
+    def reset_password(self, person: str, password: str) -> dict:
+        """Gives someone a temporary password (org admins; not your own: change that in the app's Settings). It must meet
+        the password rules; pass it on to them yourself. They have to choose a new one when they next sign in, and until
+        then the API refuses everything else, their tokens included (403 password_change_required). Signs them out
+        everywhere, lets them sign in at once if wrong passwords had paused it, and is audited. Returns the person with
+        mustChangePassword true and endedSessions."""
+        return self.post(f"/users/{self._user(person)['id']}/password", {"password": password})
+
     # ── Your sessions (where you're signed in) ────────────────────────────────
 
     def sessions(self) -> list:
@@ -1685,6 +1693,8 @@ def main(argv: list[str] | None = None) -> int:
         (("--deactivate",), {"action": "store_true"}), (("--activate",), {"action": "store_true"}))
     cmd("unlock-user", "let someone sign in again after too many wrong passwords paused it (org admins)", (("person",), {"help": "email, name or id"}))
     cmd("sign-out-user", "sign someone out of every browser; their tokens keep working (org admins)", (("person",), {"help": "email, name or id"}))
+    cmd("reset-password", "give someone a temporary password they must change when they next sign in (org admins)",
+        (("person",), {"help": "email, name or id"}), (("password",), {"help": "the temporary password; the password rules apply"}))
     cmd("sessions", "where you're signed in (browsers), newest first")
     cmd("end-session", "sign out of one browser", (("session",), {"help": "its id, or its device (e.g. \"Chrome on Windows\") when only one has it"}))
     cmd("end-other-sessions", "sign out of every browser (tokens keep working)")
@@ -1886,6 +1896,7 @@ def main(argv: list[str] | None = None) -> int:
                 result = g.update_user(args.person, args.name, args.org_role, True if args.activate else False if args.deactivate else None)
             elif c == "unlock-user": result = g.unlock_user(args.person)
             elif c == "sign-out-user": result = g.sign_out_user(args.person)
+            elif c == "reset-password": result = g.reset_password(args.person, args.password)
             elif c == "sessions": result = g.sessions()
             elif c == "end-session": result = g.end_session(args.session)
             elif c == "end-other-sessions": result = g.end_other_sessions()

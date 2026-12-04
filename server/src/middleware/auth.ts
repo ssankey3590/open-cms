@@ -11,7 +11,24 @@ import { activeSession } from '../services/sessions';
 // session is checked too, so it can be ended at any time (services/sessions.ts).
 // Scripts and assistants send a personal access token instead of the cookie
 // (Authorization: Bearer gpat_…); it acts as its owner, checked the same way.
+// Someone holding a temporary password from an org admin is refused everything until
+// they choose their own (403 password_change_required), through a token too.
 export async function requireAuth(req: Request, _res: Response, next: NextFunction) {
+  await authenticate(req);
+  if (req.user!.mustChangePassword) {
+    throw new HttpError(403, 'Choose a new password first: an administrator gave you a temporary one.', { code: 'password_change_required' });
+  }
+  next();
+}
+
+// Only for GET /auth/me and PATCH /auth/password: what still works before a temporary
+// password has been replaced (signing out needs no authentication).
+export async function requireAuthAllowingPasswordChange(req: Request, _res: Response, next: NextFunction) {
+  await authenticate(req);
+  next();
+}
+
+async function authenticate(req: Request) {
   const bearer = req.get('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1];
   let userId: ObjectId | null = null;
   if (bearer) {
@@ -35,8 +52,10 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
   const user = await collections().users.findOne({ _id: userId });
   if (!user || !user.isActive) throw new HttpError(401, 'Not authenticated');
 
-  req.user = { id: user._id, email: user.email, name: user.name, orgRole: user.orgRole, preferences: user.preferences };
-  next();
+  req.user = {
+    id: user._id, email: user.email, name: user.name, orgRole: user.orgRole,
+    mustChangePassword: user.mustChangePassword === true, preferences: user.preferences,
+  };
 }
 
 export function requireOrgAdmin(req: Request, _res: Response, next: NextFunction) {

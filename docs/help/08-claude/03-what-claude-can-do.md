@@ -83,7 +83,12 @@ log](../07-administration/06-audit-log.md), and save content types and global fi
 library](../05-content-model/05-sharing/02-team-library.md) or remove them. Organization
 administrators can have it create teams and accounts, change people's organization role,
 deactivate or reactivate accounts, unlock the sign-in of someone paused after [too many
-wrong passwords](../01-getting-started/01-signing-in.md), and sign someone out of every browser.
+wrong passwords](../01-getting-started/01-signing-in.md), sign someone out of every browser, and
+reset someone's password: Claude sets a temporary password for you to pass on, and they pick
+their own when they next sign in.
+
+If an administrator has reset *your* password, Claude can't do anything for you until you've
+signed in and chosen a new one: your token waits for it too.
 
 Claude can also show [where you're signed in](../01-getting-started/01-signing-in.md) and sign you
 out of one browser or all of them. Its own token isn't a session, so it keeps working; as Claude

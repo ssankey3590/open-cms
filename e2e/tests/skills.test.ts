@@ -774,6 +774,29 @@ describe.skipIf(!hasPython)('Claude skills', () => {
     expect(JSON.parse(sessionReplies[2].result.content[0].text)).toMatchObject({ email: 'locked.out@example.com', ended: 1 });
     expect((await me(again)).status).toBe(401);
 
+    // Resetting a password: Claude gives a temporary one (command line, then the MCP tool),
+    // which signs the person out and only lets them choose a new one.
+    const beforeReset = cookieOf(await signIn('Str0ng-Password!'));
+    expect(opencms('reset-password', 'locked.out@example.com', 'Temp0rary-Pass!').out)
+      .toMatchObject({ email: 'locked.out@example.com', mustChangePassword: true, endedSessions: 1 });
+    expect((await me(beforeReset)).status).toBe(401);
+    expect((await signIn('Str0ng-Password!')).status).toBe(401);
+    const temporary = await signIn('Temp0rary-Pass!');
+    expect((await temporary.json()).user).toMatchObject({ mustChangePassword: true });
+    const teams = await fetch(`${inject('baseUrl')}/api/teams`, { headers: { Cookie: cookieOf(temporary) } });
+    expect(teams.status).toBe(403);
+    expect((await teams.json()).details).toEqual({ code: 'password_change_required' });
+    const resetTool = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], {
+      env: env(), encoding: 'utf8', timeout: 120_000,
+      input: [
+        { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+        { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_users', arguments: { action: 'reset_password', person: 'Locked Out', password: 'An0ther-Temp!' } } },
+      ].map(m => JSON.stringify(m)).join('\n') + '\n',
+    });
+    expect(JSON.parse(JSON.parse(resetTool.stdout.trim().split('\n')[1]!).result.content[0].text))
+      .toMatchObject({ email: 'locked.out@example.com', mustChangePassword: true, endedSessions: 1 });
+    expect((await signIn('An0ther-Temp!')).status).toBe(200);
+
     const messages = [
       { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
       { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_users', arguments: {} } },

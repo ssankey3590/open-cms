@@ -24,13 +24,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   }
 
+  async function changePassword(currentPassword: string, newPassword: string) {
+    const { endedSessions } = await api<{ endedSessions: number }>('/auth/password', 'PATCH', { currentPassword, newPassword });
+    setUser(u => u && { ...u, mustChangePassword: false });
+    return endedSessions;
+  }
+
   async function savePreferences(changes: Partial<UserPreferences>) {
     const preferences = await api<UserPreferences>('/account/preferences', 'PATCH', changes);
     setUser(u => u && { ...u, preferences });
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, savePreferences }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, changePassword, savePreferences }}>
       {children}
     </AuthContext.Provider>
   );

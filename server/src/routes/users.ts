@@ -76,6 +76,30 @@ router.delete('/:userId/sessions', async (req: Request<{ userId: string }>, res:
   res.json({ ended });
 });
 
+const resetBody = z.object({ password: z.string() });
+
+// POST /api/users/:userId/password — gives someone a temporary password (not yourself:
+// change your own under Settings). They must choose their own on next sign-in; it ends
+// their sessions and any sign-in pause, and is audited (without the password).
+router.post('/:userId/password', async (req: Request<{ userId: string }>, res: Response) => {
+  const id = parseId(req.params.userId);
+  const { password } = parseBody(resetBody, req.body);
+  if (!(await collections().users.findOne({ _id: id }))) throw notFound('User not found');
+  if (id.equals(req.user!.id)) throw badRequest('You cannot reset your own password. Change it under Settings.');
+  if (!isStrongPassword(password)) throw badRequest(PASSWORD_RULES);
+
+  const updated = await collections().users.findOneAndUpdate(
+    { _id: id },
+    { $set: { passwordHash: await bcrypt.hash(password, 12), mustChangePassword: true, updatedAt: new Date() } },
+    { returnDocument: 'after' },
+  );
+  if (!updated) throw notFound('User not found');
+  const endedSessions = await endSessions(id);
+  await unlockSignIn(updated.email);
+  await recordAudit({ actorId: req.user!.id, action: 'user.password_reset', target: target('user', id), details: { sessions: endedSessions } });
+  res.json({ ...adminUserDto(updated), endedSessions });
+});
+
 const createBody = z.object({
   email: z.email().trim().toLowerCase(),
   name: z.string().trim().min(1).max(120),
@@ -99,6 +123,7 @@ router.post('/', async (req: Request, res: Response) => {
     passwordHash: await bcrypt.hash(body.password, 12),
     orgRole: body.orgRole,
     isActive: true,
+    mustChangePassword: true,   // the password is a temporary one the admin passes on
     createdAt: now,
     updatedAt: now,
   };

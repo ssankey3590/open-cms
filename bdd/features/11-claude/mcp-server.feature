@@ -665,6 +665,23 @@ Feature: Claude Desktop's connector
     And "Mo Member" is signed out on the laptop
     And the audit log has "Ada Admin" signing "Mo Member" out everywhere
 
+  Scenario: Giving someone a temporary password with a tool
+    Given an org admin "Ada Admin"
+    And "Ada Admin" has given Claude a personal access token
+    And a user "Mo Member"
+    And "Mo Member" has signed in on the laptop
+    When Claude Desktop calls the tool "opencms_users" with:
+      """
+      { "action": "reset_password", "person": "Mo Member", "password": "Temp0rary-Pass!" }
+      """
+    Then the tool's result contains:
+      """
+      { "email": "mo.member@example.com", "mustChangePassword": true, "endedSessions": 1 }
+      """
+    And "Mo Member" is signed out on the laptop
+    And "Mo Member" can sign in with "Temp0rary-Pass!"
+    And the audit log has "Ada Admin" resetting the password of "Mo Member"
+
   Scenario: Reference documents for writing schemas and values
     When Claude Desktop calls the tool "opencms_reference" with:
       """

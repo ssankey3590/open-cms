@@ -6,7 +6,7 @@ import { PASSWORD_RULES, isStrongPassword } from '@opencms/shared';
 import { collections } from '../db/mongo';
 import { HttpError, badRequest } from '../http/errors';
 import { parseBody } from '../http/validate';
-import { requireAuth } from '../middleware/auth';
+import { requireAuthAllowingPasswordChange } from '../middleware/auth';
 import { TOKEN_COOKIE, cookieOptions, signToken, verifyToken } from '../services/authTokens';
 import { currentUserDto } from '../services/dto';
 import { clearSignInFailures, recordSignInFailure, signInWait, waitMessage } from '../services/loginThrottle';
@@ -59,9 +59,9 @@ router.post('/logout', async (req: Request, res: Response) => {
 });
 
 // GET /api/auth/me
-router.get('/me', requireAuth, (req: Request, res: Response) => {
+router.get('/me', requireAuthAllowingPasswordChange, (req: Request, res: Response) => {
   const u = req.user!;
-  res.json({ user: currentUserDto({ _id: u.id, email: u.email, name: u.name, orgRole: u.orgRole, preferences: u.preferences }) });
+  res.json({ user: currentUserDto({ _id: u.id, email: u.email, name: u.name, orgRole: u.orgRole, mustChangePassword: u.mustChangePassword, preferences: u.preferences }) });
 });
 
 const passwordBody = z.object({
@@ -70,8 +70,9 @@ const passwordBody = z.object({
 });
 
 // PATCH /api/auth/password — change own password. Ends your other sessions (all of them
-// through a personal access token, which has none of its own).
-router.patch('/password', requireAuth, async (req: Request, res: Response) => {
+// through a personal access token, which has none of its own). Replacing a temporary
+// password from an org admin clears mustChangePassword; the new one has to differ from it.
+router.patch('/password', requireAuthAllowingPasswordChange, async (req: Request, res: Response) => {
   const { currentPassword, newPassword } = parseBody(passwordBody, req.body);
   const { users } = collections();
 
@@ -80,10 +81,13 @@ router.patch('/password', requireAuth, async (req: Request, res: Response) => {
     throw new HttpError(401, 'Current password is incorrect');
   }
   if (!isStrongPassword(newPassword)) throw badRequest(PASSWORD_RULES);
+  if (user.mustChangePassword && newPassword === currentPassword) {
+    throw badRequest('Choose a password of your own, not the temporary one.');
+  }
 
   await users.updateOne(
     { _id: user._id },
-    { $set: { passwordHash: await bcrypt.hash(newPassword, 12), updatedAt: new Date() } },
+    { $set: { passwordHash: await bcrypt.hash(newPassword, 12), updatedAt: new Date() }, $unset: { mustChangePassword: '' } },
   );
   const endedSessions = await endSessions(user._id, req.sessionId);
   res.json({ message: 'Password updated successfully', endedSessions });

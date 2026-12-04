@@ -103,6 +103,7 @@ python3 scripts/opencms.py audit-log "Demo Project" --limit 20             # who
 python3 scripts/opencms.py users                                           # org admins: create-user, update-user --deactivate
 python3 scripts/opencms.py unlock-user pat@example.com                     # org admins: sign-in paused by wrong passwords (signInLockedUntil)
 python3 scripts/opencms.py sign-out-user pat@example.com                   # org admins: end every browser session (tokens keep working)
+python3 scripts/opencms.py reset-password pat@example.com 'Temp0rary-Pass!'  # org admins: a temporary password they must change at next sign-in
 python3 scripts/opencms.py sessions                                        # where you're signed in; end-session <id|device>, end-other-sessions
 python3 scripts/opencms.py delete-project "Old Project"              # what deleting it would delete (nothing deleted)
 python3 scripts/opencms.py delete-project "Old Project" --confirm old-project   # deletes it and all it holds (owners)
@@ -132,6 +133,13 @@ The `api` command reaches every endpoint the app uses (see `reference/api.md`). 
 - **Signing out is only when asked.** `end-other-sessions` signs the user out of every browser,
   including the one they're using (Claude's token isn't a session, so none is "this one");
   `sign-out-user` does the same to someone else. Say so first. Tokens keep working either way.
+- **Resetting a password is only when asked.** `reset-password` signs the person out everywhere
+  and gives them a temporary password (it must meet the password rules: 10+ characters with
+  upper and lower case, a number and a symbol) that they must replace when they next sign in;
+  the user passes it on, so show it to them. `create-user` passwords are temporary the same way.
+- **A 403 `password_change_required`** means the token's owner was given a temporary password:
+  nothing works through the token until they choose a new one in the app (`whoami` shows
+  `mustChangePassword`). Tell the user; don't retry.
 - A 403 means the token's owner lacks that permission in the project; a 404 can also mean they
   aren't in the project. Say so rather than retrying.
 - Drafts may leave required fields empty; submitting for review and publishing need them filled.

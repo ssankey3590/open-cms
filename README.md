@@ -23,6 +23,9 @@ How it's designed (tenancy, permissions, data model, documents, delivery) is in
   marked) and signs out of any of them or all the others; changing your password signs out the
   others, deactivating someone signs them out everywhere, and org admins can sign anyone out
   everywhere. Personal access tokens are separate and keep working
+- Password changes on Settings, and admin password resets: org admins give someone a temporary
+  password (signing them out everywhere and lifting a sign-in pause), and accounts they add start
+  with one; the person has to choose their own before anything else works, tokens included
 - `packages/shared`: permission model and helpers used by client and server
 
 **Content model**

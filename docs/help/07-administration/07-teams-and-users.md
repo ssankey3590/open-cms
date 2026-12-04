@@ -5,7 +5,24 @@
 **Users** in the top menu lists everyone in the organization. Under **Add a user**, enter the
 person's **Name**, **Email** and a **Temporary password**, choose their **Org role**, and select
 **Create user**. **Deactivate** blocks someone's access immediately and signs them out of every
-browser; **Reactivate** restores it.
+browser; **Reactivate** restores it. The password you give a new account is temporary: the person
+chooses their own the first time they sign in, and their row shows **Temporary password** until
+they have.
+
+### Resetting someone's password
+
+If someone has forgotten their password, select **Reset password…** in their row, enter a
+**Temporary password** that follows the password rules shown under it, and select **Reset
+password**. Give them the temporary password yourself (OpenCMS doesn't send it). Resetting:
+
+- signs them out of every browser straight away,
+- lets them sign in at once, even if too many wrong passwords had paused their sign-in,
+- makes them choose a new password of their own when they sign in, before they can do anything
+  else, through their personal access tokens too (see
+  [Signing in](../01-getting-started/01-signing-in.md)).
+
+It's recorded in the audit log (without the password). You can't reset your own password this way:
+change it on your **Settings** page.
 
 ### Signing someone out everywhere
 

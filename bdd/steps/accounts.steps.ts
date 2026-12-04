@@ -509,3 +509,30 @@ When('{string} uses a sign-in cookie from before sessions', async function (this
   const signature = createHmac('sha256', process.env.JWT_SECRET!).update(unsigned).digest('base64url');
   await this.send(null, 'GET', '/api/auth/me', undefined, { headers: { Cookie: `token=${unsigned}.${signature}` } });
 });
+
+// ── Resetting a password (org admins) ───────────────────────────────────────────────
+
+When('{string} resets the password of {string} to {string}', async function (this: OpenCMSWorld, actor: string, name: string, password: string) {
+  await this.send(actor, 'POST', `${userPath(this, name)}/password`, { password });
+});
+
+Given('{string} has reset the password of {string} to {string}', async function (this: OpenCMSWorld, actor: string, name: string, password: string) {
+  await this.must(actor, 'POST', `${userPath(this, name)}/password`, { password });
+});
+
+// Straight into the database, keeping the password they have: what an org admin's reset
+// leaves behind, without having to sign in again with a new one.
+Given('{string} has been given a temporary password', async function (this: OpenCMSWorld, name: string) {
+  await collections().users.updateOne({ _id: this.user(name)._id }, { $set: { mustChangePassword: true } });
+});
+
+Then('{string} can no longer sign in with their old password', async function (this: OpenCMSWorld, name: string) {
+  const res = await this.send(null, 'POST', '/api/auth/login', { email: this.user(name).email, password: PASSWORD });
+  assert.equal(res.status, 401, JSON.stringify(res.body));
+});
+
+Then('the audit log has {string} resetting the password of {string}', async function (this: OpenCMSWorld, actor: string, name: string) {
+  const entry = await collections().auditLog.findOne({ action: 'user.password_reset', 'target.id': this.user(name)._id });
+  assert.ok(entry, 'No audit entry for the password reset');
+  assert.ok(entry.actorId.equals(this.user(actor)._id), 'The audit entry names someone else');
+});
