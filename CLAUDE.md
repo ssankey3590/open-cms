@@ -18,7 +18,7 @@ From the repo root:
 - `npm run build`: builds shared, then server, then client. Order matters (see below).
 
 - `npm run test:bdd`: the Gherkin features in `bdd/` (Cucumber.js; not part of `npm test`; CI's `bdd` job runs `.build/bdd.sh` and blocks the image build). One file or scenario: `npm run test:bdd --workspace=bdd -- features/05-entries/history.feature[:line]`; `-- --dry-run` lists undefined or ambiguous steps.
-- `npm run test:e2e`: browser tests in `e2e/` (not part of `npm test`; CI runs them in the `e2e` job via `.build/e2e.sh`, and they block the image build). They need Chrome, installed once with `npx puppeteer browsers install chrome-headless-shell`.
+- `npm run test:e2e`: browser tests in `e2e/` (not part of `npm test`; run locally on a release branch before its pull request, see "Branches and pull requests"; CI runs them in the `e2e` job via `.build/e2e.sh`, and they block the image build). They need Chrome, installed once with `npx puppeteer browsers install chrome-headless-shell`.
 
 Single test file or test name:
 
@@ -35,9 +35,12 @@ Features are built **test-first, red-green-refactor**:
 2. **Green.** Write the least code that makes them pass.
 3. **Refactor.** Clean up the code and the tests while everything stays green.
 
-The local loop is unit tests and BDD; before a change goes up, run `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:bdd` and `npm run build`. **Browser (e2e) tests aren't part of it**: don't write them first or run them while developing. They belong to the pull request, where CI's `e2e` job runs them; add or update the e2e tests a change needs (such as the step in `e2e/tests/skills.test.ts` for a new Claude ability) when it's ready for review.
+The local loop on a feature branch is unit tests and BDD; before it's merged into a release branch, run `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:bdd` and `npm run build`. **Browser (e2e) tests aren't part of it**: don't write them first or run them while developing a feature. Add or update the e2e tests a change needs (such as the step in `e2e/tests/skills.test.ts` for a new Claude ability) once it's ready for release; they run with the rest of the suite on the release branch before its pull request (below), and again in CI's `e2e` job.
 
-**Branches and pull requests.** Open a GitHub pull request only to merge a feature branch directly into `main`; don't stack pull requests between feature branches. Merge one feature branch into another directly instead, and only once `npm test` and `npm run test:bdd` pass on the merged result.
+**Branches and pull requests.** GitHub Actions minutes are spent per pull request: CI and security run only on pull requests (each push to an open one runs them again) and on `main`. So changes go to GitHub in releases:
+- Each feature (when several are recommended, each one of them) is built on its own local feature branch, `feat/<name>`, off `main`, or off the release branch when it builds on a feature already merged there.
+- Feature branches are merged directly (`git merge`, never a pull request between branches) into one release branch, `feature/release-<N>`: `N` is one more than the highest release number used so far, locally or on GitHub (the first is `feature/release-1`), and never reused. Merge each feature only once `npm test` and `npm run test:bdd` pass on the merged result.
+- Only release branches are pushed to GitHub, and each gets one pull request into `main`. Before pushing it and opening that pull request, run the **whole** suite on the release branch locally and see every part pass: `npm run lint`, `npm run typecheck`, `npm test` (unit), `npm run test:bdd`, `npm run test:e2e` and `npm run build`. Push fixes to an open release pull request together, not commit by commit, since every push runs CI again.
 
 `bash scripts/startup.sh` does the whole local setup (README steps 2–8: secrets, `server/.env`, infra, Garage, migrate, seed) and asks before replacing existing secrets or `.env` (`--reset` starts over). Local infra: `docker compose -f compose.yaml -f compose.dev.yaml up -d mongo mongo-setup garage`. Always pass both files locally. First-time setup is `scripts/init-secrets.sh` and `scripts/init-garage.sh` (README steps 3–5). `init-secrets.sh` also writes `server/.env` (`MONGODB_URI`, `JWT_SECRET`) when it's missing, and asks before replacing existing secrets (`--reset` skips the question; with no terminal it keeps them). New secrets need new database and Garage volumes. From the host, `MONGODB_URI` needs `directConnection=true`, because the replica set advertises itself as `mongo:27017`.
 
