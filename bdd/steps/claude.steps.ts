@@ -9,6 +9,7 @@ import { Given, Then, When, type DataTable } from '@cucumber/cucumber';
 import JSZip from 'jszip';
 import sharp from 'sharp';
 import { readSpreadsheet } from '../../server/src/services/spreadsheets';
+import { earlier } from '../support/clock';
 import { assert, expectSubset, valueAt } from '../support/expect';
 import type { OpenCMSWorld } from '../support/world';
 
@@ -32,6 +33,7 @@ interface Claude {
   runs: Run[];
   checked: number;           // runs already checked by "every command succeeds"
   replies: McpReply[];       // the MCP server's replies to the last session
+  lastRunMs?: number;        // how long the last command or connector session took
 }
 
 interface McpReply { jsonrpc: string; id: number | string | null; result?: Record<string, unknown>; error?: { code: number; message: string } }
@@ -61,6 +63,7 @@ function environment(state: Claude): NodeJS.ProcessEnv {
 // Runs a Python script without blocking: the app answering it runs in this same process.
 function python(state: Claude, script: string, args: string[], input?: string): Promise<Run> {
   return new Promise((resolve, reject) => {
+    const started = performance.now();
     const child = spawn(PYTHON, [script, ...args], { cwd: state.work, env: environment(state), stdio: 'pipe' });
     let stdout = '';
     let stderr = '';
@@ -73,6 +76,7 @@ function python(state: Claude, script: string, args: string[], input?: string): 
     });
     child.on('close', code => {
       clearTimeout(timer);
+      state.lastRunMs = performance.now() - started;
       resolve({ args, code, stdout, stderr });
     });
     child.stdin.end(input ?? '');
@@ -100,6 +104,28 @@ Given('{string} has revoked Claude\'s token', async function (this: OpenCMSWorld
   const state = await claude(this);
   assert.equal(state.tokenOwner, name, `Claude's token isn't ${name}'s`);
   await this.must(name, 'DELETE', `/api/account/tokens/${state.tokenId}`);
+});
+
+// The API's limit counts token requests by address: these come from Claude's computer
+// (this machine) with Claude's token, using up the allowance as if its minute had started
+// (60 - seconds) seconds ago.
+Given('Claude has used up this minute\'s requests, which come back in {int} seconds', SLOW, async function (this: OpenCMSWorld, seconds: number) {
+  const state = await claude(this);
+  const limit = Number(process.env.API_RATE_LIMIT);
+  assert.ok(limit > 0, 'Say how many requests the API allows first');
+  const headers = { Authorization: `Bearer ${state.token}`, 'X-Forwarded-For': '127.0.0.1' };
+  await earlier((60 - seconds) * 1000, async () => {
+    for (let i = 0; i < limit; i++) {
+      const res = await this.send(null, 'GET', '/api/auth/me', undefined, { headers });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+    }
+  });
+});
+
+Then('Claude waited about {int} seconds for OpenCMS', function (this: OpenCMSWorld, seconds: number) {
+  const ms = (this.vars.get('claude') as Claude | undefined)?.lastRunMs;
+  assert.ok(ms !== undefined, 'Claude hasn\'t run anything yet');
+  assert.ok(ms >= (seconds - 0.5) * 1000 && ms < (seconds + 30) * 1000, `It took ${Math.round(ms)} ms`);
 });
 
 // So only what `opencms.py configure` saves can tell the script where the app is.

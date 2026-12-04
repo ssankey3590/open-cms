@@ -8,8 +8,9 @@ export function userDto(u: Pick<UserDoc, '_id' | 'email' | 'name' | 'orgRole'>) 
 }
 
 // The signed-in person, with their own settings (not shown to anyone else).
-export function currentUserDto(u: Pick<UserDoc, '_id' | 'email' | 'name' | 'orgRole' | 'preferences'>) {
-  return { ...userDto(u), preferences: preferencesDto(u.preferences) };
+// mustChangePassword: signed in with a temporary password an org admin gave them.
+export function currentUserDto(u: Pick<UserDoc, '_id' | 'email' | 'name' | 'orgRole' | 'mustChangePassword' | 'preferences'>) {
+  return { ...userDto(u), mustChangePassword: u.mustChangePassword === true, preferences: preferencesDto(u.preferences) };
 }
 
 export function preferencesDto(p: UserDoc['preferences']): UserPreferences {
@@ -17,9 +18,10 @@ export function preferencesDto(p: UserDoc['preferences']): UserPreferences {
 }
 
 // The org admin's user list also shows account status, and until when sign-in is paused
-// after too many wrong passwords (services/loginThrottle.ts signInLocks; null if it isn't).
+// after too many wrong passwords (services/loginThrottle.ts signInLocks; null if it isn't),
+// and whether they still have to replace a temporary password.
 export function adminUserDto(u: UserDoc, signInLockedUntil: Date | null = null) {
-  return { ...userDto(u), isActive: u.isActive, createdAt: u.createdAt, signInLockedUntil };
+  return { ...userDto(u), isActive: u.isActive, mustChangePassword: u.mustChangePassword === true, createdAt: u.createdAt, signInLockedUntil };
 }
 
 export function teamDto(t: TeamDoc) {

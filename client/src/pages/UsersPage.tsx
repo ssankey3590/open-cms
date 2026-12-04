@@ -18,6 +18,7 @@ import { useAuth } from '../contexts/AuthContext';
 import type { AdminUser } from '../types/api';
 import { api, errorMessage } from '../utils/api';
 import { useApi } from '../utils/useApi';
+import { ResetPasswordDialog } from './ResetPasswordDialog';
 
 const ORG_ROLE_LABELS: Record<OrgRole, string> = { org_admin: 'Org admin', member: 'Member' };
 
@@ -25,6 +26,7 @@ export function UsersPage() {
   const { user: me } = useAuth();
   const users = useApi<AdminUser[]>('/users');
   const [error, setError] = useState('');
+  const [resetting, setResetting] = useState<AdminUser | null>(null);
 
   async function call(path: string, method: 'PATCH' | 'DELETE', body?: Partial<AdminUser>) {
     setError('');
@@ -64,6 +66,11 @@ export function UsersPage() {
                     <TableCell>
                       <Stack direction="row" spacing={1}>
                         {!u.isActive && <Chip size="small" color="warning" label="Deactivated" />}
+                        {u.mustChangePassword && (
+                          <Tooltip title="Has to choose a new password at the next sign-in.">
+                            <Chip size="small" variant="outlined" label="Temporary password" />
+                          </Tooltip>
+                        )}
                         {u.signInLockedUntil && (
                           <Tooltip title={`Too many wrong passwords. Sign-in opens again at ${new Date(u.signInLockedUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`}>
                             <Chip size="small" color="error" variant="outlined" label="Sign-in locked" />
@@ -85,6 +92,11 @@ export function UsersPage() {
                             onClick={() => signOutEverywhere(u)}
                           >
                             Sign out everywhere
+                          </Button>
+                        )}
+                        {!isMe && (
+                          <Button variant="outlined" aria-label={`Reset the password of ${u.name}`} onClick={() => setResetting(u)}>
+                            Reset password…
                           </Button>
                         )}
                         <TextField
@@ -110,6 +122,13 @@ export function UsersPage() {
         </Card>
         <CreateUser onCreated={users.reload} />
       </Stack>
+      {resetting && (
+        <ResetPasswordDialog
+          user={resetting}
+          onClose={() => setResetting(null)}
+          onReset={() => { setResetting(null); users.reload(); }}
+        />
+      )}
     </AppShell>
   );
 }

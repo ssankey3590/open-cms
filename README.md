@@ -19,10 +19,16 @@ How it's designed (tenancy, permissions, data model, documents, delivery) is in
 - Org admin user management, team and project membership, audit log
 - Protection against password guessing: sign-in pauses after too many wrong passwords (per
   account and address, per account, per address), and org admins can unlock it
+- A limit on how fast the API may be called: 1000 requests a minute (`API_RATE_LIMIT`) per
+  signed-in person, or per address for personal access tokens, sign-ins and anyone not signed
+  in; past it, 429 with `Retry-After`
 - Revocable sessions: Settings lists where you're signed in (browser and system, this device
   marked) and signs out of any of them or all the others; changing your password signs out the
   others, deactivating someone signs them out everywhere, and org admins can sign anyone out
   everywhere. Personal access tokens are separate and keep working
+- Password changes on Settings, and admin password resets: org admins give someone a temporary
+  password (signing them out everywhere and lifting a sign-in pause), and accounts they add start
+  with one; the person has to choose their own before anything else works, tokens included
 - `packages/shared`: permission model and helpers used by client and server
 
 **Content model**
@@ -527,7 +533,8 @@ For host-based dev these live in `server/.env`. In the container, the non-secret
 | `COOKIE_SECURE` | Optional. Force the `Secure` cookie flag on/off. Defaults to on when `NODE_ENV=production` | `false` |
 | `CORS_ORIGIN` | Optional. Comma-separated origins, only if the client is served from another origin | `https://cms.example.com` |
 | `DELIVERY_RATE_LIMIT` | Optional. Delivery API requests per minute per token | `600` (default) |
-| `TRUST_PROXY` | Optional. Express `trust proxy`: which proxies' `X-Forwarded-For` gives the client's address, which the sign-in throttle counts by. The default trusts loopback and private networks (nginx in compose); set it to your proxy's address or hop count if it's elsewhere, or `false` with no proxy | `loopback, linklocal, uniquelocal` (default) |
+| `API_RATE_LIMIT` | Optional. Requests per minute to the app's API (`/api`, but the health check): per person for someone signed in, per address for personal access tokens, sign-ins and anyone not signed in. Past it: 429 with `Retry-After` | `1000` (default) |
+| `TRUST_PROXY` | Optional. Express `trust proxy`: which proxies' `X-Forwarded-For` gives the client's address, which the sign-in throttle and the API's request limit count by. The default trusts loopback and private networks (nginx in compose); set it to your proxy's address or hop count if it's elsewhere, or `false` with no proxy | `loopback, linklocal, uniquelocal` (default) |
 | `WEBHOOK_ALLOW_PRIVATE_URLS` | Optional. Allow webhooks to private/local addresses. **Local development only** | `true` |
 | `ASSET_URL_SECRET` | Optional. Signs public asset URLs; derived from `JWT_SECRET` when not set (changing either changes every asset URL) | Long random string |
 | `STORAGE_DIR` | Optional. Folder for exported files when Garage isn't configured. Defaults to a folder in the system temp dir | `./.data/files` |

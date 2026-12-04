@@ -3,18 +3,22 @@
 All paths are under `/api` and need `Authorization: Bearer gpat_…` (opencms.py adds both).
 `P` = `/projects/:projectId`. Bodies are JSON unless noted. Errors: `{ "error", "details"? }`.
 Ids in paths are 24-hex strings; an unknown id or no access gives 404.
+Past the request limit (1000 a minute unless the CMS sets another; a token's requests count for
+the address they come from) any call answers 429 `rate_limited` with `Retry-After` and
+`details.retryAfter`, the seconds until that minute is up; opencms.py waits that long and resends once.
 
 ## You, teams and projects
 
 | | |
 |---|---|
-| `GET /auth/me` | the token's owner |
+| `GET /auth/me` | the token's owner; `mustChangePassword` true when they hold a temporary password from an org admin: until they change it (`PATCH /auth/password {currentPassword, newPassword}`, which clears it), every other call answers 403 `password_change_required`, through tokens too |
 | `GET /teams` · `POST /teams {name, slug?, description?, ownerId?}` (org admins) | teams (the first team owner defaults to you) |
 | `GET /teams/:t` · `PATCH /teams/:t {name?, description?}` | a team |
 | `GET /teams/:t/deletion` · `DELETE /teams/:t {confirm: <team slug>}` (team owners) | what deleting the team would delete (`projects`, counts of `entries`, `contentTypes`, `assets`…); deleting it with all its projects, content and files (400 `confirmation_required` without the right slug; can't be undone) |
 | `GET /teams/:t/members` · `POST /teams/:t/members {userId, teamRole?}` · `PATCH …/members/:userId {teamRole}` · `DELETE …/members/:userId` | team members; `teamRole` is `team_owner`, `team_admin` or `member` (changes: team admins and owners; only owners give, change or remove `team_owner`; find the userId with `/users/directory` or `/users/lookup`) |
 | `GET /teams/:t/projects` · `POST /teams/:t/projects {name, slug?, description?, ownerId?}` | projects (creating: team admins; the owner defaults to you) |
-| `GET /users` · `POST /users {name, email, password, orgRole?}` · `PATCH /users/:id {name?, orgRole?, isActive?}` | people (org admins); each has `signInLockedUntil` (when sign-in, paused after too many wrong passwords, opens again; null if it isn't) |
+| `GET /users` · `POST /users {name, email, password, orgRole?}` · `PATCH /users/:id {name?, orgRole?, isActive?}` | people (org admins); each has `signInLockedUntil` (when sign-in, paused after too many wrong passwords, opens again; null if it isn't) and `mustChangePassword`. A new account's password is temporary: they choose their own at first sign-in |
+| `POST /users/:id/password {password}` | gives someone a temporary password that meets the password rules (org admins; not your own: 400); they must change it at their next sign-in. Ends their sessions, lifts a sign-in pause, audited (`user.password_reset`); returns the user with `endedSessions` |
 | `DELETE /users/:id/sign-in-lock` | lets someone sign in again at once; returns the user (org admins). `POST /auth/login` answers 429 `too_many_attempts` with `Retry-After` while paused |
 | `DELETE /users/:id/sessions` | signs someone out of every browser (org admins; audited); `{ended}`. Their personal access tokens keep working. Deactivating someone (`isActive: false`) ends their sessions too |
 | `GET /account/sessions` | where you're signed in (browsers), newest first: `[{id, device, userAgent, ip, current, createdAt, lastSeenAt, expiresAt}]`; `device` reads like "Chrome on Windows". Through a token none is `current` |

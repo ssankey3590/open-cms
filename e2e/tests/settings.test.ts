@@ -111,3 +111,53 @@ describe("where you're signed in", () => {
     expect(consoleErrors).toEqual([]);
   });
 });
+
+describe('passwords', () => {
+  it('an org admin gives someone a temporary password under Users', async () => {
+    await ui.login('admin@opencms.dev');
+    await ui.api('/users', 'POST', { name: 'Pat Reset', email: 'pat.reset@example.com', password: 'F1rst-Password!' });
+    await ui.goto('/admin/users');
+    await (await ui.byLabel(page, 'Reset the password of Pat Reset')).click();
+    const dialog = await ui.dialog();
+    await ui.fill(dialog, 'Temporary password', 'short');
+    await ui.expectText('Password must be at least 10 characters');
+    expect(await ui.isDisabled('Reset password')).toBe(true);
+    await ui.fill(dialog, 'Temporary password', 'Temp0rary-Pass!');
+    await ui.click(dialog, 'Reset password');
+    await ui.dialogClosed();
+    const pat = (await ui.api<{ email: string; mustChangePassword: boolean }[]>('/users')).find(u => u.email === 'pat.reset@example.com');
+    expect(pat?.mustChangePassword).toBe(true);
+    await ui.logout();
+  });
+
+  it('asks for a new password after signing in with the temporary one, then lets the person in', async () => {
+    await ui.goto('/login');
+    await ui.fill(page, 'Email', 'pat.reset@example.com');
+    await ui.fill(page, 'Password', 'Temp0rary-Pass!');
+    await ui.click(page, 'Sign in');
+    await ui.expectText('Choose a new password');
+    expect(await page.evaluate(() => fetch('/api/teams').then(r => r.status))).toBe(403);
+
+    await ui.fill(page, 'Temporary password', 'Temp0rary-Pass!');
+    await ui.fill(page, 'New password', 'Ch0sen-Password!');
+    await ui.fill(page, 'Confirm new password', 'Ch0sen-Passwrd!');
+    await ui.expectText("The new passwords don't match.");
+    await ui.fill(page, 'Confirm new password', 'Ch0sen-Password!');
+    await ui.click(page, 'Save and continue');
+    await ui.expectText('Your teams');
+    expect((await ui.api<{ user: { mustChangePassword: boolean } }>('/auth/me')).user.mustChangePassword).toBe(false);
+  });
+
+  it('changes your own password on Settings', async () => {
+    await ui.accountMenu('Settings');
+    const card = await ui.card('Change password');
+    await ui.fill(card, 'Current password', 'Ch0sen-Password!');
+    await ui.fill(card, 'New password', 'Ch0sen-Again-2!');
+    await ui.fill(card, 'Confirm new password', 'Ch0sen-Again-2!');
+    await ui.click(card, 'Change password');
+    await ui.expectText('Password changed.');
+    await ui.logout();
+    await ui.login('pat.reset@example.com', 'Ch0sen-Again-2!');
+    expect(consoleErrors).toEqual([]);
+  });
+});

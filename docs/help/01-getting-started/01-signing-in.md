@@ -3,6 +3,23 @@
 Open OpenCMS in your browser and sign in with your email address and password. Your
 administrator creates your account and gives you a temporary password.
 
+## Choosing your own password
+
+The first time you sign in with a temporary password, OpenCMS asks you to **Choose a new
+password** before anything else. Enter the temporary password, then your new one twice, and select
+**Save and continue**. The new password must be at least 10 characters with an uppercase letter,
+a lowercase letter, a number and a special character, and can't be the temporary one. Until you've
+chosen it, nothing else works, including [personal access tokens](../08-claude/01-access-tokens.md)
+you made earlier. **Sign out** on that screen leaves it for later.
+
+To change your password at any other time, select **your name** at the top right, then
+**Settings**, and fill in **Change password**: your current password and the new one twice.
+Changing it signs out your other sessions.
+
+If you've forgotten your password, ask your organization administrator to reset it: they give you
+a new temporary password (which also signs you out everywhere), and you choose your own when you
+sign in with it.
+
 - If you can't sign in, ask your organization administrator: they can check that your account is
   active.
 - To sign out, select **your name** at the top right of any page, then **Sign out**.

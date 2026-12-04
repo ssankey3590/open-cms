@@ -13,6 +13,9 @@ export interface UserDoc {
   passwordHash: string;
   orgRole: OrgRole;
   isActive: boolean;
+  // Set by an org admin giving a temporary password (adding the account or resetting it);
+  // until the person picks their own, only /auth/me, changing it and signing out work.
+  mustChangePassword?: boolean;
   preferences?: Partial<UserPreferences>;   // missing ones are DEFAULT_PREFERENCES
   createdAt: Date;
   updatedAt: Date;

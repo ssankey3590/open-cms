@@ -807,6 +807,51 @@ Feature: Claude's command line
     And "Mo Member" is signed out on the phone
     And the audit log has "Ada Admin" signing "Mo Member" out everywhere
 
+  Scenario: Giving someone a temporary password
+    Given an org admin "Ada Admin"
+    And a user "Mo Member"
+    And "Mo Member" has signed in on the laptop
+    When Claude runs `opencms.py reset-password mo.member@example.com Temp0rary-Pass!`
+    Then the command fails with status 403
+    And "Mo Member" is still signed in on the laptop
+    Given "Ada Admin" has given Claude a personal access token
+    When Claude runs `opencms.py reset-password mo.member@example.com Temp0rary-Pass!`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "email": "mo.member@example.com", "mustChangePassword": true, "endedSessions": 1 }
+      """
+    And "Mo Member" is signed out on the laptop
+    And "Mo Member" can sign in with "Temp0rary-Pass!"
+    And the audit log has "Ada Admin" resetting the password of "Mo Member"
+    When Claude runs `opencms.py reset-password "Mo Member" short`
+    Then the command fails with status 400
+    When Claude runs `opencms.py reset-password "Ada Admin" Temp0rary-Pass!`
+    Then the command fails with status 400
+    When Claude runs `opencms.py reset-password nobody@example.com Temp0rary-Pass!`
+    Then the command fails with status 404
+
+  Scenario: Claude waits until a temporary password has been changed
+    Given "Olive Owner" has been given a temporary password
+    When Claude runs `opencms.py whoami`
+    Then the command's output contains:
+      """
+      { "email": "olive.owner@example.com", "mustChangePassword": true }
+      """
+    When Claude runs `opencms.py teams`
+    Then the command fails with status 403 and code "password_change_required"
+
+  Scenario: When OpenCMS asks Claude to slow down, the command waits and carries on
+    Given the API allows 3 requests a minute
+    And Claude has used up this minute's requests, which come back in 2 seconds
+    When Claude runs `opencms.py whoami`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "email": "olive.owner@example.com" }
+      """
+    And Claude waited about 2 seconds for OpenCMS
+
   Scenario: Deleting a project only once it's confirmed with its slug
     When Claude runs `opencms.py delete-project "Harbor Site"`
     Then the command succeeds

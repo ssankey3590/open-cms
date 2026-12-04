@@ -7,8 +7,9 @@ import request, { type Response } from 'supertest';
 import { collections } from '../../server/src/db/mongo';
 import { newPersonalToken } from '../../server/src/services/personalTokens';
 import { insertUser, PASSWORD } from '../support/fixtures';
+import { earlier } from '../support/clock';
 import { assert } from '../support/expect';
-import { app, type OpenCMSWorld, type Method } from '../support/world';
+import { app, type OpenCMSWorld, type Method, type SendOptions } from '../support/world';
 
 function setCookies(res: Response): string[] {
   return ([] as string[]).concat(res.headers['set-cookie'] ?? []);
@@ -508,4 +509,71 @@ When('{string} uses a sign-in cookie from before sessions', async function (this
   const unsigned = `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ sub: this.user(name)._id.toHexString(), iat: now, exp: now + 86_400 })}`;
   const signature = createHmac('sha256', process.env.JWT_SECRET!).update(unsigned).digest('base64url');
   await this.send(null, 'GET', '/api/auth/me', undefined, { headers: { Cookie: `token=${unsigned}.${signature}` } });
+});
+
+// ── Resetting a password (org admins) ───────────────────────────────────────────────
+
+When('{string} resets the password of {string} to {string}', async function (this: OpenCMSWorld, actor: string, name: string, password: string) {
+  await this.send(actor, 'POST', `${userPath(this, name)}/password`, { password });
+});
+
+Given('{string} has reset the password of {string} to {string}', async function (this: OpenCMSWorld, actor: string, name: string, password: string) {
+  await this.must(actor, 'POST', `${userPath(this, name)}/password`, { password });
+});
+
+// Straight into the database, keeping the password they have: what an org admin's reset
+// leaves behind, without having to sign in again with a new one.
+Given('{string} has been given a temporary password', async function (this: OpenCMSWorld, name: string) {
+  await collections().users.updateOne({ _id: this.user(name)._id }, { $set: { mustChangePassword: true } });
+});
+
+Then('{string} can no longer sign in with their old password', async function (this: OpenCMSWorld, name: string) {
+  const res = await this.send(null, 'POST', '/api/auth/login', { email: this.user(name).email, password: PASSWORD });
+  assert.equal(res.status, 401, JSON.stringify(res.body));
+});
+
+Then('the audit log has {string} resetting the password of {string}', async function (this: OpenCMSWorld, actor: string, name: string) {
+  const entry = await collections().auditLog.findOne({ action: 'user.password_reset', 'target.id': this.user(name)._id });
+  assert.ok(entry, 'No audit entry for the password reset');
+  assert.ok(entry.actorId.equals(this.user(actor)._id), 'The audit entry names someone else');
+});
+
+// ── Limits on how fast the API may be called ────────────────────────────────────────
+
+// Requests the limit lets through (any answer but 429), as someone or as no one.
+async function requests(world: OpenCMSWorld, actor: string | null, times: number, opts?: SendOptions) {
+  for (let i = 0; i < times; i++) {
+    const res = await world.send(actor, 'GET', '/api/auth/me', undefined, opts);
+    assert.notEqual(res.status, 429, `Request ${i + 1} of ${times} was already refused`);
+  }
+}
+
+const tokenFrom = (world: OpenCMSWorld, name: string, address: string): SendOptions =>
+  ({ headers: { ...bearer(personalToken(world, name).token).headers, ...from(address).headers } });
+
+Given('{string} has made {int} requests', async function (this: OpenCMSWorld, name: string, times: number) {
+  await requests(this, name, times);
+});
+
+Given('{string} made {int} requests over a minute ago', async function (this: OpenCMSWorld, name: string, times: number) {
+  await earlier(61_000, () => requests(this, name, times));
+});
+
+Given('the token {string} has been used for {int} requests from the address {string}', async function (this: OpenCMSWorld, name: string, times: number, address: string) {
+  await requests(this, null, times, tokenFrom(this, name, address));
+});
+
+Given('someone who isn\'t signed in has made {int} requests from the address {string}', async function (this: OpenCMSWorld, times: number, address: string) {
+  await requests(this, null, times, from(address));
+});
+
+When('the token {string} is used to send {word} {string} from the address {string}', async function (this: OpenCMSWorld, name: string, method: Method, path: string, address: string) {
+  await this.send(null, method, path, undefined, tokenFrom(this, name, address));
+});
+
+Then('the response says to try again within a minute', function (this: OpenCMSWorld) {
+  const res = this.lastResponse();
+  const seconds = Number(res.headers['retry-after']);
+  assert.ok(seconds > 0 && seconds <= 60, `Retry-After is "${res.headers['retry-after']}"`);
+  assert.equal(res.body?.details?.retryAfter, seconds);
 });

@@ -9,6 +9,9 @@ export interface AuthContextValue {
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  // Changes your own password (clearing mustChangePassword); returns how many of your
+  // other sessions were signed out.
+  changePassword: (currentPassword: string, newPassword: string) => Promise<number>;
   // Saves some of your settings to your account.
   savePreferences: (changes: Partial<UserPreferences>) => Promise<void>;
 }

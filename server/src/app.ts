@@ -13,6 +13,7 @@ import { publicAssets } from './routes/assets';
 import { drawioFiles, publicDiagrams } from './routes/diagrams';
 import { drawioDir } from './services/render/diagram';
 import { errorHandler } from './http/errors';
+import { apiRateLimit } from './http/rateLimit';
 import { trustProxySetting } from './http/trustProxy';
 
 // Builds the Express app without starting a listener, so tests can drive it directly.
@@ -30,13 +31,17 @@ export function createApp() {
       credentials: true,
     }));
   }
-  app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
 
   // APP_VERSION is baked into the image at build time (see Dockerfile / .build/package.sh).
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', version: process.env.APP_VERSION || 'dev' });
   });
+
+  // Every other API request counts towards the request limit, before its body is even read
+  // (http/rateLimit.ts).
+  app.use('/api', apiRateLimit);
+  app.use(express.json({ limit: '1mb' }));
 
   app.use('/api/auth', authRouter);
   app.use('/api/account', accountRouter);
