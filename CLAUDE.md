@@ -37,6 +37,8 @@ Features are built **test-first, red-green-refactor**:
 
 The local loop is unit tests and BDD; before a change goes up, run `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:bdd` and `npm run build`. **Browser (e2e) tests aren't part of it**: don't write them first or run them while developing. They belong to the pull request, where CI's `e2e` job runs them; add or update the e2e tests a change needs (such as the step in `e2e/tests/skills.test.ts` for a new Claude ability) when it's ready for review.
 
+**Branches and pull requests.** Open a GitHub pull request only to merge a feature branch directly into `main`; don't stack pull requests between feature branches. Merge one feature branch into another directly instead, and only once `npm test` and `npm run test:bdd` pass on the merged result.
+
 `bash scripts/startup.sh` does the whole local setup (README steps 2–8: secrets, `server/.env`, infra, Garage, migrate, seed) and asks before replacing existing secrets or `.env` (`--reset` starts over). Local infra: `docker compose -f compose.yaml -f compose.dev.yaml up -d mongo mongo-setup garage`. Always pass both files locally. First-time setup is `scripts/init-secrets.sh` and `scripts/init-garage.sh` (README steps 3–5). `init-secrets.sh` also writes `server/.env` (`MONGODB_URI`, `JWT_SECRET`) when it's missing, and asks before replacing existing secrets (`--reset` skips the question; with no terminal it keeps them). New secrets need new database and Garage volumes. From the host, `MONGODB_URI` needs `directConnection=true`, because the replica set advertises itself as `mongo:27017`.
 
 ## How `@opencms/shared` is resolved
