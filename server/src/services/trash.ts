@@ -106,6 +106,7 @@ export async function deleteForever(entry: EntryDoc, actorId: ObjectId, how: 'de
     deleted = true;
     await repos.entryVersions.deleteMany({ entryId: entry._id }, { session });
     await repos.published.deleteMany({ entryId: entry._id }, { session });   // none: trashing removed them
+    await repos.scheduled.deleteMany({ entryId: entry._id }, { session });   // all cancelled or past by now
     await dropPurge(entry, session);
     if (how === 'purged') await audit(entry, actorId, 'entry.purged', { deletedAt: entry.deletedAt, days: TRASH_RETENTION_DAYS }, session);
     else await audit(entry, actorId, 'entry.deleted', { forever: true }, session);

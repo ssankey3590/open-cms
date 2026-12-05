@@ -219,6 +219,15 @@ describe('cancelling', () => {
     await hoursPass(1);
     expect(await liveIn(as.owner, id)).toEqual([]);
   });
+
+  it('leaves no trace once the entry is deleted for good', async () => {
+    const { as, create } = await setup();
+    const { id } = await create(as.owner, { title: 'Mug', price: 5 });
+    await as.owner.post(`/entries/${id}/schedule`, { action: 'publish', environment: 'production', at: inHours(1) }).expect(201);
+    await as.owner.del(`/entries/${id}`).expect(204);
+    await as.owner.del(`/trash/${id}`).expect(204);
+    expect((await as.owner.get('/scheduled')).body).toEqual({ upcoming: [], recent: [] });
+  });
 });
 
 describe('the scheduled list', () => {
