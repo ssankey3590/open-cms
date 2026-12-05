@@ -1,10 +1,16 @@
-// Teams, projects and their members; deleting teams and projects; the audit log.
+// Teams, projects and their members; deleting teams and projects; the audit log; backups
+// and restore of the file store (the operator's scripts, through services/backup.ts).
+import { createHash } from 'node:crypto';
+import { mkdtemp, rm, unlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { Given, Then, When, type DataTable } from '@cucumber/cucumber';
 import { Collection, ObjectId } from 'mongodb';
 import sharp from 'sharp';
 import type { Response } from 'supertest';
 import { collections } from '../../server/src/db/mongo';
 import { forProject } from '../../server/src/db/projectScope';
+import { BackupError, readManifest, backup, restoreFiles } from '../../server/src/services/backup';
 import { insertUser, type ProjectFixture, type TeamFixture } from '../support/fixtures';
 import { assert, expectSubset } from '../support/expect';
 import type { OpenCMSWorld } from '../support/world';
@@ -371,4 +377,129 @@ Then('the project\'s audit log lists, newest first:', async function (this: Open
 Then('the project\'s audit log is empty', async function (this: OpenCMSWorld) {
   const res = await this.must(await overseer(this), 'GET', this.projectPath('/audit'));
   assert.deepStrictEqual(res.body, []);
+});
+
+// ── Backups and restore ─────────────────────────────────────────────────────────────
+// scripts/backup.sh runs mongodump, then services/backup.ts copies the file store and
+// writes the manifest; scripts/restore.sh checks the backup, runs mongorestore and puts
+// the files back. Here a stand-in takes mongodump's place, and the file store is the
+// scenario's memory store.
+
+interface BackupState {
+  dir: string;
+  atBackup?: Record<string, string>;      // key → sha256, when the backup was made
+  beforeRestore?: Record<string, string>;
+  restoreError?: unknown;
+}
+const backups = new WeakMap<OpenCMSWorld, BackupState>();
+
+const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex');
+
+function storeContents(world: OpenCMSWorld): Record<string, string> {
+  return Object.fromEntries([...world.store.files].map(([key, data]) => [key, sha256(data)]).sort());
+}
+
+function backupOf(world: OpenCMSWorld): BackupState {
+  const state = backups.get(world);
+  if (!state?.atBackup) throw new Error('No backup has been made in this scenario');
+  return state;
+}
+
+async function makeBackup(world: OpenCMSWorld) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'opencms-bdd-backup-'));
+  world.onCleanup(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(path.join(dir, 'mongo.archive.gz'), 'stand-in for mongodump --archive --gzip --oplog');
+  await backup(world.store, dir);
+  backups.set(world, { dir, atBackup: storeContents(world) });
+}
+
+Given('the operator has made a backup', async function (this: OpenCMSWorld) {
+  await makeBackup(this);
+});
+
+When('the operator makes a backup', async function (this: OpenCMSWorld) {
+  await makeBackup(this);
+});
+
+Then('the backup\'s manifest lists the database dump and every file in the file store', async function (this: OpenCMSWorld) {
+  const { dir } = backupOf(this);
+  const manifest = await readManifest(dir);
+  assert.equal(manifest.database?.path, 'mongo.archive.gz');
+  const listed = Object.fromEntries(manifest.files.map(f => [f.path, f.sha256]));
+  const expected = Object.fromEntries(Object.entries(storeContents(this)).map(([key, hash]) => [`files/${key}`, hash]));
+  assert.deepStrictEqual(listed, expected);
+  for (const f of manifest.files) assert.equal(f.size, this.store.files.get(f.path.slice('files/'.length))!.length);
+});
+
+Then('the backup holds {int} file(s)', async function (this: OpenCMSWorld, count: number) {
+  const manifest = await readManifest(backupOf(this).dir);
+  assert.equal(manifest.objects.count, count);
+  assert.equal(manifest.files.length, count);
+});
+
+Given('the file store has been lost', function (this: OpenCMSWorld) {
+  this.store.files.clear();
+});
+
+// What can happen to a backup on its way back: a disk error, a partial copy, tampering.
+const DAMAGE: Record<string, (dir: string, world: OpenCMSWorld) => Promise<void>> = {
+  'a file in the backup has been changed': async (dir, world) => {
+    const key = [...world.store.files.keys()].sort()[0]!;
+    await writeFile(path.join(dir, 'files', key), 'not what was backed up');
+  },
+  'a file in the backup has been deleted': async (dir, world) => {
+    await unlink(path.join(dir, 'files', [...world.store.files.keys()].sort()[0]!));
+  },
+  'a file has been added to the backup': async dir => {
+    await writeFile(path.join(dir, 'files', 'projects', 'slipped-in.txt'), 'never backed up');
+  },
+  'the database dump in the backup has been changed': async dir => {
+    await writeFile(path.join(dir, 'mongo.archive.gz'), 'another database');
+  },
+  'the database dump has been deleted from the backup': async dir => {
+    await unlink(path.join(dir, 'mongo.archive.gz'));
+  },
+  'the backup\'s manifest has been deleted': async dir => {
+    await unlink(path.join(dir, 'manifest.json'));
+  },
+};
+for (const [text, damage] of Object.entries(DAMAGE)) {
+  Given(text, async function (this: OpenCMSWorld) {
+    await damage(backupOf(this).dir, this);
+  });
+}
+
+When('the operator restores the backup', async function (this: OpenCMSWorld) {
+  const state = backupOf(this);
+  state.beforeRestore = storeContents(this);
+  state.restoreError = undefined;
+  try {
+    // restore.sh restores the database too, so it needs the dump.
+    await restoreFiles(this.store, state.dir, { requireDatabase: true });
+  } catch (err) {
+    state.restoreError = err;
+  }
+});
+
+Then('the restore succeeds', function (this: OpenCMSWorld) {
+  const { restoreError } = backupOf(this);
+  if (restoreError) throw restoreError;
+});
+
+Then('the restore is refused because {string}', function (this: OpenCMSWorld, problem: string) {
+  const { restoreError } = backupOf(this);
+  assert.ok(restoreError instanceof BackupError, `Expected the restore to be refused, got ${String(restoreError)}`);
+  assert.ok(restoreError.message.includes(problem), `"${restoreError.message}" doesn't say "${problem}"`);
+});
+
+Then('the file store holds exactly what it held when the backup was made', function (this: OpenCMSWorld) {
+  assert.deepStrictEqual(storeContents(this), backupOf(this).atBackup);
+});
+
+Then('the file store is as it was before the restore', function (this: OpenCMSWorld) {
+  assert.deepStrictEqual(storeContents(this), backupOf(this).beforeRestore);
+});
+
+Then('the file store is empty', function (this: OpenCMSWorld) {
+  assert.deepStrictEqual([...this.store.files.keys()], []);
 });

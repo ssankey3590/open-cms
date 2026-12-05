@@ -215,3 +215,7 @@ Then('the file received is a {word} image of {int} by {int} pixels', async funct
 When('{string} deletes the file {string}', async function (this: OpenCMSWorld, actor: string, name: string) {
   await this.sendInProject(actor, 'DELETE', `/assets/${assetId(this, name)}`);
 });
+
+Given('{string} has deleted the file {string}', async function (this: OpenCMSWorld, actor: string, name: string) {
+  await this.must(actor, 'DELETE', this.projectPath(`/assets/${assetId(this, name)}`));
+});

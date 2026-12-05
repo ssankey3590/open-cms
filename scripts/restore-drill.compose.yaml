@@ -1,0 +1,37 @@
+# Only for scripts/restore-drill.sh, on top of compose.yaml and under its own project name,
+# so the drill gets its own containers, network and volumes and never touches the real
+# stack: no fixed container names, no published ports, not on proxy-network. Garage isn't
+# started: the drill's app keeps its files in a local folder in its container (the same
+# FileStore code as Garage's), which the drill restores the backup's files into.
+
+services:
+  mongo:
+    container_name: !reset null
+    ports: !reset []
+
+  mongo-setup:
+    container_name: !reset null
+
+  garage:
+    container_name: !reset null
+    ports: !reset []
+
+  opencms:
+    container_name: !reset null
+    ports: !reset []
+    depends_on: !override
+      mongo-setup:
+        condition: service_completed_successfully
+    networks: !override
+      - opencms-network
+    environment:
+      GARAGE_ENDPOINT: ""
+      STORAGE_DIR: /tmp/opencms-files
+    volumes:
+      - ${OPENCMS_DRILL_BACKUP:?set by scripts/restore-drill.sh}:/backup:ro
+    healthcheck:
+      interval: 5s
+      start_period: 120s
+
+networks:
+  proxy-network: !reset {}

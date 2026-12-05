@@ -410,6 +410,34 @@ could be affected. An import never removes a section.
 - **Migrations** are a small runner recorded in the `migrations` collection that creates indexes; there are no collection validators, because every write goes through the app's Zod validation. The container runs them on every start.
 - **Tests** run against a real in-memory MongoDB replica set (`mongodb-memory-server`), so there's no Docker in CI; browser tests drive the built app in headless Chrome.
 
+### Operations: backups and restore
+
+Everything OpenCMS keeps is in two places, the database and the file store, and a backup
+takes both (README, "Backups and restore"):
+
+- **The database** is dumped with MongoDB's own `mongodump --archive --gzip --oplog`, run in
+  the `mongo` container: with the oplog, the dump is one consistent point in time even while
+  the app writes. Restoring drops the `opencms` database and runs `mongorestore --oplogReplay`
+  (not `--drop`, which re-creates the database users mid-restore and signs mongorestore
+  out before the oplog replay).
+- **The file store** is copied through the app's own `FileStore` (`list`, `get`, `put`), by
+  `server/src/services/backup.ts` run from the app image (`dist/backup.js`), so a backup of
+  Garage and of a local folder are the same thing, and a backup taken from one restores
+  into the other. Files are copied after the dump, so every file the dump refers to is
+  there unless it was deleted during the backup.
+- **A manifest** (`manifest.json`) records every file's size and sha256, the dump
+  included. Restoring checks the whole backup against it first and refuses one with a
+  changed, missing or extra file, or a manifest naming a path outside the backup, before
+  touching anything: a damaged backup is never half restored. Restoring the files makes the
+  store hold exactly the backup's objects (newer ones are deleted, as the database forgets
+  them) and reads every one back to check it arrived intact.
+- **The restore drill** restores a backup into a throwaway Compose project (own volumes and
+  network, no published ports, files in a local folder) and checks the app migrates and
+  serves on it. A backup that has never been restored isn't known to be a backup.
+
+Backups are an operator's job on the server, not something done in the app, so there's no
+API for them and no Claude tool.
+
 ### Repo shape
 
 ```
