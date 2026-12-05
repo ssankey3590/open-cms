@@ -13,7 +13,7 @@ import {
 import type { ProjectRepos } from '../db/projectScope';
 import type { EntryDoc, ProjectDoc } from '../db/schema';
 import { badRequest } from '../http/errors';
-import type { ContentTypeContext } from './entries';
+import { notTrashed, type ContentTypeContext } from './entries';
 import { chainFor } from './locales';
 import { publishedStatus } from './publishing';
 
@@ -41,17 +41,17 @@ export async function entrySpreadsheet(repos: ProjectRepos, project: ProjectDoc,
   const max = ENTRY_SPREADSHEET_LIMITS.maxEntries;
   if (opts.entryIds) {
     const ids = [...new Map(opts.entryIds.map(id => [id.toHexString(), id])).values()];
-    const found = await repos.entries.find({ _id: { $in: ids } }, { projection: { contentTypeUid: 1 } }).toArray();
+    const found = await repos.entries.find({ _id: { $in: ids }, ...notTrashed }, { projection: { contentTypeUid: 1 } }).toArray();
     if (found.length < ids.length) throw badRequest(`${ids.length - found.length} of the entries weren’t found`, { code: 'entries_not_found' });
     if (found.some(e => e.contentTypeUid !== ctx.doc.uid)) {
       throw badRequest(`Export entries of one content type at a time: these aren’t all ${ctx.doc.title} entries`, { code: 'mixed_content_types' });
     }
-  } else if (await repos.entries.countDocuments({ ...opts.filter, contentTypeUid: ctx.doc.uid }) > max) {
+  } else if (await repos.entries.countDocuments({ ...opts.filter, contentTypeUid: ctx.doc.uid, ...notTrashed }) > max) {
     throw badRequest(`There are more than ${max} ${ctx.doc.title} entries to export: narrow them down with filters, or pick the ones to export`, { code: 'too_many_entries' });
   }
 
   const entries = await repos.entries
-    .find(opts.entryIds ? { contentTypeUid: ctx.doc.uid, _id: { $in: opts.entryIds } } : { ...opts.filter, contentTypeUid: ctx.doc.uid })
+    .find(opts.entryIds ? { contentTypeUid: ctx.doc.uid, _id: { $in: opts.entryIds }, ...notTrashed } : { ...opts.filter, contentTypeUid: ctx.doc.uid, ...notTrashed })
     .sort({ updatedAt: -1, _id: -1 })
     .limit(max)
     .toArray();
@@ -60,7 +60,7 @@ export async function entrySpreadsheet(repos: ProjectRepos, project: ProjectDoc,
   const refIds = [...new Set(values.flatMap(v => collectReferences(ctx.resolved, v).map(r => r.id)))];
   const [linked, published] = await Promise.all([
     refIds.length
-      ? repos.entries.find({ _id: { $in: refIds.map(id => new ObjectId(id)) } }, { projection: { title: 1 } }).toArray()
+      ? repos.entries.find({ _id: { $in: refIds.map(id => new ObjectId(id)) }, ...notTrashed }, { projection: { title: 1 } }).toArray()
       : Promise.resolve([]),
     publishedStatus(repos, entries.map(e => e._id)),
   ]);

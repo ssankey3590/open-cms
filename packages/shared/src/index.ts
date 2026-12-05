@@ -8,6 +8,8 @@ export * from './fieldMoves';
 export * from './formLayout';
 export * from './sections';
 export * from './workflow';
+export * from './trash';
+export * from './scheduling';
 export * from './headingNumbers';
 export * from './templates';
 export * from './document';

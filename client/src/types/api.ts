@@ -2,7 +2,7 @@
 import type {
   AssetKind,
   DocumentTemplateDef, EntryValues, FieldDef, FormLayout, LayoutIssue, MemberRole, OrgRole, OutputFormat, Permission, SchemaChange, SchemaIssue, TemplateKind,
-  Locale, TeamRole, TemplateIssue, Translations, UserPreferences, WebhookEvent, WorkflowStage,
+  Locale, ScheduleAction, ScheduledStatus, TeamRole, TemplateIssue, Translations, UserPreferences, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
 export interface User {
@@ -258,9 +258,39 @@ export interface EntrySummary {
 
 export interface EntryList { items: EntrySummary[]; total: number }
 
+// GET /projects/:id/trash
+export interface TrashItem {
+  id: string;
+  title: string;
+  contentType: { uid: string; title: string };
+  workflowStage: WorkflowStage;
+  deletedBy: Person;
+  deletedAt: string;
+  purgeAt: string;
+  canRestore: boolean;
+  canDeleteForever: boolean;
+}
+export interface TrashList { items: TrashItem[]; total: number; retentionDays: number; canEmpty: boolean }
+
+export interface ScheduledAction {
+  id: string;
+  action: ScheduleAction;
+  environment: string;
+  at: string;
+  status: ScheduledStatus;
+  error?: string;               // failed: why it wasn't done; cancelled by the Trash: why
+  entry: { id: string; title: string; contentType: { uid: string; title: string } };
+  scheduledBy: Person;
+  createdAt: string;
+  finishedAt?: string;
+  cancelledBy?: Person;
+  canCancel: boolean;
+}
+export interface ScheduledList { upcoming: ScheduledAction[]; recent: ScheduledAction[] }
+
 export interface EntryVersion {
   version: number;
-  reason: 'created' | 'updated' | 'restored' | 'workflow' | 'moved';
+  reason: 'created' | 'updated' | 'restored' | 'workflow' | 'moved' | 'restored_from_trash';
   title: string;
   workflowStage: WorkflowStage;
   restoredFrom?: number;

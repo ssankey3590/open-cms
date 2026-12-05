@@ -30,7 +30,7 @@ import { collections } from '../db/mongo';
 import { forProject, type ProjectRepos } from '../db/projectScope';
 import type { DocumentTemplateDoc, ExportDoc } from '../db/schema';
 import { badRequest } from '../http/errors';
-import { loadContentTypeContext, type ContentTypeContext } from './entries';
+import { loadContentTypeContext, notTrashed, type ContentTypeContext } from './entries';
 import { registerJob } from './jobs';
 import { renderDocx } from './render/docx';
 import { fillDocx } from './docxTemplates';
@@ -133,7 +133,7 @@ export async function referenceTitles(repos: ProjectRepos, ctx: ContentTypeConte
   if (ids.length === 0) return Object.fromEntries(assetTitles);
   const docs = environment
     ? (await repos.published.find({ environment, entryId: { $in: ids } }, { projection: { entryId: 1, title: 1 } }).toArray()).map(p => [p.entryId, p.title] as const)
-    : (await repos.entries.find({ _id: { $in: ids } }, { projection: { title: 1 } }).toArray()).map(e => [e._id, e.title] as const);
+    : (await repos.entries.find({ _id: { $in: ids }, ...notTrashed }, { projection: { title: 1 } }).toArray()).map(e => [e._id, e.title] as const);
   return Object.fromEntries([...docs.map(([id, title]) => [id.toHexString(), title] as const), ...assetTitles]);
 }
 
@@ -160,7 +160,7 @@ async function runExport(payload: Record<string, unknown>) {
     // Delivery API renders use the published copy, never the draft.
     const entry = exp.environment
       ? await publishedAsEntry(repos, exp.environment, exp.entryId)
-      : await repos.entries.findOne({ _id: exp.entryId });
+      : await repos.entries.findOne({ _id: exp.entryId, ...notTrashed });
     if (!entry) throw new ExportProblem(exp.environment ? `The entry is no longer published in ${exp.environment}.` : 'The entry was deleted.');
     const ctx = await loadContentTypeContext(repos, entry.contentTypeUid);
     if (!ctx) throw new ExportProblem('The content type was deleted.');

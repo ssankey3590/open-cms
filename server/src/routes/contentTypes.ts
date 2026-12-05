@@ -20,6 +20,7 @@ import {
 } from '../services/schemas';
 import { teamSectionBlocks } from '../services/sections';
 import { moveEntryValues } from '../services/fieldMoves';
+import { notTrashed } from '../services/entries';
 
 // Mounted at /api/projects/:projectId/content-types (after loadProject).
 const router = Router({ mergeParams: true });
@@ -34,7 +35,7 @@ router.get('/', canRead, async (req: Request, res: Response) => {
   const repos = forProject(req.project!._id);
   const [list, counts] = await Promise.all([
     repos.contentTypes.find().sort({ title: 1 }).toArray(),
-    repos.entries.aggregate<{ _id: string; n: number }>([{ $group: { _id: '$contentTypeUid', n: { $sum: 1 } } }]).toArray(),
+    repos.entries.aggregate<{ _id: string; n: number }>([{ $match: notTrashed }, { $group: { _id: '$contentTypeUid', n: { $sum: 1 } } }]).toArray(),
   ]);
   const entryCounts = new Map(counts.map(c => [c._id, c.n]));
   res.json(list.map(ct => ({
@@ -171,9 +172,18 @@ router.delete('/:uid', canManage, async (req: Request<{ uid: string }>, res: Res
   }
 
   await withTransaction(async session => {
+    // Entries in the Trash count too: restoring one would leave it without a content type.
+    // (One after the other: a transaction's session can't run two operations at once.)
     const entryCount = await repos.entries.countDocuments({ contentTypeUid: uid }, { session });
+    const trashedCount = entryCount && await repos.entries.countDocuments({ contentTypeUid: uid, deletedAt: { $exists: true } }, { session });
     if (entryCount > 0) {
-      throw new HttpError(409, `This content type has ${entryCount} ${entryCount === 1 ? 'entry' : 'entries'}. Delete them first.`, { code: 'has_entries', entryCount });
+      const n = (k: number) => `${k} ${k === 1 ? 'entry' : 'entries'}`;
+      const message = trashedCount === entryCount
+        ? `This content type has ${n(trashedCount)} in the Trash. Delete ${trashedCount === 1 ? 'it' : 'them'} forever (or empty the Trash) first.`
+        : trashedCount > 0
+          ? `This content type has ${n(entryCount)}, ${trashedCount} of them in the Trash. Delete them first, and delete those in the Trash forever.`
+          : `This content type has ${n(entryCount)}. Delete them first.`;
+      throw new HttpError(409, message, { code: 'has_entries', entryCount, trashedCount });
     }
     const result = await repos.contentTypes.deleteOne({ uid }, { session });
     if (result.deletedCount === 0) throw notFound('Content type not found');

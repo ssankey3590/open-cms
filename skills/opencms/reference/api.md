@@ -65,10 +65,15 @@ type invalid (e.g. over the field limit) is a 400 `invalid_sections`.
 | `GET P/entries?contentType=&stage=&q=&mine=&limit=&offset=` | `{items, total}` (`limit` 1–1000, default 25) |
 | `POST P/entries {contentType, fields}` | a draft |
 | `GET P/entries/:id` | the entry: `fields`, `version`, `workflowStage`, `actions`, `contentType` (schema) |
-| `PUT P/entries/:id {fields, version}` · `DELETE` | save / delete |
+| `PUT P/entries/:id {fields, version}` · `DELETE` | save / move to the Trash (leaves every environment; 204) |
+| `GET P/trash` | `{items: [{id, title, contentType, workflowStage, deletedBy, deletedAt, purgeAt, canRestore, canDeleteForever}], total, retentionDays, canEmpty}`, newest first (entries are purged at `purgeAt`, 30 days after deletion) |
+| `POST P/entries/:id/restore` | back from the Trash as a draft, with its history (not republished): the entry. Needs the right to delete it; 404 if it isn't in the Trash |
+| `DELETE P/trash/:id` · `DELETE P/trash` | delete one entry in the Trash forever, with its history (204) · empty the Trash (`{deleted}`; only content types you may delete anyone's entries of). Both need `entries.delete.any`; can't be undone |
 | `PUT P/entries/:id/translations/:locale {fields, version}` · `DELETE …?version=` | a translation |
 | `POST P/entries/:id/workflow {to: "in_review" \| "approved" \| "draft", version, comment?}` | stage |
 | `POST P/entries/:id/publish {environments, version}` · `POST …/unpublish {environments}` | publishing |
+| `POST P/entries/:id/schedule {action: publish\|unpublish, environment, at}` | publish or unpublish later (201: the scheduled action `{id, action, environment, at, status, entry, scheduledBy, canCancel}`). `at` is ISO 8601 with Z or an offset, in the future and within a year (400 otherwise); the same rights as doing it now (403). When it runs, the entry is published as saved then, as the scheduler; if it can't be, the action is `failed` with `error` |
+| `GET P/scheduled[?entry=id]` · `DELETE P/scheduled/:id` | `{upcoming (soonest first), recent (done/failed/cancelled, newest first)}` · cancel one that hasn't run (the scheduler, or whoever may do it to any entry; 409 `not_scheduled` once it has). Trashing an entry cancels its actions |
 | `GET P/entries/:id/versions` · `GET …/versions/:n` | history |
 | `GET P/entries/spreadsheet-columns?contentType=` | `{contentType, columns: [{key, label}], tree}`: what its entries can be exported with. Keys are uid paths (`contacts.email`; a block's fields include the block type: `pages.quote.author`) or the entry's details (`$id`, `$stage`, `$publishedIn`, `$updatedAt`); files, tables and diagrams have none |
 | `POST P/entries/spreadsheet {contentType, entryIds?, columns?, format?: "xlsx" \| "csv", locale?, stage?, mine?, q?}` | the file, as the entries list's "Export…" / "Export all…" make it: a row per entry (all of `contentType`, newest change first; without `entryIds`, every one of it matching the list's filters `stage`, `mine` (true: created by you) and `q` (in titles), up to 1000; not both), a column per key (default: every field's); `X-Entry-Count` header. 400 `mixed_content_types`, `unknown_columns` (with `available`), `entries_not_found`, `too_many_entries` |

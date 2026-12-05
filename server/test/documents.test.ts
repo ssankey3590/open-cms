@@ -95,6 +95,7 @@ describe('templates', () => {
     expect(copy.body.layout).toEqual([{ type: 'text', text: 'Custom' }]);
 
     await owner.del(`/entries/${entryId}`).expect(204);
+    await owner.del(`/trash/${entryId}`).expect(204);
     await owner.del('/content-types/brief').expect(204);
     expect(await collections().documentTemplates.countDocuments({})).toBe(0);
   });
@@ -188,7 +189,7 @@ describe('exports', () => {
     await owner.del(`/entries/${entryId}`).expect(204);
     await runDueJobs();
     expect((await collections().exports.findOne({}))).toMatchObject({ status: 'failed', error: 'The entry was deleted.' });
-    expect((await collections().jobs.findOne({}))!.status).toBe('done');
+    expect((await collections().jobs.findOne({ type: 'export' }))!.status).toBe('done');
     void queued;
   });
 });

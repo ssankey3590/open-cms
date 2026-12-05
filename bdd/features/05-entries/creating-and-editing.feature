@@ -167,7 +167,7 @@ Feature: Creating and editing entries
       | Carl Contributor |
       | Sam Subscriber   |
 
-  Scenario: Deleting an entry removes it with its history
+  Scenario: Deleting an entry moves it to the Trash
     Given "Cora Contributor" has created a "Brief" entry titled "Kickoff"
     And "Cora Contributor" has created a "Brief" entry titled "Wrap-up"
     When "Cora Contributor" deletes the entry "Kickoff"
@@ -175,6 +175,11 @@ Feature: Creating and editing entries
     And the entry "Kickoff" can no longer be found
     When "Eddie Editor" deletes the entry "Wrap-up"
     Then the request succeeds with status 204
+    When "Olive Owner" opens the Trash
+    Then the Trash lists:
+      | title   | deleted by       |
+      | Wrap-up | Eddie Editor     |
+      | Kickoff | Cora Contributor |
 
   Scenario: Subscribers read entries but can't start them
     Given "Cora Contributor" has created a "Brief" entry titled "Kickoff"

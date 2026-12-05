@@ -59,3 +59,5 @@ the field again with the same UID.
 ## Deleting
 
 A content type can only be deleted when it has no entries and no other content type links to it.
+Entries in the [Trash](../02-entries/09-the-trash.md) count too: delete them forever (or empty the
+Trash) first.

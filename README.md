@@ -380,6 +380,86 @@ only `/` and `/api/`.
   after this upgrade **everyone is signed out once and signs in again**. Nothing else is needed
   (the migration runs on startup). Personal access tokens, delivery tokens and webhooks keep
   working.
+- **Trash for entries (migration `014-entry-trash`).** Deleting an entry now moves it to the
+  project's Trash for 30 days instead of deleting it. Webhook receivers that listened for
+  `entry.deleted` to take an entry off a website should also listen for `entry.unpublished`: that
+  is what they now get, once per environment, when an entry goes to the Trash; `entry.deleted`
+  comes only when it's deleted for good (from the Trash, or 30 days later).
+- **Scheduled publishing (migration `015-scheduled-actions`).** Entries can be published or
+  unpublished at a set time, run by the app's job worker. Nothing to do on upgrade; scheduled
+  actions run only while the app is up, so one due during downtime runs as soon as it's back.
+
+---
+
+## Backups and restore
+
+Three scripts in `scripts/` back up everything OpenCMS keeps (the MongoDB database and every
+file in the file store: uploads, exports, Word templates, diagram pictures) and put it back.
+They run from the stack directory (the repo root locally, where they add `compose.dev.yaml`
+themselves; `/srv/stacks/apps/opencms` on a server), with the Docker CLI only, against the
+running stack. The file store is copied by the app image itself (`node dist/backup.js`,
+through the same code the app uses), so Garage and a local `STORAGE_DIR` both work.
+
+```bash
+bash scripts/backup.sh --keep 14          # a new backup, then keep the newest 14
+bash scripts/restore-drill.sh             # prove the latest backup restores (touches nothing)
+bash scripts/restore.sh latest            # what a restore would replace (changes nothing)
+bash scripts/restore.sh latest --yes      # stop the app, restore, start the app
+```
+
+**What a backup is.** One folder per backup, `backups/<UTC time>/` (for example
+`backups/2026-12-05T03-00-00Z/`; git- and docker-ignored; `OPENCMS_BACKUP_DIR` moves it):
+
+| File | What it holds |
+|---|---|
+| `mongo.archive.gz` | `mongodump --archive --gzip --oplog`, run in the `mongo` container with the root password from `secrets/`: the whole database at one point in time |
+| `files/<key>` | every object in the file store, under its storage key |
+| `manifest.json` | when it was made, how many files and bytes, and the size and sha256 of every file above |
+
+The app keeps running during a backup. A backup is written to `backups/.<name>.partial` and
+renamed only when complete, so a failed one never looks like a backup. `--keep N` then
+deletes all but the newest N.
+
+**Scheduling.** Run it from the server's crontab, for example nightly at 03:00 and a drill on
+the first of each month (`crontab -e` as the user that owns the stack directory):
+
+```cron
+0 3 * * *  cd /srv/stacks/apps/opencms && bash scripts/backup.sh --keep 14 >> backups/backup.log 2>&1
+30 4 1 * * cd /srv/stacks/apps/opencms && bash scripts/restore-drill.sh >> backups/drill.log 2>&1
+```
+
+**Off-site copies.** Backups on the server's own disk don't survive losing the server. Copy
+each folder somewhere else after it's made (another machine with `rsync -a backups/ backup-host:opencms/`,
+or an S3 bucket in another location), and keep `secrets/` safe separately: the database dump
+holds the users' password hashes and every entry, so store backups as carefully as the
+database itself. `restore.sh` and the drill take a folder anywhere on disk, so a copied-back
+backup restores the same way.
+
+**Restoring** replaces the whole database (`mongorestore --oplogReplay --drop`) and every file
+in the file store (files made since the backup are deleted) with the backup's, so everything
+written since the backup is lost. `restore.sh` first checks every file against the manifest
+and refuses a backup that doesn't match (a changed, missing or extra file) before touching
+anything. Without `--yes` it only says what it would replace. With it, it stops the app,
+restores the database and the files, and starts the app again, which applies any pending
+migrations (so an older backup works with a newer image). If a step fails the app stays
+stopped; fix the problem and run the restore again. In host-based dev, stop `npm run dev`
+first.
+
+**The restore drill** (`scripts/restore-drill.sh [backup]`, the latest by default) proves a
+backup can actually be restored, without touching the running stack: it checks the
+manifest, restores the backup into a throwaway Compose project with its own containers,
+network and volumes (`scripts/restore-drill.compose.yaml`: no container names, ports or
+`proxy-network`; the drill's app keeps its files in a local folder instead of Garage),
+starts the app on it (migrations run first), restores and re-reads every file, runs the
+health check, prints how many users, projects, entries and assets came back, and removes the
+throwaway project. It exits 0 only when all of that worked. It needs the app image,
+`secrets/` (the drill's MongoDB uses the same passwords) and Docker Compose 2.24.4 or later
+(the override uses `!reset` and `!override`).
+
+The database is restored by dropping the `opencms` database and then running
+`mongorestore --oplogReplay` (not `--drop`, which re-creates the database users and so signs
+mongorestore out before it replays the oplog). Run it after setting up backups,
+after upgrades and regularly from cron.
 
 ---
 
@@ -562,6 +642,8 @@ From the project root:
 | `npm run migrate` | Apply pending migrations to the database in `server/.env` |
 | `npm run seed` | Create the development users, team and project |
 | `npm run drawio` | Copy draw.io's webapp out of its pinned image into `./drawio` (for diagram fields; does nothing when it's up to date) |
+| `npm run backup --workspace=server -- backup\|verify\|restore <folder>` | The file-store half of a backup, from source with `server/.env` (the scripts run the same from the app image; see [Backups and restore](#backups-and-restore)) |
+| `bash scripts/backup.sh [--keep N]` / `restore.sh <backup> [--yes]` / `restore-drill.sh [backup]` | Back up the database and files, restore a backup, prove a backup restores ([Backups and restore](#backups-and-restore)) |
 | `docker compose -f compose.yaml -f compose.dev.yaml up -d mongo mongo-setup garage` | Start MongoDB and Garage for host-based dev |
 | `docker compose -f compose.yaml -f compose.dev.yaml up -d --build` | Build and start the full stack, including the app |
 | `docker compose -f compose.yaml -f compose.dev.yaml down` | Stop all services (add `-v` to also delete data volumes) |

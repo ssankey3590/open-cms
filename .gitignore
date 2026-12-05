@@ -51,3 +51,6 @@ __pycache__/
 # draw.io webapp copied out of the pinned image (scripts/drawio.sh; CI's drawio-files job)
 /drawio/
 /drawio.tmp.*/
+
+# Backups (scripts/backup.sh)
+/backups/

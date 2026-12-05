@@ -43,6 +43,8 @@ import { projectTypes } from '../services/types';
 import contentTypesRouter from './contentTypes';
 import globalFieldsRouter from './globalFields';
 import entriesRouter from './entries';
+import trashRouter from './trash';
+import scheduledRouter from './scheduled';
 import exportsRouter from './exports';
 import templatesRouter from './templates';
 import environmentsRouter from './environments';
@@ -497,6 +499,8 @@ project.post('/library', async (req: Request, res: Response) => {
 // ── Entries ──────────────────────────────────────────────────────────────────
 
 project.use('/entries', entriesRouter);
+project.use('/trash', trashRouter);   // entries in the Trash
+project.use('/scheduled', scheduledRouter);   // scheduled publishing
 project.use('/spreadsheets', spreadsheetsRouter);   // reading files for table fields
 project.use('/diagrams', diagramsRouter);   // rendering diagram fields
 

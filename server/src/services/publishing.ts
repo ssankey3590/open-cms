@@ -32,7 +32,10 @@ export async function checkEnvironments(repos: ProjectRepos, uids: string[]): Pr
   return unique;
 }
 
-export async function publishEntry(projectId: ObjectId, entry: EntryDoc, environments: string[], actorId: ObjectId) {
+// `scheduled`: done by a scheduled action (services/scheduling.ts), which the audit record says.
+type PublishOptions = { scheduled?: boolean };
+
+export async function publishEntry(projectId: ObjectId, entry: EntryDoc, environments: string[], actorId: ObjectId, opts: PublishOptions = {}) {
   const repos = forProject(projectId);
   const ctx = await loadContentTypeContext(repos, entry.contentTypeUid);
   if (!ctx) throw badRequest('The entry’s content type no longer exists');
@@ -57,14 +60,14 @@ export async function publishEntry(projectId: ObjectId, entry: EntryDoc, environ
     }
     await recordAudit({
       projectId, actorId, action: 'entry.published', target: target('entry', entry._id),
-      details: { title: entry.title, contentType: entry.contentTypeUid, version: entry.version, environments },
+      details: { title: entry.title, contentType: entry.contentTypeUid, version: entry.version, environments, ...(opts.scheduled && { scheduled: true }) },
     }, session);
   });
   for (const copy of copies) await emitEvent(projectId, 'entry.published', { entry: deliveryEntry(copy) }, copy.environment);
 }
 
 // Returns the environments it was actually removed from.
-export async function unpublishEntry(projectId: ObjectId, entry: EntryDoc, environments: string[], actorId: ObjectId): Promise<string[]> {
+export async function unpublishEntry(projectId: ObjectId, entry: EntryDoc, environments: string[], actorId: ObjectId, opts: PublishOptions = {}): Promise<string[]> {
   const repos = forProject(projectId);
   const live = await repos.published.find({ entryId: entry._id, environment: { $in: environments } }).toArray();
   if (live.length === 0) return [];
@@ -72,7 +75,7 @@ export async function unpublishEntry(projectId: ObjectId, entry: EntryDoc, envir
     await repos.published.deleteMany({ entryId: entry._id, environment: { $in: live.map(p => p.environment) } }, { session });
     await recordAudit({
       projectId, actorId, action: 'entry.unpublished', target: target('entry', entry._id),
-      details: { title: entry.title, contentType: entry.contentTypeUid, environments: live.map(p => p.environment) },
+      details: { title: entry.title, contentType: entry.contentTypeUid, environments: live.map(p => p.environment), ...(opts.scheduled && { scheduled: true }) },
     }, session);
   });
   for (const p of live) {

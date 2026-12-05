@@ -10,6 +10,7 @@ import { parseBody, parseId } from '../http/validate';
 import { requireAnyPermission, requirePermission } from '../middleware/access';
 import { assetDto, assetFile, deleteAssetFiles, fileHeaders, inspectUpload, originalKey, validSignature } from '../services/assets';
 import { recordAudit, target } from '../services/audit';
+import { notTrashed } from '../services/entries';
 import { getStore } from '../services/storage';
 
 // Mounted at /api/projects/:projectId/assets (after loadProject). Files are uploaded as
@@ -91,7 +92,7 @@ router.get('/:id', canRead, async (req: Request<{ id: string }>, res: Response) 
   const a = await loadAsset(req);
   const repos = forProject(req.project!._id);
   const [entries, published] = await Promise.all([
-    repos.entries.find({ assetIds: a._id }, { projection: { title: 1 } }).limit(20).toArray(),
+    repos.entries.find({ assetIds: a._id, ...notTrashed }, { projection: { title: 1 } }).limit(20).toArray(),
     repos.published.countDocuments({ assetIds: a._id }),
   ]);
   res.json({ ...assetDto(a), usedBy: entries.map(e => ({ id: e._id.toHexString(), title: e.title })), publishedUses: published });

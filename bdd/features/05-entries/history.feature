@@ -137,7 +137,7 @@ Feature: Version history
     Then the request succeeds
     And the entry "Kickoff" has the stage "draft"
 
-  Scenario: The audit log records creation, stage changes, restores and deletion, not saves
+  Scenario: The audit log records creation, stage changes, restores and trashing, not saves
     Given "Cora Contributor" saves the entry "Kickoff" with:
       """
       { "title": "Kickoff", "budget": 2 }
@@ -152,4 +152,4 @@ Feature: Version history
       | entry.workflow_changed |
       | entry.workflow_changed |
       | entry.restored         |
-      | entry.deleted          |
+      | entry.trashed          |

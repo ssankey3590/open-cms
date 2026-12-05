@@ -13,6 +13,7 @@ import { toUid } from '@opencms/shared';
 import { collections } from '../../server/src/db/mongo';
 import { hashToken, resetRateLimits } from '../../server/src/routes/delivery';
 import { runDueJobs } from '../../server/src/services/jobs';
+import { passTime } from '../support/clock';
 import { assert, expectSubset, valueAt } from '../support/expect';
 import { app, type OpenCMSWorld, type Method } from '../support/world';
 
@@ -585,4 +586,103 @@ Then('the webhook\'s deliveries are:', async function (this: OpenCMSWorld, table
       else assert.equal(String(d[key] ?? ''), want, `Delivery ${i + 1}'s ${key}: ${JSON.stringify(d)}`);
     }
   });
+});
+
+// ── Scheduled publishing ────────────────────────────────────────────────────────────
+
+const HOUR = 60 * 60 * 1000;
+
+interface ScheduledItem {
+  id: string;
+  action: 'publish' | 'unpublish';
+  environment: string;
+  at: string;
+  status: string;
+  error?: string;
+  entry: { id: string; title: string };
+  scheduledBy: { name: string };
+  canCancel: boolean;
+}
+interface ScheduledList { upcoming: ScheduledItem[]; recent: ScheduledItem[] }
+
+async function schedule(world: OpenCMSWorld, actor: string, action: 'publish' | 'unpublish', title: string, environment: string, hours: number) {
+  const at = new Date(Date.now() + hours * HOUR).toISOString();
+  const res = await world.sendInProject(actor, 'POST', `/entries/${world.entryId(title)}/schedule`, { action, environment, at });
+  if (res.status === 201) world.vars.set('last scheduled action', res.body.id);
+  return res;
+}
+
+When('{string} schedules publishing the entry {string} to {string} in {int} hour(s)', async function (this: OpenCMSWorld, actor: string, title: string, environment: string, hours: number) {
+  await schedule(this, actor, 'publish', title, environment, hours);
+});
+
+When('{string} schedules unpublishing the entry {string} from {string} in {int} hour(s)', async function (this: OpenCMSWorld, actor: string, title: string, environment: string, hours: number) {
+  await schedule(this, actor, 'unpublish', title, environment, hours);
+});
+
+Given('{string} has scheduled publishing the entry {string} to {string} in {int} hour(s)', async function (this: OpenCMSWorld, actor: string, title: string, environment: string, hours: number) {
+  const res = await schedule(this, actor, 'publish', title, environment, hours);
+  assert.equal(res.status, 201, describeResponse(res));
+});
+
+// An ISO time (UTC) for commands and tools to schedule at: {var:<name>}.
+Given('the time {int} hour(s) from now is remembered as {string}', function (this: OpenCMSWorld, hours: number, name: string) {
+  this.vars.set(name, new Date(Date.now() + hours * HOUR).toISOString());
+});
+
+// Time passes (support/clock.ts): scheduled actions and queued jobs come that much nearer.
+When('{int} hour(s) go(es) by', async function (this: OpenCMSWorld, hours: number) {
+  await passTime(hours * HOUR);
+});
+
+When('{string} lists the scheduled actions', async function (this: OpenCMSWorld, actor: string) {
+  await this.sendInProject(actor, 'GET', '/scheduled');
+  this.vars.set('scheduled reader', actor);
+});
+
+// The project's scheduled actions, as the last person who listed them (or an owner) sees them.
+async function scheduledList(world: OpenCMSWorld, query = ''): Promise<ScheduledList> {
+  const reader = (world.vars.get('scheduled reader') as string | undefined) ?? await world.ownerOf();
+  return (await world.must(reader, 'GET', world.projectPath(`/scheduled${query}`))).body as ScheduledList;
+}
+
+const hoursFromNow = (at: string) => {
+  const h = Math.round((new Date(at).getTime() - Date.now()) / HOUR);
+  return `${h} hour${h === 1 ? '' : 's'}`;
+};
+
+// | entry | action | environment | scheduled by | in |   soonest first
+Then('the upcoming scheduled actions are:', async function (this: OpenCMSWorld, table: DataTable) {
+  const { upcoming } = await scheduledList(this);
+  assert.deepStrictEqual(
+    upcoming.map(s => ({ entry: s.entry.title, action: s.action, environment: s.environment, 'scheduled by': s.scheduledBy.name, in: hoursFromNow(s.at) })),
+    table.hashes(),
+  );
+});
+
+Then('there are no upcoming scheduled actions', async function (this: OpenCMSWorld) {
+  assert.deepStrictEqual((await scheduledList(this)).upcoming, []);
+});
+
+// | entry | action | environment | status | reason |   newest first
+Then('the recent scheduled actions are:', async function (this: OpenCMSWorld, table: DataTable) {
+  const { recent } = await scheduledList(this);
+  assert.deepStrictEqual(
+    recent.map(s => ({ entry: s.entry.title, action: s.action, environment: s.environment, status: s.status, reason: s.error ?? '' })),
+    table.hashes(),
+  );
+});
+
+Then('the entry {string} has {int} upcoming scheduled action(s)', async function (this: OpenCMSWorld, title: string, n: number) {
+  assert.equal((await scheduledList(this, `?entry=${this.entryId(title)}`)).upcoming.length, n);
+});
+
+When('{string} cancels the scheduled action for the entry {string}', async function (this: OpenCMSWorld, actor: string, title: string) {
+  const { upcoming } = (await this.must(await this.ownerOf(), 'GET', this.projectPath(`/scheduled?entry=${this.entryId(title)}`))).body as ScheduledList;
+  assert.ok(upcoming[0], `Nothing is scheduled for "${title}"`);
+  await this.sendInProject(actor, 'DELETE', `/scheduled/${upcoming[0].id}`);
+});
+
+When('{string} cancels the last scheduled action', async function (this: OpenCMSWorld, actor: string) {
+  await this.sendInProject(actor, 'DELETE', `/scheduled/${String(this.vars.get('last scheduled action'))}`);
 });

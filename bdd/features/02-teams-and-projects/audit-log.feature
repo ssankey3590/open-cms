@@ -42,7 +42,7 @@ Feature: The audit log
       | action          | by         | details                            |
       | project.created | Tara Admin | { "ownerId": "{user:Tara Admin}" } |
 
-  Scenario: Entries' creation, workflow and deletion are logged, but not ordinary saves
+  Scenario: Entries' creation, workflow and moves to the Trash are logged, but not ordinary saves
     Given the project has a content type "Article" with fields:
       | uid   | name  | type | required |
       | title | Title | text | yes      |
@@ -56,7 +56,7 @@ Feature: The audit log
     Then the request succeeds
     And the project's audit log lists, newest first:
       | action                 | by           | details                                         |
-      | entry.deleted          | Eddie Editor | { "title": "Kickoff meeting" }                  |
+      | entry.trashed          | Eddie Editor | { "title": "Kickoff meeting" }                  |
       | entry.workflow_changed | Eddie Editor | { "from": "draft", "to": "in_review" }          |
       | entry.created          | Eddie Editor | { "title": "Kickoff", "contentType": "article" } |
       | content_type.created   | Olive Owner  |                                                 |
