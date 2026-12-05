@@ -351,6 +351,17 @@ TOOLS: list[dict] = [
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
                      "environments": {"type": "array", "items": {"type": "string"}, "description": "environment uids (default [production])"},
                      "unpublish": {"type": "boolean"}}, "required": ["project", "entry_id"]}},
+    {"name": "opencms_scheduled",
+     "description": "Scheduled publishing. With no action, lists the project's (or with entry_id, one entry's) scheduled actions: "
+                    "upcoming (soonest first) and recent (done, failed with the reason in error, or cancelled). action publish or "
+                    "unpublish (entry_id, at, environments) schedules the entry to be published (as saved then) or taken off at that "
+                    "time: at is ISO 8601, UTC with Z or an offset (without one it's this computer's local time), in the future and "
+                    "within a year; one action per environment. action cancel (scheduled_id) cancels one that hasn't run.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "publish", "unpublish", "cancel"]), "entry_id": S("entry id"),
+                     "at": S("when, e.g. 2026-12-24T15:00Z"),
+                     "environments": {"type": "array", "items": {"type": "string"}, "description": "environment uids (default [production])"},
+                     "scheduled_id": S("cancel: the scheduled action's id")}, "required": ["project"]}},
     {"name": "opencms_templates",
      "description": "A project's document templates (optionally of one content type), or save a starter file for a content type "
                     "(starter_path: where to save it, .docx for a Word template or .md for a Markdown one; it has every placeholder).",
@@ -578,6 +589,18 @@ def call_tool(name: str, a: dict):
     if name == "opencms_publish_entry":
         envs = a.get("environments") or ["production"]
         return (g.unpublish if a.get("unpublish") else g.publish)(pid(), a["entry_id"], envs)
+    if name == "opencms_scheduled":
+        p, action = pid(), a.get("action") or "list"
+        if action == "list": return g.scheduled(p, a.get("entry_id"))
+        if action == "cancel":
+            if not a.get("scheduled_id"):
+                raise OpenCMSError(400, "Give the scheduled_id to cancel")
+            return g.cancel_scheduled(p, a["scheduled_id"])
+        if action not in ("publish", "unpublish"):
+            raise OpenCMSError(400, f"Unknown action {action}")
+        if not a.get("entry_id") or not a.get("at"):
+            raise OpenCMSError(400, f"Give the entry_id and at to schedule a {action}")
+        return g.schedule(p, a["entry_id"], action, a.get("environments") or ["production"], a["at"])
     if name == "opencms_templates":
         if a.get("starter_path"):
             if not a.get("content_type"):

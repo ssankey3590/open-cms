@@ -24,6 +24,7 @@ import { useApi } from '../../utils/useApi';
 import { useDebounced } from '../../utils/useDebounced';
 import { STAGE_COLOR } from '../entries/stages';
 import { ExportEntriesDialog, type EntryFilters, type ExportSelection } from './ExportEntriesDialog';
+import { ScheduledView } from './ScheduledView';
 import { TrashView } from './TrashView';
 
 type Picked = Map<string, { uid: string; title: string }>;   // entry id → its content type
@@ -35,21 +36,23 @@ type EntriesTabProps = {
   defaultLocale: string;
 };
 
-// The entries list, or the Trash (?view=trash, so a reload or the back button keeps it).
+// The entries list, the Trash (?view=trash) or scheduled publishing (?view=scheduled), in the
+// URL so a reload or the back button keeps it.
 export function EntriesTab(props: EntriesTabProps) {
   const [params, setParams] = useSearchParams();
-  const showTrash = (on: boolean) => setParams(p => {
+  const show = (view: 'trash' | 'scheduled' | null) => setParams(p => {
     const next = new URLSearchParams(p);
-    if (on) next.set('view', 'trash');
+    if (view) next.set('view', view);
     else next.delete('view');
     return next;
   });
-  return params.get('view') === 'trash'
-    ? <TrashView projectId={props.projectId} onBack={() => showTrash(false)} />
-    : <EntriesList {...props} onOpenTrash={() => showTrash(true)} />;
+  const view = params.get('view');
+  if (view === 'trash') return <TrashView projectId={props.projectId} onBack={() => show(null)} />;
+  if (view === 'scheduled') return <ScheduledView projectId={props.projectId} onBack={() => show(null)} />;
+  return <EntriesList {...props} onOpen={show} />;
 }
 
-function EntriesList({ projectId, access, locales, defaultLocale, onOpenTrash }: EntriesTabProps & { onOpenTrash: () => void }) {
+function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: EntriesTabProps & { onOpen: (view: 'trash' | 'scheduled') => void }) {
   const contentTypes = useApi<SchemaSummary[]>(`/projects/${projectId}/content-types`);
   const [contentType, setContentType] = useState('');
   const [stage, setStage] = useState<WorkflowStage | ''>('');
@@ -109,7 +112,8 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpenTrash }:
       title="Entries"
       actions={
         <Stack direction="row" spacing={1}>
-          <Button variant="outlined" onClick={onOpenTrash}>Trash</Button>
+          <Button variant="outlined" onClick={() => onOpen('scheduled')}>Scheduled</Button>
+          <Button variant="outlined" onClick={() => onOpen('trash')}>Trash</Button>
           {canCreate && <Button variant="contained" onClick={() => setCreating(true)}>New entry</Button>}
         </Stack>
       }

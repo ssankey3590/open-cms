@@ -59,6 +59,7 @@ Feature: Claude Desktop's connector
       | opencms_translate_entry |
       | opencms_move_entry      |
       | opencms_publish_entry   |
+      | opencms_scheduled       |
       | opencms_templates       |
       | opencms_upload_markdown_template |
       | opencms_blueprints      |
@@ -262,6 +263,36 @@ Feature: Claude Desktop's connector
       { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "unpublish": true }
       """
     Then the entry "Harbor opens" isn't live anywhere
+
+  Scenario: Scheduling publishing with a tool, and cancelling it
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And the time 3 hours from now is remembered as "launch"
+    When Claude Desktop calls the tool "opencms_scheduled" with:
+      """
+      { "project": "Harbor Site", "action": "publish", "entry_id": "{entry:Harbor opens}", "at": "{var:launch}", "environments": ["production", "staging"] }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      [{ "action": "publish", "environment": "production", "status": "scheduled" }, { "action": "publish", "environment": "staging", "status": "scheduled" }]
+      """
+    And the tool's result "1.id" is remembered as "staging launch"
+    When Claude Desktop calls the tool "opencms_scheduled" with:
+      """
+      { "project": "Harbor Site", "action": "cancel", "scheduled_id": "{var:staging launch}" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_scheduled" with:
+      """
+      { "project": "Harbor Site" }
+      """
+    Then the tool's result contains:
+      """
+      { "upcoming": [{ "environment": "production", "entry": { "title": "Harbor opens" } }], "recent": [{ "environment": "staging", "status": "cancelled" }] }
+      """
+    When 3 hours go by
+    And the job worker runs
+    Then the entry "Harbor opens" is live in "production"
 
   Scenario: Translating an entry with a tool
     Given the project has a content type "Notice" with fields:

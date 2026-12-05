@@ -18,6 +18,7 @@ import {
   type EntryView,
   type FieldDef,
   type OutputFormat,
+  type ScheduleAction,
   type WorkflowStage,
 } from '@opencms/shared';
 import { AppShell } from '../../components/AppShell';
@@ -47,7 +48,7 @@ import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import { Card, Dialog, ErrorText, Loading, Muted } from '../../components/ui';
 import { useAuth } from '../../contexts/AuthContext';
-import type { DocumentExport, Entry, EntryVersion, EntryVersionDetail, InvalidEntryDetails, Project, TeamSection } from '../../types/api';
+import type { DocumentExport, Entry, EntryVersion, EntryVersionDetail, InvalidEntryDetails, Project, ScheduledAction, ScheduledList, TeamSection } from '../../types/api';
 import { ApiError, api, errorCode, errorMessage } from '../../utils/api';
 import { Autosaver, type SaveStatus } from '../../utils/autosaver';
 import { useApi } from '../../utils/useApi';
@@ -66,6 +67,7 @@ import { useEntryExports } from './useEntryExports';
 import { NewSectionDialog, type NewSection } from './NewSectionDialog';
 import { FixedContentTypeDialog, type FixedContentTypeRequest } from './FixedContentTypeDialog';
 import { PublishDialog } from './PublishDialog';
+import { formatWhen, scheduledActionLabel } from '../../utils/scheduleTime';
 import { TranslationEditor } from './TranslationEditor';
 import { STAGE_COLOR } from './stages';
 
@@ -107,6 +109,8 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
   const { user, savePreferences } = useAuth();
   const base = `/projects/${projectId}/entries/${saved.id}`;
   const schema = saved.contentType.schema;
+  const scheduled = useApi<ScheduledList>(`/projects/${projectId}/scheduled?entry=${saved.id}`);
+  const upcoming = scheduled.data?.upcoming ?? [];
   // A flexible document's pages (a blocks field using the team's sections) are navigated
   // one by one after the steps, so that field leaves its step (and a step it empties).
   const library = useMemo(() => libraryField(schema), [schema]);
@@ -330,6 +334,24 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
     applyEntry(await api<Entry>(`${base}/unpublish`, 'POST', { environments }));
   }
 
+  // Scheduled publishing goes out as the entry is saved then; pending changes are saved now.
+  async function schedulePublishing(action: ScheduleAction, environments: string[], at: Date) {
+    if (!(await saver().flush())) throw new Error('Your latest changes couldn’t be saved, so nothing was scheduled.');
+    try {
+      for (const environment of environments) await api(`${base}/schedule`, 'POST', { action, environment, at: at.toISOString() });
+    } finally {
+      scheduled.reload();
+    }
+  }
+
+  async function cancelScheduled(s: ScheduledAction) {
+    try {
+      await api(`/projects/${projectId}/scheduled/${s.id}`, 'DELETE');
+    } finally {
+      scheduled.reload();
+    }
+  }
+
   function restore(version: EntryVersionDetail) {
     const next = { ...initialValues(schema), ...version.fields };
     restoredFromRef.current = version.version;
@@ -470,6 +492,10 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
                 Created by {meta.createdBy.name ?? 'a former member'} · <SaveState status={translating ? translationStatus : status} onRetry={() => void saver().flush()} />
                 {meta.published.length > 0 && (
                   <> · Live in {meta.published.map(p => `${p.environment} (v${p.version})`).join(', ')}</>
+                )}
+                {upcoming[0] && (
+                  <> · Scheduled: {scheduledActionLabel(upcoming[0].action, upcoming[0].environment)} {formatWhen(upcoming[0].at)}
+                    {upcoming.length > 1 && ` and ${upcoming.length - 1} more`}</>
                 )}
               </Typography>
             </Box>
@@ -668,8 +694,11 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
             published={meta.published}
             canPublish={meta.actions.canPublish}
             canUnpublish={meta.actions.canUnpublish}
+            scheduled={upcoming}
             onPublish={publish}
             onUnpublish={unpublish}
+            onSchedule={schedulePublishing}
+            onCancelScheduled={cancelScheduled}
             onClose={() => setPublishing(false)}
           />
 

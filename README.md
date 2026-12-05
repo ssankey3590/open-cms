@@ -385,6 +385,9 @@ only `/` and `/api/`.
   `entry.deleted` to take an entry off a website should also listen for `entry.unpublished`: that
   is what they now get, once per environment, when an entry goes to the Trash; `entry.deleted`
   comes only when it's deleted for good (from the Trash, or 30 days later).
+- **Scheduled publishing (migration `015-scheduled-actions`).** Entries can be published or
+  unpublished at a set time, run by the app's job worker. Nothing to do on upgrade; scheduled
+  actions run only while the app is up, so one due during downtime runs as soon as it's back.
 
 ---
 

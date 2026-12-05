@@ -113,6 +113,43 @@ Feature: Claude's command line
       { "entry": { "title": "Harbor opens", "fields": { "title": "Harbor opens" } } }
       """
 
+  Scenario: Scheduling a publish and an unpublish, then cancelling one
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And the time 2 hours from now is remembered as "launch"
+    And the time 48 hours from now is remembered as "end"
+    When Claude runs `opencms.py schedule-publish "Harbor Site" {entry:Harbor opens} --at {var:launch} --env production`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      [{ "action": "publish", "environment": "production", "status": "scheduled", "entry": { "title": "Harbor opens" } }]
+      """
+    When Claude runs `opencms.py schedule-unpublish "Harbor Site" {entry:Harbor opens} --at {var:end} --env production`
+    Then the command succeeds
+    And the command's output "0.id" is remembered as "unpublish"
+    When Claude runs `opencms.py scheduled "Harbor Site"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "upcoming": [{ "action": "publish", "scheduledBy": { "name": "Olive Owner" } }, { "action": "unpublish" }], "recent": [] }
+      """
+    When Claude runs `opencms.py cancel-scheduled "Harbor Site" {var:unpublish}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "status": "cancelled", "action": "unpublish" }
+      """
+    When 2 hours go by
+    And the job worker runs
+    Then the entry "Harbor opens" is live in "production"
+    When 46 hours go by
+    And the job worker runs
+    Then the entry "Harbor opens" is live in "production"
+    When Claude runs `opencms.py scheduled "Harbor Site" --entry {entry:Harbor opens}`
+    Then the command's output contains:
+      """
+      { "upcoming": [], "recent": [{ "action": "publish", "status": "done" }, { "action": "unpublish", "status": "cancelled" }] }
+      """
+
   Scenario: Claude can only do what the token's owner may do
     Given "Cora Contributor" is a contributor of the project
     And "Olive Owner" has created a "Press release" entry titled "Harbor opens"

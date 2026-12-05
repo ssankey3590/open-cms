@@ -164,7 +164,7 @@ export async function userNames(ids: ObjectId[]): Promise<Map<string, string>> {
   return new Map(users.map(u => [u._id.toHexString(), u.name]));
 }
 
-const person = (id: ObjectId, names: Map<string, string>) => ({ id: id.toHexString(), name: names.get(id.toHexString()) ?? null });
+export const person = (id: ObjectId, names: Map<string, string>) => ({ id: id.toHexString(), name: names.get(id.toHexString()) ?? null });
 
 // What the caller may do with an entry, by the same rules the routes enforce.
 export function entryActions(entry: EntryDoc, access: ProjectAccess, userId: ObjectId) {

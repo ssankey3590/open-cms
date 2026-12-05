@@ -26,6 +26,8 @@ Once set up, ask Claude in your own words. Some examples:
   [Trash](../02-entries/09-the-trash.md), like yours; Claude can look in the Trash, restore an
   entry from it, and, only after you confirm, delete an entry forever or empty the Trash.
 - New entries are drafts. Claude doesn't submit them for review or publish them unless you ask.
+  Claude can also [schedule](../02-entries/05-publishing.md#publishing-later) publishing or
+  unpublishing for a time you give, list what's scheduled and cancel it.
 - Everything Claude does appears in the project's [audit log](../07-administration/06-audit-log.md)
   under your name, like your own changes.
 - On big jobs, OpenCMS may ask Claude to slow down

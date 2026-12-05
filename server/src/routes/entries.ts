@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { ObjectId, type Filter } from 'mongodb';
 import { z } from 'zod';
-import { ENTRY_ID_PATTERN, ENTRY_LIST_MAX, ENTRY_SPREADSHEET_LIMITS, SPREADSHEET_TYPES, UID_PATTERN, WORKFLOW_STAGES, canRestoreEntry, findTransition, fixedShapeOf, keepTranslated, libraryField, resolveSchema, spreadsheetColumns, stageAfterEdit, toUid, translatableFields, type WorkflowStage } from '@opencms/shared';
+import { ENTRY_ID_PATTERN, ENTRY_LIST_MAX, ENTRY_SPREADSHEET_LIMITS, SCHEDULE_ACTIONS, SPREADSHEET_TYPES, UID_PATTERN, WORKFLOW_STAGES, canRestoreEntry, findTransition, fixedShapeOf, keepTranslated, libraryField, resolveSchema, spreadsheetColumns, stageAfterEdit, toUid, translatableFields, type WorkflowStage } from '@opencms/shared';
 import { withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import type { ContentTypeDoc, EntryDoc } from '../db/schema';
@@ -18,6 +18,7 @@ import { emitEvent } from '../services/webhooks';
 import { entrySpreadsheet } from '../services/entrySpreadsheets';
 import { checkContentTypeSchema, checkFormLayout, contentTypeDto, loadContentTypeUids, loadGlobalFieldMap, snapshotContentType } from '../services/schemas';
 import { teamSectionBlocks } from '../services/sections';
+import { oneScheduledDto, scheduleAction } from '../services/scheduling';
 import { loadTrashedEntry, restoreEntry, trashEntry } from '../services/trash';
 import {
   entryActions,
@@ -504,6 +505,21 @@ router.post('/:entryId/unpublish', canRead, async (req: Request<{ entryId: strin
   if (!entryActions(entry, req.access!, req.user!.id).canUnpublish) throw forbidden('You can’t unpublish this entry');
   await unpublishEntry(req.project!._id, entry, await checkEnvironments(repos, body.environments), req.user!.id);
   res.json(await entryDto(entry, await contextFor(req, entry.contentTypeUid), req.access!, req.user!.id));
+});
+
+const scheduleBody = z.object({
+  action: z.enum(SCHEDULE_ACTIONS),
+  environment: z.string().min(1).max(100),
+  at: z.iso.datetime({ offset: true }),   // a moment; the editor sends UTC
+});
+
+// POST /entries/:entryId/schedule — publish or unpublish later (services/scheduling.ts).
+// The same rights as doing it now; the time must be in the future, within a year. 201: the action.
+router.post('/:entryId/schedule', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
+  const body = parseBody(scheduleBody, req.body);
+  const entry = await loadEntry(forProject(req.project!._id), parseId(req.params.entryId));
+  const s = await scheduleAction(entry, req.access!, req.user!.id, { action: body.action, environment: body.environment, at: new Date(body.at) });
+  res.status(201).json(await oneScheduledDto(s, req.access!, req.user!.id));
 });
 
 // GET /entries/:entryId/versions — history, newest first

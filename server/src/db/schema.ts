@@ -253,6 +253,26 @@ export interface PublishedEntryDoc {
   publishedAt: Date;
 }
 
+// Project-scoped. Publishing or unpublishing an entry at a time chosen in advance
+// (services/scheduling.ts). A `scheduled_action` job runs it at `at`, as `scheduledBy`, after
+// checking again that it may; otherwise it's `failed` with a readable `error`.
+export interface ScheduledActionDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  entryId: ObjectId;
+  contentTypeUid: string;
+  title: string;                // the entry's title when scheduled (kept if it's deleted)
+  action: 'publish' | 'unpublish';
+  environment: string;
+  at: Date;
+  status: 'scheduled' | 'done' | 'failed' | 'cancelled';
+  error?: string;               // failed: why it wasn't done; cancelled by the Trash: why
+  scheduledBy: ObjectId;
+  createdAt: Date;
+  finishedAt?: Date;            // done, failed or cancelled
+  cancelledBy?: ObjectId;
+}
+
 // Project-scoped. Read access to one environment's published content. Only a hash of
 // the token is stored; the token itself is shown once, when created.
 export interface DeliveryTokenDoc {

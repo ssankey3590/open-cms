@@ -54,6 +54,10 @@ python3 scripts/opencms.py delete-entry "Demo Project" <entry id> --forever   # 
 python3 scripts/opencms.py empty-trash "Demo Project"                      # everything in the Trash, for good
 python3 scripts/opencms.py exports "Demo Project" <entry id>               # recent exports; download-export <id> --out ./
 python3 scripts/opencms.py publish "Demo Project" <entry id> --env staging,production
+python3 scripts/opencms.py schedule-publish "Demo Project" <entry id> --at 2026-12-24T09:00 --env production   # later, as saved then
+python3 scripts/opencms.py schedule-unpublish "Demo Project" <entry id> --at 2027-01-01T00:00Z   # --at: no zone = this computer's
+python3 scripts/opencms.py scheduled "Demo Project"                        # upcoming and recent (--entry <id>); failed ones say why
+python3 scripts/opencms.py cancel-scheduled "Demo Project" <scheduled id>
 python3 scripts/opencms.py upload "Demo Project" ./photo.png               # → asset id for file fields
 python3 scripts/opencms.py assets "Demo Project" --search harbor           # files; asset <id|title|name> for one (and its uses)
 python3 scripts/opencms.py update-asset "Demo Project" photo.png --title "Harbor" --alt "Boats at the quay"
@@ -137,7 +141,9 @@ The `api` command reaches every endpoint the app uses (see `reference/api.md`). 
   publishing to production, change what other people and websites see. A deleted entry goes to
   the Trash for 30 days (`restore-entry` brings it back); `delete-entry --forever` and
   `empty-trash` can't be undone, so ask for those separately. A content type whose entries are in
-  the Trash still can't be deleted (409 `has_entries`, `trashedCount`).
+  the Trash still can't be deleted (409 `has_entries`, `trashedCount`). Scheduling a publish
+  (`schedule-publish`) counts as publishing: confirm the time and the environments with the user,
+  saying which time zone the time is in.
 - **Deleting a team or a project deletes everything in it**: a project's entries, content types,
   templates, assets and files (a team: every project, plus its library and sections), and can't
   be undone. Run `delete-project` / `delete-team` without `--confirm` first, show the user the

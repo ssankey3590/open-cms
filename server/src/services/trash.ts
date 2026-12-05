@@ -14,6 +14,7 @@ import { entryPermissions, type ProjectAccess } from './access';
 import { recordAudit, target } from './audit';
 import { notTrashed, recordEntryVersion, staleEntry, userNames } from './entries';
 import { enqueueJob, registerJob } from './jobs';
+import { cancelForEntry } from './scheduling';
 import { emitEvent } from './webhooks';
 
 const PURGE_JOB = 'entry_purge';
@@ -64,6 +65,7 @@ export async function trashEntry(entry: EntryDoc, actorId: ObjectId) {
     await repos.published.deleteMany({ entryId: entry._id }, { session });
     await audit(entry, actorId, 'entry.trashed', { environments }, session);
     await queuePurge(entry, deletedAt, session);
+    await cancelForEntry(entry, actorId, 'The entry was moved to the Trash', session);
   });
   for (const environment of environments) {
     await emitEvent(entry.projectId, 'entry.unpublished', { entry: entryRef(entry), trashed: true }, environment);

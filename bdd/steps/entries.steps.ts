@@ -27,6 +27,7 @@ import { readSpreadsheet } from '../../server/src/services/spreadsheets';
 import { Autosaver, type SaveStatus } from '../../client/src/utils/autosaver';
 import { documentViewPage } from '../../client/src/utils/documentView';
 import { stepOfPath, stepPaths, type StepFields } from '../../client/src/utils/entrySteps';
+import { passTime } from '../support/clock';
 import { assert, expectSubset } from '../support/expect';
 import { app, type OpenCMSWorld } from '../support/world';
 
@@ -144,17 +145,9 @@ Then('the entry {string} is gone for good', async function (this: OpenCMSWorld, 
   assert.equal(await entryVersions.countDocuments({ entryId: new ObjectId(id) }), 0, `"${title}"'s history is still stored`);
 });
 
-// Time passes for the Trash: the project's trashed entries, and every queued job, are made
-// that much older (so purges fall due as they would).
+// Time passes (support/clock.ts): the Trash's purges and every queued job come that much nearer.
 When('{int} day(s) go(es) by', async function (this: OpenCMSWorld, days: number) {
-  const { entries, jobs } = collections();
-  const project = this.projectNamed();
-  for (const e of await entries.find({ projectId: project._id, deletedAt: { $exists: true } }).toArray()) {
-    await entries.updateOne({ _id: e._id }, { $set: { deletedAt: new Date(e.deletedAt!.getTime() - days * DAY) } });
-  }
-  for (const j of await jobs.find({ status: 'queued' }).toArray()) {
-    await jobs.updateOne({ _id: j._id }, { $set: { runAt: new Date(j.runAt.getTime() - days * DAY) } });
-  }
+  await passTime(days * DAY);
 });
 
 // | field | error |   the field's path, as the form highlights it ("contacts.1.email")
