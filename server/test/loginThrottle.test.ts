@@ -2,7 +2,7 @@ import { ObjectId } from 'mongodb';
 import { describe, expect, it } from 'vitest';
 import { collections } from '../src/db/mongo';
 import { trustProxySetting } from '../src/http/trustProxy';
-import { LOGIN_THROTTLE, signInLocks, signInWait, waitMessage } from '../src/services/loginThrottle';
+import { LOGIN_THROTTLE, clearSignInFailures, signInLocks, signInWait, unlockSignIn, waitMessage } from '../src/services/loginThrottle';
 import { PASSWORD, api, cookieFor, createUser } from './helpers';
 
 const signIn = (email: string, password: string, address = '198.51.100.1') =>
@@ -109,6 +109,15 @@ describe('signInWait', () => {
   it('ignores failures older than the window', async () => {
     await collections().loginFailures.insertMany([1, 2, 3, 4].map(m => at(m * 60_000)).concat(at(LOGIN_THROTTLE.windowMs + 1000)));
     expect(await signInWait('a@example.com', '10.0.0.1')).toBe(0);
+  });
+
+  it('compares the email and address as values, never as query operators', async () => {
+    await collections().loginFailures.insertMany([1, 2, 3, 4, 5].map(m => at(m * 60_000)));
+    const operator = { $ne: '' } as unknown as string;
+    expect(await signInWait(operator, operator)).toBe(0);
+    await clearSignInFailures(operator, operator);
+    await unlockSignIn(operator);
+    expect(await collections().loginFailures.countDocuments()).toBe(5);
   });
 });
 

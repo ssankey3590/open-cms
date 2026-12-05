@@ -26,10 +26,17 @@ async function newest(filter: Filter<LoginFailureDoc>, limit: number, now: numbe
   return docs.map(d => d.at);
 }
 
+// The email and address come from the request: `$eq` makes sure they're only ever compared,
+// never read as query operators.
+const byEmail = (email: string) => ({ email: { $eq: email } });
+const byAddress = (ip: string) => ({ ip: { $eq: ip } });
+
 // Seconds until this email may try to sign in from this address again; 0 if it may now.
 export async function signInWait(email: string, ip: string, now = Date.now()): Promise<number> {
   const { perAccountAndAddress, perAccount, perAddress } = LOGIN_THROTTLE;
-  const checks: [Filter<LoginFailureDoc>, number][] = [[{ email, ip }, perAccountAndAddress], [{ email }, perAccount], [{ ip }, perAddress]];
+  const checks: [Filter<LoginFailureDoc>, number][] = [
+    [{ ...byEmail(email), ...byAddress(ip) }, perAccountAndAddress], [byEmail(email), perAccount], [byAddress(ip), perAddress],
+  ];
   const until = Math.max(...await Promise.all(checks.map(async ([filter, limit]) => pausedUntil(await newest(filter, limit, now), limit))));
   return until > now ? Math.ceil((until - now) / 1000) : 0;
 }
@@ -45,12 +52,12 @@ export async function recordSignInFailure(email: string, ip: string): Promise<vo
 
 // After a successful sign-in: that account and address start counting again.
 export async function clearSignInFailures(email: string, ip: string): Promise<void> {
-  await collections().loginFailures.deleteMany({ email, ip });
+  await collections().loginFailures.deleteMany({ ...byEmail(email), ...byAddress(ip) });
 }
 
 // An org admin lets someone sign in again: all of that account's failures go.
 export async function unlockSignIn(email: string): Promise<void> {
-  await collections().loginFailures.deleteMany({ email });
+  await collections().loginFailures.deleteMany(byEmail(email));
 }
 
 // When each of these accounts may sign in again, for those paused now (by the account
