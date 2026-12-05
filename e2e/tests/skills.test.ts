@@ -672,11 +672,68 @@ describe.skipIf(!hasPython)('Claude skills', () => {
     ];
     const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
     const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
-    expect(JSON.parse(replies[1].result.content[0].text)).toEqual({ deleted: id, title: 'Draft one' });
+    expect(JSON.parse(replies[1].result.content[0].text)).toEqual({ trashed: id, title: 'Draft one' });
     expect(JSON.parse(replies[2].result.content[0].text)).toEqual({ deleted: 'address' });
     // The step above's note is still there, so make one with no entries to delete.
     expect(opencms('create-content-type', P, JSON.stringify({ title: 'Scratch', schema: [{ uid: 'title', displayName: 'Title', type: 'text', required: true }] })).code).toBe(0);
     expect(opencms('delete-content-type', P, 'scratch').out).toEqual({ deleted: 'scratch' });
+  });
+
+  it('restore entries from the Trash, empty it, and publish or unpublish later', async () => {
+    // "Draft one", deleted by the step above, is in the Trash.
+    const P = 'Tool Project';
+    const trash = opencms('trash', P);
+    expect(trash.code, trash.stderr).toBe(0);
+    expect(trash.out).toMatchObject({ total: 1, retentionDays: 30, items: [{ title: 'Draft one', deletedBy: { name: 'Demo Admin' } }] });
+    const id = trash.out.items[0].id as string;
+    expect(opencms('restore-entry', P, id).out).toMatchObject({ id, workflowStage: 'draft' });
+    expect(opencms('trash', P).out.total).toBe(0);
+
+    const days = (n: number) => new Date(Date.now() + n * 24 * 60 * 60 * 1000).toISOString();
+    const publish = opencms('schedule-publish', P, id, '--at', days(2), '--env', 'production,staging');
+    expect(publish.code, publish.stderr).toBe(0);
+    expect(publish.out).toMatchObject([
+      { action: 'publish', environment: 'production', status: 'scheduled', entry: { title: 'Draft one' } },
+      { action: 'publish', environment: 'staging', status: 'scheduled' },
+    ]);
+    const unpublish = opencms('schedule-unpublish', P, id, '--at', days(3));
+    expect(unpublish.code, unpublish.stderr).toBe(0);
+    expect(opencms('cancel-scheduled', P, unpublish.out[0].id).out).toMatchObject({ status: 'cancelled', action: 'unpublish' });
+    expect(opencms('scheduled', P, '--entry', id).out).toMatchObject({
+      upcoming: [{ environment: 'production' }, { environment: 'staging' }],
+      recent: [{ action: 'unpublish', status: 'cancelled', cancelledBy: { name: 'Demo Admin' } }],
+    });
+    expect(opencms('schedule-publish', P, id, '--at', '2020-01-01T09:00')).toMatchObject({ code: 1, err: { status: 400 } });
+
+    const call = (n: number, name: string, args: object) => ({ jsonrpc: '2.0', id: n, method: 'tools/call', params: { name, arguments: args } });
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      call(2, 'opencms_scheduled', { project: P, action: 'cancel', scheduled_id: publish.out[0].id }),
+      call(3, 'opencms_scheduled', { project: P, action: 'unpublish', entry_id: id, at: days(4), environments: ['staging'] }),
+      call(4, 'opencms_delete', { project: P, what: 'entry', id }),
+      call(5, 'opencms_scheduled', { project: P }),
+      call(6, 'opencms_trash', { project: P }),
+      call(7, 'opencms_trash', { project: P, action: 'restore', entry_id: id }),
+      call(8, 'opencms_delete', { project: P, what: 'entry', id }),
+      call(9, 'opencms_trash', { project: P, action: 'empty' }),
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    const out = r.stdout.trim().split('\n').map(l => JSON.parse(l)).map(reply => reply.result?.content ? JSON.parse(reply.result.content[0].text) : reply.result);
+    expect(out[1]).toMatchObject({ environment: 'production', status: 'cancelled' });
+    expect(out[2]).toMatchObject([{ action: 'unpublish', environment: 'staging', status: 'scheduled' }]);
+    expect(out[3]).toEqual({ trashed: id, title: 'Draft one' });
+    // Moving it to the Trash cancelled what was still scheduled for it.
+    expect(out[4].upcoming).toEqual([]);
+    expect(out[4].recent).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: 'publish', environment: 'staging', status: 'cancelled', error: 'The entry was moved to the Trash' }),
+      expect.objectContaining({ action: 'unpublish', environment: 'staging', status: 'cancelled', error: 'The entry was moved to the Trash' }),
+    ]));
+    expect(out[5]).toMatchObject({ total: 1, canEmpty: true, items: [{ id, title: 'Draft one' }] });
+    expect(out[6]).toMatchObject({ id, workflowStage: 'draft' });
+    expect(out[7]).toEqual({ trashed: id, title: 'Draft one' });
+    expect(out[8]).toEqual({ deleted: 1 });
+    expect(opencms('trash', P).out.total).toBe(0);
+    expect(opencms('entry', P, id)).toMatchObject({ code: 1, err: { status: 404 } });
   });
 
   it('manage the project’s files and templates', async () => {
