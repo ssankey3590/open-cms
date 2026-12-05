@@ -455,10 +455,22 @@ TOOLS: list[dict] = [
     {"name": "opencms_users",
      "description": "The organization's accounts (org admins): list, create (name, email, a temporary password that meets the rules, "
                     "org_role member or org_admin) or update (person: email, name or id; name, org_role, active false to deactivate or "
-                    "true to reactivate; not your own role or account). Deactivated people can't sign in and their tokens stop at once.",
-     "inputSchema": {"type": "object", "properties": {"action": S("default list", enum=["list", "create", "update"]),
-                     "person": S("update"), "name": S("create, update"), "email": S("create"), "password": S("create"),
+                    "true to reactivate; not your own role or account). Deactivated people can't sign in and their tokens stop at once. "
+                    "unlock (person) lets someone sign in again at once when too many wrong passwords paused it (list shows "
+                    "signInLockedUntil). sign_out (person) signs them out of every browser (audited); their tokens keep working. "
+                    "reset_password (person, password: a temporary one that meets the rules, not your own) makes them choose a new "
+                    "one at their next sign-in, refusing everything else until then; it signs them out everywhere, lifts a sign-in "
+                    "pause and is audited. Accounts made with create start with a temporary password too.",
+     "inputSchema": {"type": "object", "properties": {"action": S("default list", enum=["list", "create", "update", "unlock", "sign_out", "reset_password"]),
+                     "person": S("update, unlock, sign_out, reset_password"), "name": S("create, update"), "email": S("create"),
+                     "password": S("create, reset_password"),
                      "org_role": S("create, update", enum=["member", "org_admin"]), "active": {"type": "boolean"}}}},
+    {"name": "opencms_sessions",
+     "description": "Where the user is signed in (browsers), newest first: device (e.g. \"Chrome on Windows\"), ip, current, createdAt, "
+                    "lastSeenAt. action end (session: its id, or its device when only one has it) signs out of that browser; end_others "
+                    "signs out of every browser (a token isn't a session, so none is current). Tokens keep working.",
+     "inputSchema": {"type": "object", "properties": {"action": S("default list", enum=["list", "end", "end_others"]),
+                     "session": S("end: id or device")}}},
     {"name": "opencms_delete_project",
      "description": "Delete a project and everything in it: its entries, content types, templates, assets and files, environments, delivery "
                     "tokens and webhooks (project owners; can't be undone). Two steps: call without confirm to get what would be deleted, show "
@@ -652,7 +664,15 @@ def call_tool(name: str, a: dict):
         action = a.get("action") or "list"
         if action == "create": return g.create_user(a["name"], a["email"], a["password"], a.get("org_role") or "member")
         if action == "update": return g.update_user(a["person"], a.get("name"), a.get("org_role"), a.get("active"))
+        if action == "unlock": return g.unlock_user(a["person"])
+        if action == "sign_out": return g.sign_out_user(a["person"])
+        if action == "reset_password": return g.reset_password(a["person"], a["password"])
         return g.users()
+    if name == "opencms_sessions":
+        action = a.get("action") or "list"
+        if action == "end": return g.end_session(a["session"])
+        if action == "end_others": return g.end_other_sessions()
+        return g.sessions()
     if name == "opencms_delete_project":
         return g.delete_project(pid(), a.get("confirm"))
     if name == "opencms_delete_team":

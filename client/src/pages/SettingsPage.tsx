@@ -15,6 +15,8 @@ import { AppShell } from '../components/AppShell';
 import { Card, ErrorText, Muted } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { errorMessage } from '../utils/api';
+import { ChangePasswordCard } from './ChangePasswordCard';
+import { SessionsCard } from './SessionsCard';
 
 const SCHEMES: { value: ColorScheme; label: string; icon: ReactNode }[] = [
   { value: 'system', label: 'Match my device', icon: <SystemModeIcon fontSize="small" /> },
@@ -29,6 +31,8 @@ export function SettingsPage() {
   const { mode, setMode } = useColorScheme();
   const saved = user?.preferences.colorScheme ?? 'system';
   const [error, setError] = useState('');
+  // Changing your password signs out your other sessions: the list starts again.
+  const [sessionsShown, setSessionsShown] = useState(0);
 
   // If saving fails, the page goes back to the saved setting.
   async function changeScheme(scheme: ColorScheme) {
@@ -63,6 +67,8 @@ export function SettingsPage() {
           </FormControl>
           <ErrorText>{error}</ErrorText>
         </Card>
+        <ChangePasswordCard onChanged={() => setSessionsShown(n => n + 1)} />
+        <SessionsCard key={sessionsShown} />
       </Stack>
     </AppShell>
   );

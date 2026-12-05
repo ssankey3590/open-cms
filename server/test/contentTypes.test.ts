@@ -12,13 +12,16 @@ async function setup() {
   const team = await createTeam([[teamAdmin, 'team_admin']]);
   const project = await createProject(team._id, [[admin, 'admin'], [author, 'author']]);
   const base = `/api/projects/${project._id}`;
-  const as = (user: { _id: unknown }) => ({
-    get: (path: string) => api().get(base + path).set('Cookie', cookieFor(user as never)),
-    post: (path: string, body: object) => api().post(base + path).set('Cookie', cookieFor(user as never)).send(body),
-    put: (path: string, body: object) => api().put(base + path).set('Cookie', cookieFor(user as never)).send(body),
-    del: (path: string) => api().delete(base + path).set('Cookie', cookieFor(user as never)),
-  });
-  return { admin: as(admin), author: as(author), teamAdmin: as(teamAdmin), project };
+  const as = async (user: { _id: unknown }) => {
+    const cookie = await cookieFor(user as never);
+    return {
+      get: (path: string) => api().get(base + path).set('Cookie', cookie),
+      post: (path: string, body: object) => api().post(base + path).set('Cookie', cookie).send(body),
+      put: (path: string, body: object) => api().put(base + path).set('Cookie', cookie).send(body),
+      del: (path: string) => api().delete(base + path).set('Cookie', cookie),
+    };
+  };
+  return { admin: await as(admin), author: await as(author), teamAdmin: await as(teamAdmin), project };
 }
 
 describe('content types', () => {
@@ -68,7 +71,7 @@ describe('content types', () => {
 
     const owner = await createUser();
     const other = await createProject(project.teamId, [[owner, 'owner']]);
-    const res = await api().post(`/api/projects/${other._id}/content-types`).set('Cookie', cookieFor(owner)).send({ title: 'Page' });
+    const res = await api().post(`/api/projects/${other._id}/content-types`).set('Cookie', await cookieFor(owner)).send({ title: 'Page' });
     expect(res.status).toBe(201);
   });
 

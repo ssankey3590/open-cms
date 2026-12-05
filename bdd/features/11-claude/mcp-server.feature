@@ -74,6 +74,7 @@ Feature: Claude Desktop's connector
       | opencms_settings        |
       | opencms_library         |
       | opencms_users           |
+      | opencms_sessions        |
       | opencms_delete_project  |
       | opencms_api             |
     And every tool says what it does and which arguments it needs
@@ -602,6 +603,85 @@ Feature: Claude Desktop's connector
       { "name": "Pat Person", "orgRole": "member", "isActive": true }
       """
 
+  Scenario: Letting someone sign in again with a tool
+    Given an org admin "Ada Admin"
+    And "Ada Admin" has given Claude a personal access token
+    And a user "Mo Member"
+    And "Mo Member" has got the password wrong 5 times
+    When Claude Desktop calls the tool "opencms_users" with:
+      """
+      { "action": "unlock", "person": "Mo Member" }
+      """
+    Then the tool's result contains:
+      """
+      { "email": "mo.member@example.com", "signInLockedUntil": null }
+      """
+    And "Mo Member" can sign in again
+
+  Scenario: Seeing where you're signed in and signing out of other devices with a tool
+    Given "Olive Owner" has signed in on the phone
+    When Claude Desktop calls the tool "opencms_sessions"
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      [
+        { "device": "Safari on iPhone", "current": false },
+        { "device": "Firefox on Linux", "current": false }
+      ]
+      """
+    When Claude Desktop calls the tool "opencms_sessions" with:
+      """
+      { "action": "end", "session": "Safari on iPhone" }
+      """
+    Then the tool's result contains:
+      """
+      { "ended": 1, "device": "Safari on iPhone" }
+      """
+    And "Olive Owner" is signed out on the phone
+    And "Olive Owner" is still signed in on the browser
+    When Claude Desktop calls the tool "opencms_sessions" with:
+      """
+      { "action": "end_others" }
+      """
+    Then the tool's result contains:
+      """
+      { "ended": 1 }
+      """
+    And "Olive Owner" is signed out on the browser
+
+  Scenario: Signing someone out everywhere with a tool
+    Given an org admin "Ada Admin"
+    And "Ada Admin" has given Claude a personal access token
+    And a user "Mo Member"
+    And "Mo Member" has signed in on the laptop
+    When Claude Desktop calls the tool "opencms_users" with:
+      """
+      { "action": "sign_out", "person": "Mo Member" }
+      """
+    Then the tool's result contains:
+      """
+      { "email": "mo.member@example.com", "ended": 1 }
+      """
+    And "Mo Member" is signed out on the laptop
+    And the audit log has "Ada Admin" signing "Mo Member" out everywhere
+
+  Scenario: Giving someone a temporary password with a tool
+    Given an org admin "Ada Admin"
+    And "Ada Admin" has given Claude a personal access token
+    And a user "Mo Member"
+    And "Mo Member" has signed in on the laptop
+    When Claude Desktop calls the tool "opencms_users" with:
+      """
+      { "action": "reset_password", "person": "Mo Member", "password": "Temp0rary-Pass!" }
+      """
+    Then the tool's result contains:
+      """
+      { "email": "mo.member@example.com", "mustChangePassword": true, "endedSessions": 1 }
+      """
+    And "Mo Member" is signed out on the laptop
+    And "Mo Member" can sign in with "Temp0rary-Pass!"
+    And the audit log has "Ada Admin" resetting the password of "Mo Member"
+
   Scenario: Reference documents for writing schemas and values
     When Claude Desktop calls the tool "opencms_reference" with:
       """
@@ -652,6 +732,17 @@ Feature: Claude Desktop's connector
       """
       { "status": 401 }
       """
+
+  Scenario: When OpenCMS asks Claude to slow down, the tool waits and carries on
+    Given the API allows 3 requests a minute
+    And Claude has used up this minute's requests, which come back in 2 seconds
+    When Claude Desktop calls the tool "opencms_whoami"
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "email": "olive.owner@example.com" }
+      """
+    And Claude waited about 2 seconds for OpenCMS
 
   Scenario: Before setup, Claude is told how to get a token
     Given Claude has no token

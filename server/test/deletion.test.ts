@@ -29,7 +29,7 @@ async function setup() {
   const other = await createTeam([[owner, 'member']]);
   const otherProject = await createProject(other._id, [[owner, 'owner']]);
 
-  const cookie = cookieFor(owner);
+  const cookie = await cookieFor(owner);
   const base = `/api/projects/${project._id}`;
   for (const b of [base, `/api/projects/${otherProject._id}`]) {
     await api().post(`${b}/content-types`).set('Cookie', cookie).send({ title: 'Article', schema }).expect(201);
@@ -57,21 +57,21 @@ const filesOf = (projectId: ObjectId) => [...store.files.keys()].filter(k => k.s
 describe('deleting a team', () => {
   it('is for team owners and org admins only, and needs the team slug as confirmation', async () => {
     const { orgAdmin, teamOwner, teamAdmin, team } = await setup();
-    expect((await api().get(`/api/teams/${team._id}/deletion`).set('Cookie', cookieFor(teamOwner))).status).toBe(200);
-    expect((await api().delete(`/api/teams/${team._id}`).set('Cookie', cookieFor(teamAdmin)).send({ confirm: team.slug })).status).toBe(403);
-    expect((await api().get(`/api/teams/${team._id}/deletion`).set('Cookie', cookieFor(teamAdmin))).status).toBe(403);
+    expect((await api().get(`/api/teams/${team._id}/deletion`).set('Cookie', await cookieFor(teamOwner))).status).toBe(200);
+    expect((await api().delete(`/api/teams/${team._id}`).set('Cookie', await cookieFor(teamAdmin)).send({ confirm: team.slug })).status).toBe(403);
+    expect((await api().get(`/api/teams/${team._id}/deletion`).set('Cookie', await cookieFor(teamAdmin))).status).toBe(403);
 
-    const none = await api().delete(`/api/teams/${team._id}`).set('Cookie', cookieFor(orgAdmin));
+    const none = await api().delete(`/api/teams/${team._id}`).set('Cookie', await cookieFor(orgAdmin));
     expect(none.status).toBe(400);
     expect(none.body.details).toEqual({ code: 'confirmation_required' });
-    const wrong = await api().delete(`/api/teams/${team._id}`).set('Cookie', cookieFor(orgAdmin)).send({ confirm: 'something-else' });
+    const wrong = await api().delete(`/api/teams/${team._id}`).set('Cookie', await cookieFor(orgAdmin)).send({ confirm: 'something-else' });
     expect(wrong.status).toBe(400);
     expect(await collections().teams.countDocuments({ _id: team._id })).toBe(1);
   });
 
   it('summarizes what would be deleted', async () => {
     const { orgAdmin, team, project } = await setup();
-    const res = await api().get(`/api/teams/${team._id}/deletion`).set('Cookie', cookieFor(orgAdmin));
+    const res = await api().get(`/api/teams/${team._id}/deletion`).set('Cookie', await cookieFor(orgAdmin));
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
       team: { id: team._id.toHexString(), slug: team.slug },
@@ -83,7 +83,7 @@ describe('deleting a team', () => {
 
   it('can be done by a team owner', async () => {
     const { teamOwner, team } = await setup();
-    expect((await api().delete(`/api/teams/${team._id}`).set('Cookie', cookieFor(teamOwner)).send({ confirm: team.slug })).status).toBe(204);
+    expect((await api().delete(`/api/teams/${team._id}`).set('Cookie', await cookieFor(teamOwner)).send({ confirm: team.slug })).status).toBe(204);
     expect(await collections().teams.countDocuments({ _id: team._id })).toBe(0);
   });
 
@@ -93,12 +93,12 @@ describe('deleting a team', () => {
     expect(filesOf(project._id).length).toBeGreaterThan(0);
     const otherBefore = { data: await projectData(otherProject._id), files: filesOf(otherProject._id).length };
 
-    const res = await api().delete(`/api/teams/${team._id}`).set('Cookie', cookieFor(orgAdmin)).send({ confirm: team.slug });
+    const res = await api().delete(`/api/teams/${team._id}`).set('Cookie', await cookieFor(orgAdmin)).send({ confirm: team.slug });
     expect(res.status).toBe(204);
 
     // Gone at once: the team, its projects, and the way in for websites.
-    expect((await api().get(`/api/teams/${team._id}`).set('Cookie', cookieFor(orgAdmin))).status).toBe(404);
-    expect((await api().get(`/api/projects/${project._id}`).set('Cookie', cookieFor(owner))).status).toBe(404);
+    expect((await api().get(`/api/teams/${team._id}`).set('Cookie', await cookieFor(orgAdmin))).status).toBe(404);
+    expect((await api().get(`/api/projects/${project._id}`).set('Cookie', await cookieFor(owner))).status).toBe(404);
     expect((await api().get('/v1/delivery/entries/article').set('Authorization', `Bearer ${token}`)).status).toBe(401);
     const c = collections();
     expect(await c.teamMembers.countDocuments({ teamId: team._id })).toBe(0);
@@ -116,7 +116,7 @@ describe('deleting a team', () => {
     expect(await c.teams.countDocuments({ _id: other._id })).toBe(1);
     expect(await projectData(otherProject._id)).toBe(otherBefore.data);
     expect(filesOf(otherProject._id)).toHaveLength(otherBefore.files);
-    expect((await api().get('/api/teams').set('Cookie', cookieFor(owner))).body).toEqual([expect.objectContaining({ id: other._id.toHexString() })]);
+    expect((await api().get('/api/teams').set('Cookie', await cookieFor(owner))).body).toEqual([expect.objectContaining({ id: other._id.toHexString() })]);
   });
 });
 
@@ -131,19 +131,19 @@ describe('deleting a project', () => {
 
     // Not admins, nor team owners and org admins who aren't project owners.
     for (const who of [admin, teamOwner, orgAdmin]) {
-      expect((await api().delete(`/api/projects/${project._id}`).set('Cookie', cookieFor(who)).send({ confirm: project.slug })).status).toBe(403);
-      expect((await api().get(`/api/projects/${project._id}/deletion`).set('Cookie', cookieFor(who))).status).toBe(403);
+      expect((await api().delete(`/api/projects/${project._id}`).set('Cookie', await cookieFor(who)).send({ confirm: project.slug })).status).toBe(403);
+      expect((await api().get(`/api/projects/${project._id}/deletion`).set('Cookie', await cookieFor(who))).status).toBe(403);
     }
-    const none = await api().delete(`/api/projects/${project._id}`).set('Cookie', cookieFor(owner));
+    const none = await api().delete(`/api/projects/${project._id}`).set('Cookie', await cookieFor(owner));
     expect(none.status).toBe(400);
     expect(none.body.details).toEqual({ code: 'confirmation_required' });
-    expect((await api().delete(`/api/projects/${project._id}`).set('Cookie', cookieFor(owner)).send({ confirm: 'nope' })).status).toBe(400);
+    expect((await api().delete(`/api/projects/${project._id}`).set('Cookie', await cookieFor(owner)).send({ confirm: 'nope' })).status).toBe(400);
     expect(await collections().projects.countDocuments({ _id: project._id })).toBe(1);
   });
 
   it('summarizes what would be deleted', async () => {
     const { owner, project } = await setup();
-    const res = await api().get(`/api/projects/${project._id}/deletion`).set('Cookie', cookieFor(owner));
+    const res = await api().get(`/api/projects/${project._id}/deletion`).set('Cookie', await cookieFor(owner));
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
       project: { id: project._id.toHexString(), slug: project.slug },
@@ -160,9 +160,9 @@ describe('deleting a project', () => {
     });
     const otherBefore = { data: await projectData(otherProject._id), files: filesOf(otherProject._id).length };
 
-    const res = await api().delete(`/api/projects/${project._id}`).set('Cookie', cookieFor(owner)).send({ confirm: project.slug });
+    const res = await api().delete(`/api/projects/${project._id}`).set('Cookie', await cookieFor(owner)).send({ confirm: project.slug });
     expect(res.status).toBe(204);
-    expect((await api().get(`/api/projects/${project._id}`).set('Cookie', cookieFor(owner))).status).toBe(404);
+    expect((await api().get(`/api/projects/${project._id}`).set('Cookie', await cookieFor(owner))).status).toBe(404);
     expect((await api().get('/v1/delivery/entries/article').set('Authorization', `Bearer ${token}`)).status).toBe(401);
 
     await runDueJobs();

@@ -724,6 +724,79 @@ describe.skipIf(!hasPython)('Claude skills', () => {
     expect(opencms('save-to-library', P, 'content_type', 'note').out).toMatchObject({ uid: 'note' });
     expect(opencms('remove-from-library', 'Demo Team', 'note').out).toMatchObject({ title: 'Note' });
 
+    // Too many wrong passwords pause someone's sign-in; Claude lets them in again.
+    expect(opencms('create-user', 'Locked Out', 'locked.out@example.com', 'Str0ng-Password!').code).toBe(0);
+    const signIn = (password: string) => fetch(`${inject('baseUrl')}/api/auth/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'locked.out@example.com', password }),
+    });
+    for (let i = 0; i < 5; i++) expect((await signIn('wrong')).status).toBe(401);
+    expect((await signIn('Str0ng-Password!')).status).toBe(429);
+    const locked = (opencms('users').out as { email: string; signInLockedUntil: string | null }[]).find(u => u.email === 'locked.out@example.com');
+    expect(locked?.signInLockedUntil).toEqual(expect.any(String));
+    expect(opencms('unlock-user', 'locked.out@example.com').out).toMatchObject({ email: 'locked.out@example.com', signInLockedUntil: null });
+    for (let i = 0; i < 5; i++) expect((await signIn('wrong')).status).toBe(401);
+    const unlock = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], {
+      env: env(), encoding: 'utf8', timeout: 120_000,
+      input: [
+        { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+        { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_users', arguments: { action: 'unlock', person: 'Locked Out' } } },
+      ].map(m => JSON.stringify(m)).join('\n') + '\n',
+    });
+    expect(JSON.parse(JSON.parse(unlock.stdout.trim().split('\n')[1]!).result.content[0].text)).toMatchObject({ email: 'locked.out@example.com', signInLockedUntil: null });
+    expect((await signIn('Str0ng-Password!')).status).toBe(200);
+
+    // Where people are signed in: Claude lists the token owner's sessions, ends one, and signs
+    // someone else out everywhere (the browser these tests drive stays signed in).
+    const cookieOf = (res: Response) => res.headers.getSetCookie().find(c => c.startsWith('token='))!.split(';')[0]!;
+    const me = (cookie: string) => fetch(`${inject('baseUrl')}/api/auth/me`, { headers: { Cookie: cookie } });
+    const script = cookieOf(await fetch(`${inject('baseUrl')}/api/auth/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': 'curl/8.5.0' }, body: JSON.stringify({ email: 'admin@opencms.dev', password: 'password123' }),
+    }));
+    const mine = opencms('sessions').out as { id: string; device: string; current: boolean }[];
+    const curl = mine.find(s => s.device === 'curl');
+    expect(curl).toMatchObject({ current: false });
+    expect(opencms('end-session', curl!.id).out).toMatchObject({ ended: 1, device: 'curl' });
+    expect((await me(script)).status).toBe(401);
+    const lockedOut = [cookieOf(await signIn('Str0ng-Password!')), cookieOf(await signIn('Str0ng-Password!'))];
+    expect(opencms('sign-out-user', 'locked.out@example.com').out).toMatchObject({ email: 'locked.out@example.com', ended: 3 });
+    for (const c of lockedOut) expect((await me(c)).status).toBe(401);
+    const again = cookieOf(await signIn('Str0ng-Password!'));
+    const sessionTools = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], {
+      env: env(), encoding: 'utf8', timeout: 120_000,
+      input: [
+        { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+        { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_sessions', arguments: {} } },
+        { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'opencms_users', arguments: { action: 'sign_out', person: 'Locked Out' } } },
+      ].map(m => JSON.stringify(m)).join('\n') + '\n',
+    });
+    const sessionReplies = sessionTools.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(JSON.parse(sessionReplies[1].result.content[0].text)).toEqual(expect.arrayContaining([expect.objectContaining({ current: false })]));
+    expect(JSON.parse(sessionReplies[2].result.content[0].text)).toMatchObject({ email: 'locked.out@example.com', ended: 1 });
+    expect((await me(again)).status).toBe(401);
+
+    // Resetting a password: Claude gives a temporary one (command line, then the MCP tool),
+    // which signs the person out and only lets them choose a new one.
+    const beforeReset = cookieOf(await signIn('Str0ng-Password!'));
+    expect(opencms('reset-password', 'locked.out@example.com', 'Temp0rary-Pass!').out)
+      .toMatchObject({ email: 'locked.out@example.com', mustChangePassword: true, endedSessions: 1 });
+    expect((await me(beforeReset)).status).toBe(401);
+    expect((await signIn('Str0ng-Password!')).status).toBe(401);
+    const temporary = await signIn('Temp0rary-Pass!');
+    expect((await temporary.json()).user).toMatchObject({ mustChangePassword: true });
+    const teams = await fetch(`${inject('baseUrl')}/api/teams`, { headers: { Cookie: cookieOf(temporary) } });
+    expect(teams.status).toBe(403);
+    expect((await teams.json()).details).toEqual({ code: 'password_change_required' });
+    const resetTool = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], {
+      env: env(), encoding: 'utf8', timeout: 120_000,
+      input: [
+        { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+        { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_users', arguments: { action: 'reset_password', person: 'Locked Out', password: 'An0ther-Temp!' } } },
+      ].map(m => JSON.stringify(m)).join('\n') + '\n',
+    });
+    expect(JSON.parse(JSON.parse(resetTool.stdout.trim().split('\n')[1]!).result.content[0].text))
+      .toMatchObject({ email: 'locked.out@example.com', mustChangePassword: true, endedSessions: 1 });
+    expect((await signIn('An0ther-Temp!')).status).toBe(200);
+
     const messages = [
       { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
       { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_users', arguments: {} } },

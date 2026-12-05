@@ -33,6 +33,15 @@ Select **your name** at the top right of any page for your own pages:
 - **Access tokens**: for scripts and Claude (see [Personal access tokens](../08-claude/01-access-tokens.md)).
 - **Sign out**.
 
+## Too many requests
+
+So that nobody can overload it, OpenCMS answers a limited number of requests a minute for each
+person: 1000, unless whoever runs it set another number. That's far more than working in the app
+needs. If something goes past it (a script, say), OpenCMS says **Too many requests** and how many
+seconds to wait; once the minute is up, everything works again. Scripts and Claude using a
+[personal access token](../08-claude/01-access-tokens.md) are counted by the computer or network
+they work from.
+
 ## Help
 
 The **(?)** icon at the top right of every page opens this help in a new tab.

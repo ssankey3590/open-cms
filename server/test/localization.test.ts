@@ -34,8 +34,8 @@ async function setup() {
   const editor = await createUser();
   const project = await createProject((await createTeam())._id, [[owner, 'owner'], [editor, 'editor']]);
   const base = `/api/projects/${project._id}`;
-  const as = (u: { _id: unknown }) => {
-    const cookie = cookieFor(u as never);
+  const as = async (u: { _id: unknown }) => {
+    const cookie = await cookieFor(u as never);
     return {
       get: (p: string) => api().get(base + p).set('Cookie', cookie),
       post: (p: string, b: object = {}) => api().post(base + p).set('Cookie', cookie).send(b),
@@ -43,13 +43,13 @@ async function setup() {
       del: (p: string) => api().delete(base + p).set('Cookie', cookie),
     };
   };
-  const o = as(owner);
+  const o = await as(owner);
   await o.put('/locales', { locales: LOCALES }).expect(200);
   await o.post('/content-types', { title: 'Maker', schema: [{ uid: 'title', displayName: 'Title', type: 'text', required: true, localized: true }] }).expect(201);
   await o.post('/content-types', { title: 'Product', schema }).expect(201);
   const upload = async (data: Buffer, name: string) =>
-    (await api().post(`${base}/assets`).set('Cookie', cookieFor(owner)).set('Content-Type', 'image/png').set('X-Filename', name).send(data)).body as { id: string };
-  return { owner: o, editor: as(editor), project, upload };
+    (await api().post(`${base}/assets`).set('Cookie', await cookieFor(owner)).set('Content-Type', 'image/png').set('X-Filename', name).send(data)).body as { id: string };
+  return { owner: o, editor: await as(editor), project, upload };
 }
 
 describe('project locales', () => {
@@ -58,14 +58,14 @@ describe('project locales', () => {
     const editor = await createUser();
     const project = await createProject((await createTeam())._id, [[owner, 'owner'], [editor, 'editor']]);
     const base = `/api/projects/${project._id}`;
-    expect((await api().get(base).set('Cookie', cookieFor(owner))).body).toMatchObject({ defaultLocale: 'en-us', locales: [{ code: 'en-us', name: 'English' }] });
-    expect((await api().put(`${base}/locales`).set('Cookie', cookieFor(editor)).send({ locales: LOCALES })).status).toBe(403);
+    expect((await api().get(base).set('Cookie', await cookieFor(owner))).body).toMatchObject({ defaultLocale: 'en-us', locales: [{ code: 'en-us', name: 'English' }] });
+    expect((await api().put(`${base}/locales`).set('Cookie', await cookieFor(editor)).send({ locales: LOCALES })).status).toBe(403);
 
-    const bad = await api().put(`${base}/locales`).set('Cookie', cookieFor(owner)).send({ locales: [...LOCALES, { code: 'de-de', name: 'German', fallback: 'nl-nl' }] });
+    const bad = await api().put(`${base}/locales`).set('Cookie', await cookieFor(owner)).send({ locales: [...LOCALES, { code: 'de-de', name: 'German', fallback: 'nl-nl' }] });
     expect(bad.status).toBe(400);
     expect(bad.body.error).toBe('"de-de" falls back to "nl-nl", which isn\'t in the list');
     // The default stays: dropping it is refused.
-    expect((await api().put(`${base}/locales`).set('Cookie', cookieFor(owner)).send({ locales: LOCALES.slice(1) })).body.error).toMatch(/default locale "en-us" must be in the list/);
+    expect((await api().put(`${base}/locales`).set('Cookie', await cookieFor(owner)).send({ locales: LOCALES.slice(1) })).body.error).toMatch(/default locale "en-us" must be in the list/);
   });
 });
 

@@ -13,6 +13,9 @@ export interface UserDoc {
   passwordHash: string;
   orgRole: OrgRole;
   isActive: boolean;
+  // Set by an org admin giving a temporary password (adding the account or resetting it);
+  // until the person picks their own, only /auth/me, changing it and signing out work.
+  mustChangePassword?: boolean;
   preferences?: Partial<UserPreferences>;   // missing ones are DEFAULT_PREFERENCES
   createdAt: Date;
   updatedAt: Date;
@@ -392,6 +395,27 @@ export interface PersonalTokenDoc {
   createdAt: Date;
   lastUsedAt?: Date;
   expiresAt?: Date;
+}
+
+// Org-level. One wrong password (or unknown email) at sign-in, kept for the throttle's
+// window (services/loginThrottle.ts); a TTL index removes it afterwards.
+export interface LoginFailureDoc {
+  _id: ObjectId;
+  email: string;                // as typed, normalized (trimmed, lowercased); may match no account
+  ip: string;                   // req.ip (see TRUST_PROXY)
+  at: Date;
+}
+
+// Org-level. One signed-in browser (services/sessions.ts): the sign-in cookie's token names
+// it, and requireAuth refuses the cookie once it's gone. A TTL index removes it at expiresAt.
+export interface SessionDoc {
+  _id: ObjectId;
+  userId: ObjectId;
+  createdAt: Date;
+  lastSeenAt: Date;             // updated at most about once a minute
+  expiresAt: Date;
+  userAgent: string;            // as the browser sent it at sign-in
+  ip: string;                   // req.ip (see TRUST_PROXY)
 }
 
 export interface MigrationDoc {

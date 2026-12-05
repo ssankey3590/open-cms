@@ -3,7 +3,7 @@ import type {
   AssetDoc,
   DiagramRenderDoc,
   AuditDoc, ContentTypeDoc, ContentTypeVersionDoc, DeliveryTokenDoc, DocumentTemplateDoc, EntryDoc, EntryVersionDoc, EnvironmentDoc, ExportDoc,
-  GlobalFieldDoc, JobDoc, MigrationDoc, PublishedEntryDoc, PersonalTokenDoc, TeamBlueprintDoc, TeamSectionDoc, WebhookDeliveryDoc, WebhookDoc, ProjectDoc, ProjectMemberDoc, TeamDoc, TeamMemberDoc, UserDoc,
+  GlobalFieldDoc, JobDoc, LoginFailureDoc, MigrationDoc, PublishedEntryDoc, PersonalTokenDoc, SessionDoc, TeamBlueprintDoc, TeamSectionDoc, WebhookDeliveryDoc, WebhookDoc, ProjectDoc, ProjectMemberDoc, TeamDoc, TeamMemberDoc, UserDoc,
 } from './schema';
 
 let client: MongoClient | null = null;
@@ -56,6 +56,8 @@ export function collections(d: Db = getDb()) {
     teamBlueprints: d.collection<TeamBlueprintDoc>('team_blueprints'),
     teamSections: d.collection<TeamSectionDoc>('team_sections'),
     personalTokens: d.collection<PersonalTokenDoc>('personal_tokens'),
+    loginFailures: d.collection<LoginFailureDoc>('login_failures'),
+    sessions: d.collection<SessionDoc>('sessions'),
     migrations: d.collection<MigrationDoc>('migrations'),
   };
 }

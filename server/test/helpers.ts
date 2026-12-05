@@ -5,6 +5,7 @@ import type { OrgRole, ProjectRole, TeamRole } from '@opencms/shared';
 import { createApp } from '../src/app';
 import { collections } from '../src/db/mongo';
 import { signToken } from '../src/services/authTokens';
+import { createSession } from '../src/services/sessions';
 import { createDefaultEnvironments } from '../src/services/environments';
 
 export const app = createApp();
@@ -32,8 +33,10 @@ export async function createUser(overrides: Partial<{ email: string; name: strin
   return user;
 }
 
-export function cookieFor(user: { _id: ObjectId }) {
-  return `token=${signToken(user._id)}`;
+// A new signed-in session for the user, as signing in makes (services/sessions.ts).
+export async function cookieFor(user: { _id: ObjectId }) {
+  const session = await createSession(user._id, { userAgent: 'vitest', ip: '127.0.0.1' });
+  return `token=${signToken(user._id, session._id)}`;
 }
 
 export async function createTeam(members: [{ _id: ObjectId }, TeamRole][] = []) {

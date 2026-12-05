@@ -183,6 +183,18 @@ Given('the entry {string} has been published to {string}', async function (this:
   await this.must(await this.ownerOf(), 'POST', this.projectPath(`/entries/${this.entryId(title)}/publish`), { environments: environments.split(',').map(e => e.trim()), version });
 });
 
+// ── The API's request limit ─────────────────────────────────────────────────────────
+
+// API_RATE_LIMIT, read on every request; the counts start again after every scenario.
+Given('the API allows {int} requests a minute', function (this: OpenCMSWorld, limit: number) {
+  const before = process.env.API_RATE_LIMIT;
+  process.env.API_RATE_LIMIT = String(limit);
+  this.onCleanup(() => {
+    if (before === undefined) delete process.env.API_RATE_LIMIT;
+    else process.env.API_RATE_LIMIT = before;
+  });
+});
+
 // ── Delivery ────────────────────────────────────────────────────────────────────────
 
 // Created by one of the project's owners; the token is remembered as {var:delivery token}.

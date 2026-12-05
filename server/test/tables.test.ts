@@ -27,7 +27,7 @@ async function setup() {
   const reader = await createUser();
   const project = await createProject((await createTeam())._id, [[owner, 'owner'], [reader, 'subscriber']]);
   const base = `/api/projects/${project._id}`;
-  const cookie = cookieFor(owner);
+  const cookie = await cookieFor(owner);
   const as = {
     get: (path: string) => api().get(base + path).set('Cookie', cookie),
     post: (path: string, b: object = {}) => api().post(base + path).set('Cookie', cookie).send(b),
@@ -41,7 +41,7 @@ async function setup() {
       .set('Content-Type', 'application/octet-stream').set('X-Filename', encodeURIComponent(filename)).send(data),
   };
   await as.post('/content-types', { title: 'Plan', schema }).expect(201);
-  return { as: { ...as, base, cookie }, reader: cookieFor(reader) };
+  return { as: { ...as, base, cookie }, reader: await cookieFor(reader) };
 }
 
 // A small workbook as Excel writes one: shared and inline strings, a date, a percentage,
@@ -163,7 +163,7 @@ describe('exporting tables as spreadsheets', () => {
     expect((await write('xlsx', JSON.stringify({ header: Array(31).fill('c'), rows: [] }))).status).toBe(400);
     expect((await write('xlsx', JSON.stringify({ ...table, extra: 1 }))).status).toBe(400);
     expect((await write('pdf', JSON.stringify(table))).status).toBe(400);
-    expect((await write('xlsx', JSON.stringify(table), cookieFor(await createUser()))).status).toBe(404);   // not in the project
+    expect((await write('xlsx', JSON.stringify(table), await cookieFor(await createUser()))).status).toBe(404);   // not in the project
   });
 
   it('writes CSV that reads back to the same table, formula-like cells aside', () => {

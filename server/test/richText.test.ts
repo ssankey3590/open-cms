@@ -28,7 +28,7 @@ async function setup() {
   const owner = await createUser();
   const project = await createProject((await createTeam())._id, [[owner, 'owner']]);
   const base = `/api/projects/${project._id}`;
-  const cookie = cookieFor(owner);
+  const cookie = await cookieFor(owner);
   const as = {
     get: (path: string) => api().get(base + path).set('Cookie', cookie),
     post: (path: string, b: object = {}) => api().post(base + path).set('Cookie', cookie).send(b),

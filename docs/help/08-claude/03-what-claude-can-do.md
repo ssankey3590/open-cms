@@ -26,6 +26,9 @@ Once set up, ask Claude in your own words. Some examples:
 - New entries are drafts. Claude doesn't submit them for review or publish them unless you ask.
 - Everything Claude does appears in the project's [audit log](../07-administration/06-audit-log.md)
   under your name, like your own changes.
+- On big jobs, OpenCMS may ask Claude to slow down
+  ([too many requests](../01-getting-started/02-finding-your-way.md#too-many-requests)). Claude then
+  waits the seconds it says, at most a minute, and carries on.
 
 ## Documents Claude can read
 
@@ -81,8 +84,18 @@ removes it only after you confirm.
 Claude can rename a project or team, read the project's [audit
 log](../07-administration/06-audit-log.md), and save content types and global fields to the [team
 library](../05-content-model/05-sharing/02-team-library.md) or remove them. Organization
-administrators can have it create teams and accounts, change people's organization role, and
-deactivate or reactivate accounts.
+administrators can have it create teams and accounts, change people's organization role,
+deactivate or reactivate accounts, unlock the sign-in of someone paused after [too many
+wrong passwords](../01-getting-started/01-signing-in.md), sign someone out of every browser, and
+reset someone's password: Claude sets a temporary password for you to pass on, and they pick
+their own when they next sign in.
+
+If an administrator has reset *your* password, Claude can't do anything for you until you've
+signed in and chosen a new one: your token waits for it too.
+
+Claude can also show [where you're signed in](../01-getting-started/01-signing-in.md) and sign you
+out of one browser or all of them. Its own token isn't a session, so it keeps working; as Claude
+isn't signed in in a browser, "all other sessions" means every browser you're signed in on.
 
 For websites, Claude can add, rename and delete [environments](../06-delivery/01-environments.md)
 (deleting one only after you confirm, since it unpublishes everything in it), revoke [delivery

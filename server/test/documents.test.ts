@@ -33,8 +33,8 @@ async function setup() {
   const team = await createTeam();
   const project = await createProject(team._id, [[owner, 'owner'], [editor, 'editor'], [subscriber, 'subscriber']]);
   const base = `/api/projects/${project._id}`;
-  const as = (user: { _id: unknown }) => {
-    const cookie = cookieFor(user as never);
+  const as = async (user: { _id: unknown }) => {
+    const cookie = await cookieFor(user as never);
     return {
       get: (path: string) => api().get(base + path).set('Cookie', cookie),
       post: (path: string, body: object) => api().post(base + path).set('Cookie', cookie).send(body),
@@ -42,10 +42,10 @@ async function setup() {
       del: (path: string) => api().delete(base + path).set('Cookie', cookie),
     };
   };
-  const o = as(owner);
+  const o = await as(owner);
   await o.post('/content-types', { title: 'Brief', schema }).expect(201);
   const entry = (await o.post('/entries', { contentType: 'brief', fields: { title: 'Kickoff <b>', summary: 'Line one\nLine two' } }).expect(201)).body;
-  return { owner: o, editor: as(editor), subscriber: as(subscriber), users: { owner, editor }, project, entryId: entry.id as string };
+  return { owner: o, editor: await as(editor), subscriber: await as(subscriber), users: { owner, editor }, project, entryId: entry.id as string };
 }
 
 describe('templates', () => {
@@ -152,7 +152,7 @@ describe('exports', () => {
     const queued = (await editor.post(`/entries/${entryId}/exports`, { format: 'pdf' })).body;
     await runDueJobs();
     const other = await createProject(project.teamId, [[users.editor, 'owner']]);
-    const res = await api().get(`/api/projects/${other._id}/exports/${queued.id}/download`).set('Cookie', cookieFor(users.editor));
+    const res = await api().get(`/api/projects/${other._id}/exports/${queued.id}/download`).set('Cookie', await cookieFor(users.editor));
     expect(res.status).toBe(404);
   });
 

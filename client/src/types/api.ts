@@ -14,6 +14,8 @@ export interface User {
 
 // The signed-in person (from /auth/me and /auth/login), with their own settings.
 export interface CurrentUser extends User {
+  // Signed in with a temporary password from an org admin: must choose a new one first.
+  mustChangePassword: boolean;
   preferences: UserPreferences;
 }
 
@@ -27,7 +29,11 @@ export interface DiagramImage {
 
 export interface AdminUser extends User {
   isActive: boolean;
+  // Holds a temporary password from an org admin they haven't replaced yet.
+  mustChangePassword: boolean;
   createdAt: string;
+  // Sign-in paused after too many wrong passwords, until then; null if it isn't.
+  signInLockedUntil: string | null;
 }
 
 export interface Team {
@@ -84,6 +90,18 @@ export interface Project {
 }
 
 // GET /account/tokens (the token itself only comes back once, when created)
+// A browser you're signed in on (GET /account/sessions).
+export interface Session {
+  id: string;
+  device: string;
+  userAgent: string;
+  ip: string;
+  current: boolean;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+}
+
 export interface PersonalToken {
   id: string;
   name: string;

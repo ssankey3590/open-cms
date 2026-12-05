@@ -44,7 +44,7 @@ async function setup() {
   const reader = await createUser();
   const project = await createProject((await createTeam())._id, [[owner, 'owner'], [reader, 'subscriber']]);
   const base = `/api/projects/${project._id}`;
-  const cookie = cookieFor(owner);
+  const cookie = await cookieFor(owner);
   const as = {
     base, cookie,
     get: (path: string, c = cookie) => api().get(base + path).set('Cookie', c),
@@ -53,7 +53,7 @@ async function setup() {
     render: (body: string, c = cookie) => api().post(`${base}/diagrams`).set('Cookie', c).set('Content-Type', 'text/plain').send(body),
   };
   await as.post('/content-types', { title: 'Process', schema }).expect(201);
-  return { as, reader: cookieFor(reader), projectId: project._id.toHexString() };
+  return { as, reader: await cookieFor(reader), projectId: project._id.toHexString() };
 }
 
 const lastFile = async () => JSZip.loadAsync([...store.files.entries()].filter(([k]) => k.includes('/exports/')).at(-1)![1]);

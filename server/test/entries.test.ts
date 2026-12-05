@@ -13,9 +13,9 @@ const schema: FieldDef[] = [
   ] },
 ];
 
-type Actor = ReturnType<typeof actor>;
-function actor(user: { _id: unknown }, base: string) {
-  const cookie = cookieFor(user as never);
+type Actor = Awaited<ReturnType<typeof actor>>;
+async function actor(user: { _id: unknown }, base: string) {
+  const cookie = await cookieFor(user as never);
   return {
     get: (path: string) => api().get(base + path).set('Cookie', cookie),
     post: (path: string, body: object) => api().post(base + path).set('Cookie', cookie).send(body),
@@ -39,7 +39,7 @@ async function setup() {
     [users.editor, 'editor'], [users.subscriber, 'subscriber'],
   ]);
   const base = `/api/projects/${project._id}`;
-  const as = Object.fromEntries(Object.entries(users).map(([k, u]) => [k, actor(u, base)])) as Record<keyof typeof users, Actor>;
+  const as = Object.fromEntries(await Promise.all(Object.entries(users).map(async ([k, u]) => [k, await actor(u, base)]))) as Record<keyof typeof users, Actor>;
 
   const ct = await as.owner.post('/content-types', { title: 'Brief', schema });
   expect(ct.status).toBe(201);
@@ -170,7 +170,7 @@ describe('who may do what', () => {
     const { id } = await createEntry(as.contributor);
 
     const other = await createProject(project.teamId, [[users.contributor, 'owner']]);
-    const res = await api().get(`/api/projects/${other._id}/entries/${id}`).set('Cookie', cookieFor(users.contributor));
+    const res = await api().get(`/api/projects/${other._id}/entries/${id}`).set('Cookie', await cookieFor(users.contributor));
     expect(res.status).toBe(404);
   });
 

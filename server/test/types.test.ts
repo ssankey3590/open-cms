@@ -61,7 +61,7 @@ async function setup() {
   const editor = await createUser();
   const project = await createProject((await createTeam())._id, [[owner, 'owner'], [editor, 'subscriber']]);
   const base = `/api/projects/${project._id}`;
-  const cookie = cookieFor(owner);
+  const cookie = await cookieFor(owner);
   const as = {
     get: (p: string) => api().get(base + p).set('Cookie', cookie),
     post: (p: string, b: object = {}) => api().post(base + p).set('Cookie', cookie).send(b),
@@ -73,7 +73,7 @@ async function setup() {
   await as.post('/content-types', { title: 'Person', schema: [{ uid: 'title', displayName: 'Name', type: 'text', required: true }] }).expect(201);
   await as.post('/content-types', { title: 'Article', schema: article }).expect(201);
   const token = (await as.post('/tokens', { name: 'Site', environment: 'production' })).body.token as string;
-  return { as, project, token, subscriber: cookieFor(editor) };
+  return { as, project, token, subscriber: await cookieFor(editor) };
 }
 
 describe('TypeScript types', () => {

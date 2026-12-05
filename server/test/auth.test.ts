@@ -34,7 +34,7 @@ describe('POST /api/auth/login', () => {
     const res = await api().post('/api/auth/login').send({ email: user.email, password: PASSWORD });
 
     expect(res.status).toBe(200);
-    expect(res.body.user).toEqual({ id: user._id.toHexString(), email: user.email, name: 'Ada', orgRole: 'member', preferences: { colorScheme: 'system', entryView: 'form', entryPageSize: 25 } });
+    expect(res.body.user).toEqual({ id: user._id.toHexString(), email: user.email, name: 'Ada', orgRole: 'member', mustChangePassword: false, preferences: { colorScheme: 'system', entryView: 'form', entryPageSize: 25 } });
     const cookie = ([] as string[]).concat(res.headers['set-cookie'] ?? []).find(c => c.startsWith('token='));
     expect(cookie).toMatch(/HttpOnly/i);
   });
@@ -48,14 +48,14 @@ describe('GET /api/auth/me', () => {
 
   it('returns the current user', async () => {
     const user = await createUser({ orgRole: 'org_admin' });
-    const res = await api().get('/api/auth/me').set('Cookie', cookieFor(user));
+    const res = await api().get('/api/auth/me').set('Cookie', await cookieFor(user));
     expect(res.status).toBe(200);
     expect(res.body.user.orgRole).toBe('org_admin');
   });
 
   it('rejects a valid token once the user is deactivated', async () => {
     const user = await createUser();
-    const cookie = cookieFor(user);
+    const cookie = await cookieFor(user);
     await collections().users.updateOne({ _id: user._id }, { $set: { isActive: false } });
     expect((await api().get('/api/auth/me').set('Cookie', cookie)).status).toBe(401);
   });
@@ -64,7 +64,7 @@ describe('GET /api/auth/me', () => {
 describe('PATCH /api/auth/password', () => {
   it('requires the current password and enforces the password rules', async () => {
     const user = await createUser();
-    const cookie = cookieFor(user);
+    const cookie = await cookieFor(user);
 
     const wrong = await api().patch('/api/auth/password').set('Cookie', cookie)
       .send({ currentPassword: 'nope', newPassword: 'N3w-Password!' });

@@ -7,7 +7,11 @@ import { collections } from '../db/mongo';
 import { badRequest, conflict, forbidden, notFound } from '../http/errors';
 import { parseBody, parseId } from '../http/validate';
 import { requireAuth, requireOrgAdmin } from '../middleware/auth';
+import type { UserDoc } from '../db/schema';
+import { recordAudit, target } from '../services/audit';
 import { adminUserDto, userDto } from '../services/dto';
+import { signInLocks, unlockSignIn } from '../services/loginThrottle';
+import { endSessions } from '../services/sessions';
 
 const router = Router();
 
@@ -40,10 +44,60 @@ router.get('/lookup', async (req: Request, res: Response) => {
 
 router.use(requireOrgAdmin);
 
+// Users as org admins see them, with any sign-in pause.
+async function adminUsers(users: UserDoc[]) {
+  const locks = await signInLocks(users.map(u => u.email));
+  return users.map(u => adminUserDto(u, locks.get(u.email) ?? null));
+}
+
 // GET /api/users
 router.get('/', async (_req: Request, res: Response) => {
   const users = await collections().users.find().sort({ createdAt: 1 }).toArray();
-  res.json(users.map(adminUserDto));
+  res.json(await adminUsers(users));
+});
+
+// DELETE /api/users/:userId/sign-in-lock — lets someone sign in again at once after too
+// many wrong passwords (services/loginThrottle.ts); returns the user.
+router.delete('/:userId/sign-in-lock', async (req: Request<{ userId: string }>, res: Response) => {
+  const user = await collections().users.findOne({ _id: parseId(req.params.userId) });
+  if (!user) throw notFound('User not found');
+  await unlockSignIn(user.email);
+  await recordAudit({ actorId: req.user!.id, action: 'user.sign_in_unlocked', target: target('user', user._id) });
+  res.json(adminUserDto(user));
+});
+
+// DELETE /api/users/:userId/sessions — signs someone out everywhere (services/sessions.ts);
+// their personal access tokens keep working. Returns how many sessions ended.
+router.delete('/:userId/sessions', async (req: Request<{ userId: string }>, res: Response) => {
+  const user = await collections().users.findOne({ _id: parseId(req.params.userId) });
+  if (!user) throw notFound('User not found');
+  const ended = await endSessions(user._id);
+  await recordAudit({ actorId: req.user!.id, action: 'user.signed_out_everywhere', target: target('user', user._id), details: { sessions: ended } });
+  res.json({ ended });
+});
+
+const resetBody = z.object({ password: z.string() });
+
+// POST /api/users/:userId/password — gives someone a temporary password (not yourself:
+// change your own under Settings). They must choose their own on next sign-in; it ends
+// their sessions and any sign-in pause, and is audited (without the password).
+router.post('/:userId/password', async (req: Request<{ userId: string }>, res: Response) => {
+  const id = parseId(req.params.userId);
+  const { password } = parseBody(resetBody, req.body);
+  if (!(await collections().users.findOne({ _id: id }))) throw notFound('User not found');
+  if (id.equals(req.user!.id)) throw badRequest('You cannot reset your own password. Change it under Settings.');
+  if (!isStrongPassword(password)) throw badRequest(PASSWORD_RULES);
+
+  const updated = await collections().users.findOneAndUpdate(
+    { _id: id },
+    { $set: { passwordHash: await bcrypt.hash(password, 12), mustChangePassword: true, updatedAt: new Date() } },
+    { returnDocument: 'after' },
+  );
+  if (!updated) throw notFound('User not found');
+  const endedSessions = await endSessions(id);
+  await unlockSignIn(updated.email);
+  await recordAudit({ actorId: req.user!.id, action: 'user.password_reset', target: target('user', id), details: { sessions: endedSessions } });
+  res.json({ ...adminUserDto(updated), endedSessions });
 });
 
 const createBody = z.object({
@@ -69,6 +123,7 @@ router.post('/', async (req: Request, res: Response) => {
     passwordHash: await bcrypt.hash(body.password, 12),
     orgRole: body.orgRole,
     isActive: true,
+    mustChangePassword: true,   // the password is a temporary one the admin passes on
     createdAt: now,
     updatedAt: now,
   };
@@ -98,7 +153,8 @@ router.patch('/:userId', async (req: Request<{ userId: string }>, res: Response)
     { returnDocument: 'after' },
   );
   if (!updated) throw notFound('User not found');
-  res.json(adminUserDto(updated));
+  if (body.isActive === false) await endSessions(id);
+  res.json((await adminUsers([updated]))[0]);
 });
 
 export default router;

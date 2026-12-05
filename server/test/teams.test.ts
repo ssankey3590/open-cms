@@ -8,39 +8,39 @@ describe('teams', () => {
     const orgAdmin = await createUser({ orgRole: 'org_admin' });
     const member = await createUser();
 
-    expect((await api().post('/api/teams').set('Cookie', cookieFor(member)).send({ name: 'Ops' })).status).toBe(403);
+    expect((await api().post('/api/teams').set('Cookie', await cookieFor(member)).send({ name: 'Ops' })).status).toBe(403);
 
-    const res = await api().post('/api/teams').set('Cookie', cookieFor(orgAdmin))
+    const res = await api().post('/api/teams').set('Cookie', await cookieFor(orgAdmin))
       .send({ name: 'Federal Programs!', ownerId: member._id.toHexString() });
     expect(res.status).toBe(201);
     expect(res.body.slug).toBe('federal-programs');
 
-    const mine = await api().get('/api/teams').set('Cookie', cookieFor(member));
+    const mine = await api().get('/api/teams').set('Cookie', await cookieFor(member));
     expect(mine.body).toEqual([expect.objectContaining({ slug: 'federal-programs', myRole: 'team_owner' })]);
 
-    const dup = await api().post('/api/teams').set('Cookie', cookieFor(orgAdmin)).send({ name: 'Federal Programs' });
+    const dup = await api().post('/api/teams').set('Cookie', await cookieFor(orgAdmin)).send({ name: 'Federal Programs' });
     expect(dup.status).toBe(409);
   });
 
   it('hides teams from non-members with a 404', async () => {
     const outsider = await createUser();
     const team = await createTeam();
-    expect((await api().get(`/api/teams/${team._id}`).set('Cookie', cookieFor(outsider))).status).toBe(404);
-    expect((await api().get('/api/teams').set('Cookie', cookieFor(outsider))).body).toEqual([]);
+    expect((await api().get(`/api/teams/${team._id}`).set('Cookie', await cookieFor(outsider))).status).toBe(404);
+    expect((await api().get('/api/teams').set('Cookie', await cookieFor(outsider))).body).toEqual([]);
   });
 
   it('makes the creator the first owner by default, listed with the members', async () => {
     const orgAdmin = await createUser({ orgRole: 'org_admin' });
-    const res = await api().post('/api/teams').set('Cookie', cookieFor(orgAdmin)).send({ name: 'Ops' });
+    const res = await api().post('/api/teams').set('Cookie', await cookieFor(orgAdmin)).send({ name: 'Ops' });
     expect(res.status).toBe(201);
-    const members = await api().get(`/api/teams/${res.body.id}/members`).set('Cookie', cookieFor(orgAdmin));
+    const members = await api().get(`/api/teams/${res.body.id}/members`).set('Cookie', await cookieFor(orgAdmin));
     expect(members.body).toEqual([expect.objectContaining({ user: expect.objectContaining({ id: orgAdmin._id.toHexString() }), teamRole: 'team_owner' })]);
   });
 
   it('lets org admins act as owner of any team', async () => {
     const orgAdmin = await createUser({ orgRole: 'org_admin' });
     const team = await createTeam();
-    const res = await api().get(`/api/teams/${team._id}`).set('Cookie', cookieFor(orgAdmin));
+    const res = await api().get(`/api/teams/${team._id}`).set('Cookie', await cookieFor(orgAdmin));
     expect(res.body.myRole).toBe('team_owner');
   });
 
@@ -51,9 +51,9 @@ describe('teams', () => {
     const newcomer = await createUser();
     const team = await createTeam([[owner, 'team_owner'], [admin, 'team_admin'], [member, 'member']]);
     const as = (u: { _id: unknown }) => ({
-      add: (userId: unknown, teamRole: string) => api().post(`/api/teams/${team._id}/members`).set('Cookie', cookieFor(u as never)).send({ userId: String(userId), teamRole }),
-      set: (userId: unknown, teamRole: string) => api().patch(`/api/teams/${team._id}/members/${userId}`).set('Cookie', cookieFor(u as never)).send({ teamRole }),
-      remove: (userId: unknown) => api().delete(`/api/teams/${team._id}/members/${userId}`).set('Cookie', cookieFor(u as never)),
+      add: async (userId: unknown, teamRole: string) => api().post(`/api/teams/${team._id}/members`).set('Cookie', await cookieFor(u as never)).send({ userId: String(userId), teamRole }),
+      set: async (userId: unknown, teamRole: string) => api().patch(`/api/teams/${team._id}/members/${userId}`).set('Cookie', await cookieFor(u as never)).send({ teamRole }),
+      remove: async (userId: unknown) => api().delete(`/api/teams/${team._id}/members/${userId}`).set('Cookie', await cookieFor(u as never)),
     });
 
     expect((await as(admin).add(newcomer._id, 'team_owner')).status).toBe(403);
@@ -76,15 +76,15 @@ describe('teams', () => {
     const newcomer = await createUser();
     const team = await createTeam([[admin, 'team_admin'], [member, 'member']]);
 
-    const denied = await api().post(`/api/teams/${team._id}/members`).set('Cookie', cookieFor(member))
+    const denied = await api().post(`/api/teams/${team._id}/members`).set('Cookie', await cookieFor(member))
       .send({ userId: newcomer._id.toHexString() });
     expect(denied.status).toBe(403);
 
-    const added = await api().post(`/api/teams/${team._id}/members`).set('Cookie', cookieFor(admin))
+    const added = await api().post(`/api/teams/${team._id}/members`).set('Cookie', await cookieFor(admin))
       .send({ userId: newcomer._id.toHexString() });
     expect(added.status).toBe(201);
 
-    const list = await api().get(`/api/teams/${team._id}/members`).set('Cookie', cookieFor(member));
+    const list = await api().get(`/api/teams/${team._id}/members`).set('Cookie', await cookieFor(member));
     expect(list.body).toHaveLength(3);
   });
 });
@@ -97,10 +97,10 @@ describe('team owners', () => {
     const base = `/api/teams/${team._id}/members/${owner._id}`;
 
     for (const who of [owner, orgAdmin]) {
-      const demote = await api().patch(base).set('Cookie', cookieFor(who)).send({ teamRole: 'team_admin' });
+      const demote = await api().patch(base).set('Cookie', await cookieFor(who)).send({ teamRole: 'team_admin' });
       expect(demote.status).toBe(409);
       expect(demote.body.error).toBe('A team needs an owner. Appoint another owner first.');
-      expect((await api().delete(base).set('Cookie', cookieFor(who))).status).toBe(409);
+      expect((await api().delete(base).set('Cookie', await cookieFor(who))).status).toBe(409);
     }
     expect(await collections().teamMembers.findOne({ teamId: team._id, userId: owner._id })).toMatchObject({ teamRole: 'team_owner' });
   });
@@ -126,8 +126,8 @@ describe('team owners', () => {
     let results;
     try {
       results = await Promise.all([
-        api().patch(`${base}/${b._id}`).set('Cookie', cookieFor(a)).send({ teamRole: 'team_admin' }),
-        api().patch(`${base}/${a._id}`).set('Cookie', cookieFor(b)).send({ teamRole: 'team_admin' }),
+        api().patch(`${base}/${b._id}`).set('Cookie', await cookieFor(a)).send({ teamRole: 'team_admin' }),
+        api().patch(`${base}/${a._id}`).set('Cookie', await cookieFor(b)).send({ teamRole: 'team_admin' }),
       ]);
     } finally {
       hold.mockRestore();
@@ -144,10 +144,10 @@ describe('team projects', () => {
     const admin = await createUser();
     const team = await createTeam([[admin, 'team_admin']]);
 
-    const res = await api().post(`/api/teams/${team._id}/projects`).set('Cookie', cookieFor(admin)).send({ name: 'Website' });
+    const res = await api().post(`/api/teams/${team._id}/projects`).set('Cookie', await cookieFor(admin)).send({ name: 'Website' });
     expect(res.status).toBe(201);
 
-    const me = await api().get(`/api/projects/${res.body.id}/me`).set('Cookie', cookieFor(admin));
+    const me = await api().get(`/api/projects/${res.body.id}/me`).set('Cookie', await cookieFor(admin));
     expect(me.body.role).toBe('owner');
     expect(me.body.permissions).toContain('roles.manage');
   });
@@ -157,7 +157,7 @@ describe('team projects', () => {
     const outsider = await createUser();
     const team = await createTeam([[admin, 'team_admin']]);
 
-    const res = await api().post(`/api/teams/${team._id}/projects`).set('Cookie', cookieFor(admin))
+    const res = await api().post(`/api/teams/${team._id}/projects`).set('Cookie', await cookieFor(admin))
       .send({ name: 'Website', ownerId: outsider._id.toHexString() });
     expect(res.status).toBe(400);
   });
@@ -169,8 +169,8 @@ describe('team projects', () => {
     await createProject(team._id, [[member, 'author']]);
     await createProject(team._id);
 
-    const adminView = await api().get(`/api/teams/${team._id}/projects`).set('Cookie', cookieFor(admin));
-    const memberView = await api().get(`/api/teams/${team._id}/projects`).set('Cookie', cookieFor(member));
+    const adminView = await api().get(`/api/teams/${team._id}/projects`).set('Cookie', await cookieFor(admin));
+    const memberView = await api().get(`/api/teams/${team._id}/projects`).set('Cookie', await cookieFor(member));
     expect(adminView.body).toHaveLength(2);
     expect(memberView.body).toEqual([expect.objectContaining({ myRole: 'author' })]);
   });
@@ -182,7 +182,7 @@ describe('team projects', () => {
     const team = await createTeam([[admin, 'team_admin']]);
     const project = await createProject(team._id, [[owner, 'owner'], [member, 'editor']]);
 
-    const res = await api().delete(`/api/teams/${team._id}/members/${member._id}`).set('Cookie', cookieFor(admin));
+    const res = await api().delete(`/api/teams/${team._id}/members/${member._id}`).set('Cookie', await cookieFor(admin));
     expect(res.status).toBe(204);
     expect(await collections().projectMembers.findOne({ projectId: project._id, userId: member._id })).toBeNull();
   });
@@ -193,7 +193,7 @@ describe('team projects', () => {
     const team = await createTeam([[admin, 'team_admin']]);
     await createProject(team._id, [[owner, 'owner']]);
 
-    const res = await api().delete(`/api/teams/${team._id}/members/${owner._id}`).set('Cookie', cookieFor(admin));
+    const res = await api().delete(`/api/teams/${team._id}/members/${owner._id}`).set('Cookie', await cookieFor(admin));
     expect(res.status).toBe(409);
     expect(await collections().teamMembers.findOne({ teamId: team._id, userId: owner._id })).not.toBeNull();
   });

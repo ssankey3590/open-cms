@@ -29,7 +29,7 @@ async function setup() {
   const team = await createTeam();
   const project = await createProject(team._id, [[owner, 'owner']]);
   const base = `/api/projects/${project._id}`;
-  const cookie = cookieFor(owner);
+  const cookie = await cookieFor(owner);
   const as = {
     get: (p: string) => api().get(base + p).set('Cookie', cookie),
     post: (p: string, b: object = {}) => api().post(base + p).set('Cookie', cookie).send(b),
@@ -75,8 +75,8 @@ describe('references in entries', () => {
     expect(wrongType.body.details).toEqual({ code: 'invalid_entry', errors: { author: 'That entry is of a content type this field can’t link to' } });
 
     const other = await createProject(project.teamId, [[owner, 'owner']]);
-    await api().post(`/api/projects/${other._id}/content-types`).set('Cookie', cookieFor(owner)).send({ title: 'Person', schema: [title] }).expect(201);
-    const foreign = (await api().post(`/api/projects/${other._id}/entries`).set('Cookie', cookieFor(owner)).send({ contentType: 'person', fields: { title: 'Elsewhere' } })).body.id;
+    await api().post(`/api/projects/${other._id}/content-types`).set('Cookie', await cookieFor(owner)).send({ title: 'Person', schema: [title] }).expect(201);
+    const foreign = (await api().post(`/api/projects/${other._id}/entries`).set('Cookie', await cookieFor(owner)).send({ contentType: 'person', fields: { title: 'Elsewhere' } })).body.id;
     const crossProject = await as.post('/entries', { contentType: 'article', fields: { title: 'A', sections: [{ owner: foreign }] } });
     expect(crossProject.body.details.errors).toEqual({ 'sections.0.owner': 'That entry no longer exists' });
 

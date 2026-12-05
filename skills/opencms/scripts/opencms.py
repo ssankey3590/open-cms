@@ -19,7 +19,9 @@ Configuration, first match wins:
   python3 opencms.py import-diagram <project> <entry id> body flow.drawio        # a rich text field: adds it at the end
 
 Every command prints JSON. On an error it prints {"error", "status", "details"}
-to stderr and exits 1; details carry validation issues to fix.
+to stderr and exits 1; details carry validation issues to fix. When OpenCMS asks
+to slow down (429 rate_limited, past its requests a minute), a request waits the
+seconds it says, at most a minute, and is sent once more.
 """
 from __future__ import annotations
 
@@ -57,6 +59,23 @@ class OpenCMSError(Exception):
         return {"error": self.message, "status": self.status, **({"details": self.details} if self.details is not None else {})}
 
 
+# Past its requests a minute, OpenCMS answers 429 rate_limited with Retry-After: the seconds
+# until that minute is up. The request did nothing, so it's sent once more after that wait.
+MAX_RATE_LIMIT_WAIT = 60
+
+
+def rate_limit_wait(status: int, headers: Any, err: Any) -> float | None:
+    """Seconds to wait before sending a request again, or None to give up on it."""
+    details = err.get("details") if isinstance(err, dict) else None
+    if status != 429 or not isinstance(details, dict) or details.get("code") != "rate_limited":
+        return None
+    try:
+        seconds = float(headers.get("Retry-After") or "")
+    except ValueError:
+        return None
+    return seconds if 0 <= seconds <= MAX_RATE_LIMIT_WAIT else None
+
+
 def load_config() -> dict:
     try:
         return json.loads(CONFIG_PATH.read_text())
@@ -92,24 +111,29 @@ class OpenCMS:
             content_type = "application/json"
         if content_type:
             h["Content-Type"] = content_type
-        req = urllib.request.Request(url, data=data, method=method.upper(), headers=h)
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as res:
-                payload = res.read()
-                if response_headers is not None:
-                    response_headers.update({k.lower(): v for k, v in res.headers.items()})
-                if raw:
-                    return payload
-                return json.loads(payload) if payload else None
-        except urllib.error.HTTPError as e:
-            text = e.read().decode(errors="replace")
+        for attempt in range(2):
+            req = urllib.request.Request(url, data=data, method=method.upper(), headers=h)
             try:
-                err = json.loads(text)
-            except ValueError:
-                err = {"error": text[:500] or e.reason}
-            raise OpenCMSError(e.code, err.get("error", str(e.reason)), err.get("details")) from None
-        except urllib.error.URLError as e:
-            raise OpenCMSError(0, f"Can't reach OpenCMS at {self.url}: {e.reason}. Is it running, and is the address right?") from None
+                with urllib.request.urlopen(req, timeout=self.timeout) as res:
+                    payload = res.read()
+                    if response_headers is not None:
+                        response_headers.update({k.lower(): v for k, v in res.headers.items()})
+                    if raw:
+                        return payload
+                    return json.loads(payload) if payload else None
+            except urllib.error.HTTPError as e:
+                text = e.read().decode(errors="replace")
+                try:
+                    err = json.loads(text)
+                except ValueError:
+                    err = {"error": text[:500] or e.reason}
+                wait = rate_limit_wait(e.code, e.headers, err) if attempt == 0 else None
+                if wait is not None:
+                    time.sleep(wait)
+                    continue
+                raise OpenCMSError(e.code, err.get("error", str(e.reason)), err.get("details")) from None
+            except urllib.error.URLError as e:
+                raise OpenCMSError(0, f"Can't reach OpenCMS at {self.url}: {e.reason}. Is it running, and is the address right?") from None
 
     def get(self, path: str, **query: Any) -> Any:
         return self.request("GET", path, query=query or None)
@@ -369,6 +393,44 @@ class OpenCMS:
         admins; not your own role or account). Deactivated people can't sign in, and their tokens stop working at once."""
         changes = {k: v for k, v in (("name", name), ("orgRole", org_role), ("isActive", active)) if v is not None}
         return self.patch(f"/users/{self._user(person)['id']}", changes)
+
+    def unlock_user(self, person: str) -> dict:
+        """Lets someone sign in again at once when too many wrong passwords have paused their sign-in (org admins;
+        users shows signInLockedUntil). Returns the person, now with signInLockedUntil null."""
+        return self.delete(f"/users/{self._user(person)['id']}/sign-in-lock")
+
+    def sign_out_user(self, person: str) -> dict:
+        """Signs someone out everywhere: ends every session they have in a browser (org admins; audited). Their personal
+        access tokens keep working. Returns {email, ended}: how many sessions ended."""
+        u = self._user(person)
+        return {"email": u["email"], **self.delete(f"/users/{u['id']}/sessions")}
+
+    def reset_password(self, person: str, password: str) -> dict:
+        """Gives someone a temporary password (org admins; not your own: change that in the app's Settings). It must meet
+        the password rules; pass it on to them yourself. They have to choose a new one when they next sign in, and until
+        then the API refuses everything else, their tokens included (403 password_change_required). Signs them out
+        everywhere, lets them sign in at once if wrong passwords had paused it, and is audited. Returns the person with
+        mustChangePassword true and endedSessions."""
+        return self.post(f"/users/{self._user(person)['id']}/password", {"password": password})
+
+    # ── Your sessions (where you're signed in) ────────────────────────────────
+
+    def sessions(self) -> list:
+        """Where you're signed in, newest first: [{id, device (e.g. "Chrome on Windows"), ip, current, createdAt, lastSeenAt,
+        expiresAt}]. Through a token none is current: a token isn't a session."""
+        return self.get("/account/sessions")
+
+    def end_session(self, session: str) -> dict:
+        """Signs you out of one browser: session is its id or its device name when only one session has it."""
+        found = [s for s in self.sessions() if session in (s["id"], s["device"])]
+        if len(found) != 1:
+            raise OpenCMSError(404, f'No session "{session}"' if not found else f'More than one session is "{session}": use its id')
+        self.delete(f"/account/sessions/{found[0]['id']}")
+        return {"ended": 1, "id": found[0]["id"], "device": found[0]["device"]}
+
+    def end_other_sessions(self) -> dict:
+        """Signs you out of every browser (through a token, every session: none is this one). Tokens keep working. {ended}."""
+        return self.delete("/account/sessions?others=true")
 
     # ── Delivery: environments, tokens, webhooks, types ───────────────────────
 
@@ -1653,6 +1715,13 @@ def main(argv: list[str] | None = None) -> int:
     cmd("update-user", "rename someone, change their org role, or (de)activate their account (org admins)", (("person",), {"help": "email, name or id"}),
         (("--name",), {}), (("--org-role",), {"choices": ["member", "org_admin"]}),
         (("--deactivate",), {"action": "store_true"}), (("--activate",), {"action": "store_true"}))
+    cmd("unlock-user", "let someone sign in again after too many wrong passwords paused it (org admins)", (("person",), {"help": "email, name or id"}))
+    cmd("sign-out-user", "sign someone out of every browser; their tokens keep working (org admins)", (("person",), {"help": "email, name or id"}))
+    cmd("reset-password", "give someone a temporary password they must change when they next sign in (org admins)",
+        (("person",), {"help": "email, name or id"}), (("password",), {"help": "the temporary password; the password rules apply"}))
+    cmd("sessions", "where you're signed in (browsers), newest first")
+    cmd("end-session", "sign out of one browser", (("session",), {"help": "its id, or its device (e.g. \"Chrome on Windows\") when only one has it"}))
+    cmd("end-other-sessions", "sign out of every browser (tokens keep working)")
     cmd("environments", "where a project's entries can be published", pid)
     cmd("add-environment", "a new environment", pid, (("uid",), {"help": "e.g. preview"}), (("name",), {"help": "e.g. Preview"}))
     cmd("rename-environment", "rename an environment", pid, (("uid",), {}), (("name",), {}))
@@ -1849,6 +1918,12 @@ def main(argv: list[str] | None = None) -> int:
                 if args.activate and args.deactivate:
                     raise OpenCMSError(400, "Give --activate or --deactivate, not both")
                 result = g.update_user(args.person, args.name, args.org_role, True if args.activate else False if args.deactivate else None)
+            elif c == "unlock-user": result = g.unlock_user(args.person)
+            elif c == "sign-out-user": result = g.sign_out_user(args.person)
+            elif c == "reset-password": result = g.reset_password(args.person, args.password)
+            elif c == "sessions": result = g.sessions()
+            elif c == "end-session": result = g.end_session(args.session)
+            elif c == "end-other-sessions": result = g.end_other_sessions()
             elif c == "environments": result = g.environments(project())
             elif c == "add-environment": result = g.create_environment(project(), args.uid, args.name)
             elif c == "rename-environment": result = g.rename_environment(project(), args.uid, args.name)

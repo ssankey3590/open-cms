@@ -20,8 +20,8 @@ async function setup() {
   const team = await createTeam([[admin, 'team_admin']]);
   const a = await createProject(team._id, [[admin, 'owner'], [editor, 'editor']]);
   const b = await createProject(team._id, [[admin, 'owner']]);
-  const as = (u: { _id: unknown }) => {
-    const cookie = cookieFor(u as never);
+  const as = async (u: { _id: unknown }) => {
+    const cookie = await cookieFor(u as never);
     return {
       get: (p: string) => api().get(p).set('Cookie', cookie),
       post: (p: string, body: object = {}) => api().post(p).set('Cookie', cookie).send(body),
@@ -29,13 +29,13 @@ async function setup() {
       del: (p: string) => api().delete(p).set('Cookie', cookie),
     };
   };
-  const ad = as(admin);
+  const ad = await as(admin);
   const A = `/api/projects/${a._id}`;
   const B = `/api/projects/${b._id}`;
   await ad.post(`${A}/global-fields`, { title: 'Address', schema: address }).expect(201);
   await ad.post(`${A}/content-types`, { title: 'Office', schema: office }).expect(201);
   await ad.post(`${A}/templates`, { contentType: 'office', name: 'Brochure' }).expect(201);
-  return { admin: ad, editor: as(editor), team, A, B, as };
+  return { admin: ad, editor: await as(editor), team, A, B, as };
 }
 
 describe('the team library', () => {
@@ -109,7 +109,7 @@ describe('the team library', () => {
     const { id } = (await admin.post(`${A}/library`, { kind: 'content_type', uid: 'office' })).body;
     const outsider = await createUser();
     const other = await createProject((await createTeam([[outsider, 'team_admin']]))._id, [[outsider, 'owner']]);
-    const o = cookieFor(outsider);
+    const o = await cookieFor(outsider);
     expect((await api().post(`/api/projects/${other._id}/blueprints/${id}`).set('Cookie', o)).status).toBe(404);
     expect((await api().get(`/api/projects/${other._id}/blueprints`).set('Cookie', o)).body).toHaveLength(1);
   });

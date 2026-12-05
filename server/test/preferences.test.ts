@@ -5,18 +5,18 @@ import { PASSWORD, api, cookieFor, createUser } from './helpers';
 describe('account preferences', () => {
   it('default to following the system, and come with the signed-in user', async () => {
     const user = await createUser();
-    const me = await api().get('/api/auth/me').set('Cookie', cookieFor(user));
+    const me = await api().get('/api/auth/me').set('Cookie', await cookieFor(user));
     expect(me.body.user.preferences).toEqual({ colorScheme: 'system', entryView: 'form', entryPageSize: 25 });
   });
 
   it('are saved with the account and only change your own', async () => {
     const user = await createUser();
     const other = await createUser();
-    const res = await api().patch('/api/account/preferences').set('Cookie', cookieFor(user)).send({ colorScheme: 'dark' });
+    const res = await api().patch('/api/account/preferences').set('Cookie', await cookieFor(user)).send({ colorScheme: 'dark' });
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ colorScheme: 'dark', entryView: 'form', entryPageSize: 25 });
 
-    expect((await api().get('/api/auth/me').set('Cookie', cookieFor(user))).body.user.preferences).toEqual({ colorScheme: 'dark', entryView: 'form', entryPageSize: 25 });
+    expect((await api().get('/api/auth/me').set('Cookie', await cookieFor(user))).body.user.preferences).toEqual({ colorScheme: 'dark', entryView: 'form', entryPageSize: 25 });
     expect((await collections().users.findOne({ _id: other._id }))!.preferences).toBeUndefined();
 
     // Signing in returns them too, so the app can apply them straight away.
@@ -26,7 +26,8 @@ describe('account preferences', () => {
 
   it('refuse unknown settings and values', async () => {
     const user = await createUser();
-    const send = (body: object) => api().patch('/api/account/preferences').set('Cookie', cookieFor(user)).send(body);
+    const cookie = await cookieFor(user);
+    const send = (body: object) => api().patch('/api/account/preferences').set('Cookie', cookie).send(body);
     expect((await send({ colorScheme: 'sepia' })).status).toBe(400);
     expect((await send({ fontSize: 'huge' })).status).toBe(400);
     expect((await send({ entryView: 'website' })).status).toBe(400);

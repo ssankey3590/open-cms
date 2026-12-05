@@ -30,7 +30,7 @@ async function setup() {
   const owner = await createUser();
   const project = await createProject((await createTeam())._id, [[owner, 'owner']]);
   const base = `/api/projects/${project._id}`;
-  const cookie = cookieFor(owner);
+  const cookie = await cookieFor(owner);
   const as = {
     get: (p: string) => api().get(base + p).set('Cookie', cookie),
     post: (p: string, b: object = {}) => api().post(base + p).set('Cookie', cookie).send(b),
@@ -80,7 +80,7 @@ describe('images in rich text', () => {
     expect((await as.post('/entries', { contentType: 'page', fields: { title: 'x', body: richImage(pdfAsset.id) } })).body.details.errors).toEqual({ body: 'Choose an image' });
 
     const other = await createProject(project.teamId, [[owner, 'owner']]);
-    const foreign = (await api().post(`/api/projects/${other._id}/assets`).set('Cookie', cookieFor(owner)).set('Content-Type', 'image/png').set('X-Filename', 'f.png').send(await image(4, 4))).body;
+    const foreign = (await api().post(`/api/projects/${other._id}/assets`).set('Cookie', await cookieFor(owner)).set('Content-Type', 'image/png').set('X-Filename', 'f.png').send(await image(4, 4))).body;
     expect((await as.post('/entries', { contentType: 'page', fields: { title: 'x', body: richImage(foreign.id) } })).body.details.errors).toEqual({ body: 'That file no longer exists' });
 
     const { id } = (await as.post('/entries', { contentType: 'page', fields: { title: 'x', body: richImage(small.id) } })).body;

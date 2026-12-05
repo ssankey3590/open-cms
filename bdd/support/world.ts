@@ -7,10 +7,13 @@ import { ObjectId } from 'mongodb';
 import { createApp } from '../../server/src/app';
 import { collections } from '../../server/src/db/mongo';
 import { signToken } from '../../server/src/services/authTokens';
+import { createSession } from '../../server/src/services/sessions';
 import type { memoryStore } from '../../server/src/services/storage';
 import type { ProjectFixture, TeamFixture, UserFixture } from './fixtures';
 
 export const app = createApp();
+
+export const BROWSER_USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0';
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
@@ -33,6 +36,7 @@ export class OpenCMSWorld extends World {
   project?: ProjectFixture;
   response?: Response;
   private cleanups: (() => unknown)[] = [];
+  private sessionCookies = new Map<string, string>();
 
   constructor(options: IWorldOptions) {
     super(options);
@@ -71,8 +75,18 @@ export class OpenCMSWorld extends World {
     return name;
   }
 
-  cookie(name: string): string {
-    return `token=${signToken(this.user(name)._id)}`;
+  // The person's sign-in cookie, for a real session (services/sessions.ts) made the first
+  // time it's needed in a scenario, in "the browser" (Firefox on Linux; steps that sign in on
+  // other devices make their own).
+  async cookie(name: string): Promise<string> {
+    let cookie = this.sessionCookies.get(name);
+    if (!cookie) {
+      const { _id } = this.user(name);
+      const session = await createSession(_id, { userAgent: BROWSER_USER_AGENT, ip: '127.0.0.1' });
+      cookie = `token=${signToken(_id, session._id)}`;
+      this.sessionCookies.set(name, cookie);
+    }
+    return cookie;
   }
 
   // {project}, {team}, {project:Name}, {team:Name}, {user:Name}, {entry:Title} and
@@ -101,7 +115,7 @@ export class OpenCMSWorld extends World {
   // the response for the Then steps.
   async send(actor: string | null, method: Method, path: string, body?: unknown, opts: SendOptions = {}): Promise<Response> {
     let req = request(app)[method.toLowerCase() as 'get'](this.interpolate(path));
-    if (actor) req = req.set('Cookie', this.cookie(actor));
+    if (actor) req = req.set('Cookie', await this.cookie(actor));
     for (const [k, v] of Object.entries(opts.headers ?? {})) req = req.set(k, v);
     const res = opts.raw !== undefined ? await req.send(opts.raw) : body === undefined ? await req : await req.send(body as object);
     this.response = res;

@@ -1,9 +1,9 @@
 import jwt from 'jsonwebtoken';
 import type { CookieOptions } from 'express';
 import type { ObjectId } from 'mongodb';
+import { SESSION_TTL_MS } from './sessions';
 
 export const TOKEN_COOKIE = 'token';
-const TOKEN_TTL = '7d';
 
 function jwtSecret(): string {
   const secret = process.env.JWT_SECRET;
@@ -11,17 +11,20 @@ function jwtSecret(): string {
   return secret;
 }
 
-// The token only identifies the user. Roles and permissions are looked up per
-// request, because org admins and project owners can change them at any time.
-export function signToken(userId: ObjectId): string {
-  return jwt.sign({}, jwtSecret(), { subject: userId.toHexString(), expiresIn: TOKEN_TTL });
+// The token only identifies the user and their session (services/sessions.ts). Roles and
+// permissions are looked up per request, because org admins and project owners can change
+// them at any time, and the session is checked per request so it can be ended.
+export function signToken(userId: ObjectId, sessionId: ObjectId): string {
+  return jwt.sign({ sid: sessionId.toHexString() }, jwtSecret(), { subject: userId.toHexString(), expiresIn: SESSION_TTL_MS / 1000 });
 }
 
-// Returns the user id, or null for a missing, expired or tampered token.
-export function verifyToken(token: string): string | null {
+// The user and session ids, or null for a missing, expired or tampered token. Tokens from
+// before sessions name none, so they're refused too: everyone signs in again once.
+export function verifyToken(token: string): { userId: string; sessionId: string } | null {
   try {
     const payload = jwt.verify(token, jwtSecret());
-    return typeof payload === 'object' && typeof payload.sub === 'string' ? payload.sub : null;
+    if (typeof payload !== 'object' || typeof payload.sub !== 'string' || typeof payload.sid !== 'string') return null;
+    return { userId: payload.sub, sessionId: payload.sid };
   } catch {
     return null;
   }
@@ -34,6 +37,6 @@ export function cookieOptions(): CookieOptions {
     // Secure cookies require HTTPS; set COOKIE_SECURE=false for a plain-HTTP deployment.
     secure: process.env.COOKIE_SECURE ? process.env.COOKIE_SECURE === 'true' : isProd,
     sameSite: isProd ? 'strict' : 'lax',
-    maxAge: 1000 * 60 * 60 * 24 * 7,
+    maxAge: SESSION_TTL_MS,
   };
 }

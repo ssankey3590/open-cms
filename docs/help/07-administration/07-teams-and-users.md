@@ -4,7 +4,44 @@
 
 **Users** in the top menu lists everyone in the organization. Under **Add a user**, enter the
 person's **Name**, **Email** and a **Temporary password**, choose their **Org role**, and select
-**Create user**. **Deactivate** blocks someone's access immediately; **Reactivate** restores it.
+**Create user**. **Deactivate** blocks someone's access immediately and signs them out of every
+browser; **Reactivate** restores it. The password you give a new account is temporary: the person
+chooses their own the first time they sign in, and their row shows **Temporary password** until
+they have.
+
+### Resetting someone's password
+
+If someone has forgotten their password, select **Reset password…** in their row, enter a
+**Temporary password** that follows the password rules shown under it, and select **Reset
+password**. Give them the temporary password yourself (OpenCMS doesn't send it). Resetting:
+
+- signs them out of every browser straight away,
+- lets them sign in at once, even if too many wrong passwords had paused their sign-in,
+- makes them choose a new password of their own when they sign in, before they can do anything
+  else, through their personal access tokens too (see
+  [Signing in](../01-getting-started/01-signing-in.md)).
+
+It's recorded in the audit log (without the password). You can't reset your own password this way:
+change it on your **Settings** page.
+
+### Signing someone out everywhere
+
+If someone's laptop is lost or their password may be known to others, select **Sign out everywhere**
+in their row: every browser they're signed in on is signed out straight away, and they have to sign
+in again. Their personal access tokens keep working (they revoke those themselves on the **Access
+tokens** page, or you deactivate the account). It's recorded in the audit log. People can sign
+themselves out of other browsers on their **Settings** page (see
+[Signing in](../01-getting-started/01-signing-in.md)).
+
+### Unlocking someone's sign-in
+
+After too many wrong passwords, OpenCMS pauses sign-in for a while (see
+[Signing in](../01-getting-started/01-signing-in.md)). The person's row then shows
+**Sign-in locked**; hover over it to see when sign-in opens again. To let them in straight away,
+select **Unlock**. Unlocking is recorded in the audit log.
+
+If many wrong passwords come from one address for different accounts, that address is paused for
+everyone for up to 15 minutes. That pause isn't tied to an account, so it doesn't show here.
 
 Organization administrators also create teams, and act as an owner of every team. Whoever
 creates a team becomes its first **Team owner** and is listed on its Members tab.

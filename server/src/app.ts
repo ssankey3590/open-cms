@@ -13,11 +13,15 @@ import { publicAssets } from './routes/assets';
 import { drawioFiles, publicDiagrams } from './routes/diagrams';
 import { drawioDir } from './services/render/diagram';
 import { errorHandler } from './http/errors';
+import { apiRateLimit } from './http/rateLimit';
+import { trustProxySetting } from './http/trustProxy';
 
 // Builds the Express app without starting a listener, so tests can drive it directly.
 // The database must already be connected (connectDb) before requests arrive.
 export function createApp() {
   const app = express();
+  // Whose X-Forwarded-For to believe for req.ip (http/trustProxy.ts).
+  app.set('trust proxy', trustProxySetting(process.env.TRUST_PROXY));
 
   // Only needed when the client is served from a different origin than the API.
   // In dev the Vite proxy and in production Express itself keep them same-origin.
@@ -27,13 +31,17 @@ export function createApp() {
       credentials: true,
     }));
   }
-  app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
 
   // APP_VERSION is baked into the image at build time (see Dockerfile / .build/package.sh).
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', version: process.env.APP_VERSION || 'dev' });
   });
+
+  // Every other API request counts towards the request limit, before its body is even read
+  // (http/rateLimit.ts).
+  app.use('/api', apiRateLimit);
+  app.use(express.json({ limit: '1mb' }));
 
   app.use('/api/auth', authRouter);
   app.use('/api/account', accountRouter);

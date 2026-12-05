@@ -47,8 +47,8 @@ async function setup() {
   const editor = await createUser();
   const project = await createProject((await createTeam())._id, [[owner, 'owner'], [editor, 'editor']]);
   const base = `/api/projects/${project._id}`;
-  const as = (u: { _id: unknown }) => {
-    const cookie = cookieFor(u as never);
+  const as = async (u: { _id: unknown }) => {
+    const cookie = await cookieFor(u as never);
     return {
       get: (p: string) => api().get(base + p).set('Cookie', cookie),
       post: (p: string, b: object = {}) => api().post(base + p).set('Cookie', cookie).send(b),
@@ -63,10 +63,10 @@ async function setup() {
       }),
     };
   };
-  const o = as(owner);
+  const o = await as(owner);
   await o.post('/content-types', { title: 'Person', schema: [{ uid: 'title', displayName: 'Name', type: 'text', required: true }] }).expect(201);
   await o.post('/content-types', { title: 'Brief', schema }).expect(201);
-  return { owner: o, editor: as(editor) };
+  return { owner: o, editor: await as(editor) };
 }
 
 const exportFile = async (as: Awaited<ReturnType<typeof setup>>['owner'], entryId: string, templateId: string, extra: object = {}) => {

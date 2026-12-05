@@ -11,8 +11,8 @@ const report: FieldDef[] = [
   { uid: 'pages', displayName: 'Pages', type: 'blocks', library: true, blocks: [] },
 ];
 
-const as = (u: { _id: unknown }) => {
-  const cookie = cookieFor(u as never);
+const as = async (u: { _id: unknown }) => {
+  const cookie = await cookieFor(u as never);
   return {
     get: (p: string) => api().get(p).set('Cookie', cookie),
     post: (p: string, body: object = {}) => api().post(p).set('Cookie', cookie).send(body),
@@ -29,11 +29,11 @@ async function setup() {
   await seedTeamSections(team._id, adminUser._id);
   const a = await createProject(team._id, [[adminUser, 'owner'], [editorUser, 'editor']]);
   const b = await createProject(team._id, [[adminUser, 'owner']]);
-  const admin = as(adminUser);
+  const admin = await as(adminUser);
   const A = `/api/projects/${a._id}`;
   const B = `/api/projects/${b._id}`;
   for (const P of [A, B]) await admin.post(`${P}/content-types`, { title: 'Report', schema: report }).expect(201);
-  return { admin, editor: as(editorUser), team, T: `/api/teams/${team._id}/sections`, A, B };
+  return { admin, editor: await as(editorUser), team, T: `/api/teams/${team._id}/sections`, A, B };
 }
 
 const blockUids = (ct: { schema: FieldDef[] }) => {
@@ -130,8 +130,8 @@ describe('team sections', () => {
 
   it('come with every new team, and the migration gives them to existing ones', async () => {
     const orgAdmin = await createUser({ orgRole: 'org_admin' });
-    const created = await as(orgAdmin).post('/api/teams', { name: 'New team' }).expect(201);
-    expect((await as(orgAdmin).get(`/api/teams/${created.body.id}/sections`)).body).toHaveLength(BUILT_IN_SECTIONS.length);
+    const created = await (await as(orgAdmin)).post('/api/teams', { name: 'New team' }).expect(201);
+    expect((await (await as(orgAdmin)).get(`/api/teams/${created.body.id}/sections`)).body).toHaveLength(BUILT_IN_SECTIONS.length);
 
     const old = await createTeam();
     await collections().migrations.deleteOne({ _id: '011-team-sections' });

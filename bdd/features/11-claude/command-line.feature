@@ -744,6 +744,114 @@ Feature: Claude's command line
     When Claude runs `opencms.py update-user "Ada Admin" --deactivate`
     Then the command fails with status 400
 
+  Scenario: Letting someone sign in again after too many wrong passwords
+    Given an org admin "Ada Admin"
+    And "Ada Admin" has given Claude a personal access token
+    And a user "Mo Member"
+    And "Mo Member" has got the password wrong 5 times
+    When Claude runs `opencms.py unlock-user mo.member@example.com`
+    Then the command's output contains:
+      """
+      { "email": "mo.member@example.com", "signInLockedUntil": null }
+      """
+    And "Mo Member" can sign in again
+    When Claude runs `opencms.py unlock-user nobody@example.com`
+    Then the command fails with status 404
+
+  Scenario: Seeing where you're signed in and signing out of other devices
+    Given "Olive Owner" has signed in on the phone
+    When Claude runs `opencms.py sessions`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      [
+        { "device": "Safari on iPhone", "current": false },
+        { "device": "Firefox on Linux", "current": false }
+      ]
+      """
+    When Claude runs `opencms.py end-session "Safari on iPhone"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "ended": 1, "device": "Safari on iPhone" }
+      """
+    And "Olive Owner" is signed out on the phone
+    And "Olive Owner" is still signed in on the browser
+    When Claude runs `opencms.py end-session "Safari on iPhone"`
+    Then the command fails with status 404
+    When Claude runs `opencms.py end-other-sessions`
+    Then the command's output contains:
+      """
+      { "ended": 1 }
+      """
+    And "Olive Owner" is signed out on the browser
+    When Claude runs `opencms.py whoami`
+    Then the command succeeds
+
+  Scenario: Signing someone out everywhere
+    Given an org admin "Ada Admin"
+    And a user "Mo Member"
+    And "Mo Member" has signed in on the laptop
+    And "Mo Member" has signed in on the phone
+    When Claude runs `opencms.py sign-out-user mo.member@example.com`
+    Then the command fails with status 403
+    And "Mo Member" is still signed in on the phone
+    Given "Ada Admin" has given Claude a personal access token
+    When Claude runs `opencms.py sign-out-user mo.member@example.com`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "email": "mo.member@example.com", "ended": 2 }
+      """
+    And "Mo Member" is signed out on the laptop
+    And "Mo Member" is signed out on the phone
+    And the audit log has "Ada Admin" signing "Mo Member" out everywhere
+
+  Scenario: Giving someone a temporary password
+    Given an org admin "Ada Admin"
+    And a user "Mo Member"
+    And "Mo Member" has signed in on the laptop
+    When Claude runs `opencms.py reset-password mo.member@example.com Temp0rary-Pass!`
+    Then the command fails with status 403
+    And "Mo Member" is still signed in on the laptop
+    Given "Ada Admin" has given Claude a personal access token
+    When Claude runs `opencms.py reset-password mo.member@example.com Temp0rary-Pass!`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "email": "mo.member@example.com", "mustChangePassword": true, "endedSessions": 1 }
+      """
+    And "Mo Member" is signed out on the laptop
+    And "Mo Member" can sign in with "Temp0rary-Pass!"
+    And the audit log has "Ada Admin" resetting the password of "Mo Member"
+    When Claude runs `opencms.py reset-password "Mo Member" short`
+    Then the command fails with status 400
+    When Claude runs `opencms.py reset-password "Ada Admin" Temp0rary-Pass!`
+    Then the command fails with status 400
+    When Claude runs `opencms.py reset-password nobody@example.com Temp0rary-Pass!`
+    Then the command fails with status 404
+
+  Scenario: Claude waits until a temporary password has been changed
+    Given "Olive Owner" has been given a temporary password
+    When Claude runs `opencms.py whoami`
+    Then the command's output contains:
+      """
+      { "email": "olive.owner@example.com", "mustChangePassword": true }
+      """
+    When Claude runs `opencms.py teams`
+    Then the command fails with status 403 and code "password_change_required"
+
+  Scenario: When OpenCMS asks Claude to slow down, the command waits and carries on
+    Given the API allows 3 requests a minute
+    And Claude has used up this minute's requests, which come back in 2 seconds
+    When Claude runs `opencms.py whoami`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "email": "olive.owner@example.com" }
+      """
+    And Claude waited about 2 seconds for OpenCMS
+
   Scenario: Deleting a project only once it's confirmed with its slug
     When Claude runs `opencms.py delete-project "Harbor Site"`
     Then the command succeeds

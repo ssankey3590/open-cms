@@ -12,8 +12,8 @@ async function setup() {
   const author = await createUser();
   const project = await createProject((await createTeam())._id, [[owner, 'owner'], [author, 'author']]);
   const base = `/api/projects/${project._id}`;
-  const as = (u: { _id: unknown }) => {
-    const cookie = cookieFor(u as never);
+  const as = async (u: { _id: unknown }) => {
+    const cookie = await cookieFor(u as never);
     return {
       get: (p: string) => api().get(base + p).set('Cookie', cookie),
       post: (p: string, b: object = {}) => api().post(base + p).set('Cookie', cookie).send(b),
@@ -21,14 +21,14 @@ async function setup() {
       del: (p: string) => api().delete(base + p).set('Cookie', cookie),
     };
   };
-  const o = as(owner);
+  const o = await as(owner);
   await o.post('/content-types', { title: 'Press release', schema }).expect(201);
   await o.post('/content-types', { title: 'Blog post', schema }).expect(201);
   const restrict = async (contentTypes: string[] | null) => {
     const { permissionsVersion } = (await o.get('/roles')).body;
     return o.put('/roles/author', { permissions: AUTHOR, contentTypes, permissionsVersion });
   };
-  return { owner: o, author: as(author), restrict };
+  return { owner: o, author: await as(author), restrict };
 }
 
 describe('restricting a role to content types', () => {

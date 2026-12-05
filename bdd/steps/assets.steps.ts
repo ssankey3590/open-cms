@@ -170,11 +170,11 @@ async function fetchFile(world: OpenCMSWorld, url: string, cookie?: string) {
 
 // Through the app, signed in ("Download" in the file's details).
 When('{string} downloads {string}', async function (this: OpenCMSWorld, actor: string, name: string) {
-  await fetchFile(this, this.projectPath(`/assets/${assetId(this, name)}/file`), this.cookie(actor));
+  await fetchFile(this, this.projectPath(`/assets/${assetId(this, name)}/file`), await this.cookie(actor));
 });
 
 When('{string} downloads {string} resized with {string}', async function (this: OpenCMSWorld, actor: string, name: string, query: string) {
-  await fetchFile(this, `${this.projectPath(`/assets/${assetId(this, name)}/file`)}?${query}`, this.cookie(actor));
+  await fetchFile(this, `${this.projectPath(`/assets/${assetId(this, name)}/file`)}?${query}`, await this.cookie(actor));
 });
 
 // The signed URL websites get (no session or token).
