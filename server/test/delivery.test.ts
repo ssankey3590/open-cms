@@ -337,12 +337,30 @@ describe('webhooks', () => {
     expect(deliveries).toEqual([expect.objectContaining({ event: 'entry.published', status: 'succeeded', responseStatus: 204, attempts: 1 })]);
   });
 
+  it('sends an unpublished event for each environment an entry leaves when it goes to the Trash', async () => {
+    const { as } = await setup();
+    await as.owner.post('/webhooks', { name: 'Site', url, events: ['entry.unpublished', 'entry.deleted'] }).expect(201);
+    const e = await entry(as.owner, { title: 'Mug', price: 5 });
+    await as.owner.post(`/entries/${e.id}/publish`, { environments: ['staging', 'production'], version: 1 }).expect(200);
+
+    await as.owner.del(`/entries/${e.id}`).expect(204);
+    await runDueJobs();
+    const events = received.map(r => JSON.parse(r.body) as { event: string; data: { environment?: string } });
+    expect(events.map(p => `${p.event} ${p.data.environment}`).sort()).toEqual(['entry.unpublished production', 'entry.unpublished staging']);
+
+    received.length = 0;
+    await as.owner.del(`/trash/${e.id}`).expect(204);
+    await runDueJobs();
+    expect(received.map(r => JSON.parse(r.body).event)).toEqual(['entry.deleted']);
+  });
+
   it('retries failed deliveries with backoff', async () => {
     const { as } = await setup();
     const { id } = (await as.owner.post('/webhooks', { name: 'Site', url, events: ['entry.deleted'] })).body;
     failNext = 1;
     const e = await entry(as.owner, { title: 'Mug', price: 5 });
     await as.owner.del(`/entries/${e.id}`).expect(204);
+    await as.owner.del(`/trash/${e.id}`).expect(204);   // deleted for good
 
     await runDueJobs();
     expect((await as.owner.get(`/webhooks/${id}/deliveries`)).body[0]).toMatchObject({ status: 'pending', attempts: 1, responseStatus: 500 });

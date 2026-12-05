@@ -373,14 +373,24 @@ TOOLS: list[dict] = [
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id (to list)"),
                      "export_id": S("the export to save"), "out_dir": S("folder to save it in")}, "required": ["project"]}},
     {"name": "opencms_delete",
-     "description": "Delete something in a project (can't be undone, so only after the user has confirmed it): an entry (what = entry, "
-                    "id = its id; it leaves every environment and links to it show as missing), a content type (what = content_type, "
+     "description": "Delete something in a project (only after the user has confirmed it): an entry (what = entry, id = its id; it goes "
+                    "to the Trash for 30 days, where opencms_trash can restore it, leaves every environment and links to it show as missing; "
+                    "forever = true deletes it for good, with its history, which can't be undone), a content type (what = content_type, "
                     "id = uid; with its templates, refused while it has entries or others link to it), a global field (what = "
                     "global_field, id = uid; refused while used) or an entry's translation (what = translation, id = entry id, locale).",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT,
                      "what": S("what to delete", enum=["entry", "content_type", "global_field", "translation"]),
-                     "id": S("entry id or uid"), "locale": S("translation: the language code")},
+                     "id": S("entry id or uid"), "locale": S("translation: the language code"),
+                     "forever": {"type": "boolean", "description": "entry: delete it for good instead of moving it to the Trash"}},
                      "required": ["project", "what", "id"]}},
+    {"name": "opencms_trash",
+     "description": "A project's Trash: entries deleted in the last 30 days, newest first (total, retentionDays, canEmpty, items with "
+                    "title, contentType, deletedBy, deletedAt, purgeAt, canRestore, canDeleteForever). action restore (entry_id) brings one "
+                    "back as a draft with its history; delete_forever (entry_id) deletes one for good; empty deletes everything in it for "
+                    "good. delete_forever and empty can't be undone: only after the user has confirmed.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "restore", "delete_forever", "empty"]), "entry_id": S("restore / delete_forever: the entry")},
+                     "required": ["project"]}},
     {"name": "opencms_assets",
      "description": "A project's files (images and documents; search, kind), or one of them (asset: id, title or file name) with the "
                     "entries using it, or change one: action update (title, alt: the description read out for an image), replace "
@@ -592,7 +602,7 @@ def call_tool(name: str, a: dict):
         return g.entry_exports(p, a["entry_id"])
     if name == "opencms_delete":
         p, what = pid(), a["what"]
-        if what == "entry": return g.delete_entry(p, a["id"])
+        if what == "entry": return g.delete_entry(p, a["id"], bool(a.get("forever")))
         if what == "content_type": return g.delete_content_type(p, a["id"])
         if what == "global_field": return g.delete_global_field(p, a["id"])
         if what == "translation":
@@ -600,6 +610,15 @@ def call_tool(name: str, a: dict):
                 raise OpenCMSError(400, "Give the translation's locale")
             return g.remove_translation(p, a["id"], a["locale"])
         raise OpenCMSError(400, f"Can't delete a {what}")
+    if name == "opencms_trash":
+        p, action = pid(), a.get("action") or "list"
+        if action == "list": return g.trash(p)
+        if action == "empty": return g.empty_trash(p)
+        if not a.get("entry_id"):
+            raise OpenCMSError(400, f"Give the entry_id to {action.replace('_', ' ')}")
+        if action == "restore": return g.restore_from_trash(p, a["entry_id"])
+        if action == "delete_forever": return g.delete_entry(p, a["entry_id"], forever=True)
+        raise OpenCMSError(400, f"Unknown action {action}")
     if name == "opencms_assets":
         p, ref = pid(), a.get("asset")
         action = a.get("action") or ("get" if ref else "list")

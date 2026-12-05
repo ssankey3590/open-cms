@@ -21,8 +21,8 @@ export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
 
 export const WEBHOOK_EVENT_LABELS: Record<WebhookEvent, string> = {
   'entry.published': 'An entry is published',
-  'entry.unpublished': 'An entry is unpublished',
-  'entry.deleted': 'An entry is deleted',
+  'entry.unpublished': 'An entry is unpublished (also when it goes to the Trash)',
+  'entry.deleted': 'An entry is deleted for good (from the Trash)',
   'entry.workflow_changed': 'An entry changes workflow stage',
   'export.completed': 'A PDF / Word export finishes',
 };

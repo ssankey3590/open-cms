@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import {
   BLOCK_KEY,
   STAGE_LABELS,
+  TRASH_RETENTION_DAYS,
   buildEntryValidator,
   entryErrors,
   findTransition,
@@ -339,7 +340,7 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
   }
 
   async function remove() {
-    if (!confirm(`Delete "${meta.title || 'Untitled'}" and its history? This can't be undone.`)) return;
+    if (!confirm(`Move "${meta.title || 'Untitled'}" to the Trash? It leaves every environment now, and can be restored from the Trash for ${TRASH_RETENTION_DAYS} days before it's deleted for good.`)) return;
     try {
       await api(base, 'DELETE');
       navigate(`/projects/${projectId}?tab=entries`);
@@ -813,6 +814,7 @@ function describeVersion(v: EntryVersion): string {
     case 'restored': return `Restored version ${v.restoredFrom}`;
     case 'workflow': return v.transition ? `${STAGE_LABELS[v.transition.from]} → ${STAGE_LABELS[v.transition.to]}` : 'Workflow';
     case 'moved': return 'Fields moved in the content type';
+    case 'restored_from_trash': return 'Restored from the Trash';
   }
 }
 

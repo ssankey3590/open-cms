@@ -258,9 +258,23 @@ export interface EntrySummary {
 
 export interface EntryList { items: EntrySummary[]; total: number }
 
+// GET /projects/:id/trash
+export interface TrashItem {
+  id: string;
+  title: string;
+  contentType: { uid: string; title: string };
+  workflowStage: WorkflowStage;
+  deletedBy: Person;
+  deletedAt: string;
+  purgeAt: string;
+  canRestore: boolean;
+  canDeleteForever: boolean;
+}
+export interface TrashList { items: TrashItem[]; total: number; retentionDays: number; canEmpty: boolean }
+
 export interface EntryVersion {
   version: number;
-  reason: 'created' | 'updated' | 'restored' | 'workflow' | 'moved';
+  reason: 'created' | 'updated' | 'restored' | 'workflow' | 'moved' | 'restored_from_trash';
   title: string;
   workflowStage: WorkflowStage;
   restoredFrom?: number;

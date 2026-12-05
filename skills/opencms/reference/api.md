@@ -65,7 +65,10 @@ type invalid (e.g. over the field limit) is a 400 `invalid_sections`.
 | `GET P/entries?contentType=&stage=&q=&mine=&limit=&offset=` | `{items, total}` (`limit` 1–1000, default 25) |
 | `POST P/entries {contentType, fields}` | a draft |
 | `GET P/entries/:id` | the entry: `fields`, `version`, `workflowStage`, `actions`, `contentType` (schema) |
-| `PUT P/entries/:id {fields, version}` · `DELETE` | save / delete |
+| `PUT P/entries/:id {fields, version}` · `DELETE` | save / move to the Trash (leaves every environment; 204) |
+| `GET P/trash` | `{items: [{id, title, contentType, workflowStage, deletedBy, deletedAt, purgeAt, canRestore, canDeleteForever}], total, retentionDays, canEmpty}`, newest first (entries are purged at `purgeAt`, 30 days after deletion) |
+| `POST P/entries/:id/restore` | back from the Trash as a draft, with its history (not republished): the entry. Needs the right to delete it; 404 if it isn't in the Trash |
+| `DELETE P/trash/:id` · `DELETE P/trash` | delete one entry in the Trash forever, with its history (204) · empty the Trash (`{deleted}`; only content types you may delete anyone's entries of). Both need `entries.delete.any`; can't be undone |
 | `PUT P/entries/:id/translations/:locale {fields, version}` · `DELETE …?version=` | a translation |
 | `POST P/entries/:id/workflow {to: "in_review" \| "approved" \| "draft", version, comment?}` | stage |
 | `POST P/entries/:id/publish {environments, version}` · `POST …/unpublish {environments}` | publishing |

@@ -159,6 +159,14 @@ const MIGRATIONS: Migration[] = [
       await sessions.createIndex({ userId: 1, createdAt: -1 });
     },
   },
+  {
+    id: '014-entry-trash',
+    async up(db) {
+      const { entries } = collections(db);
+      // The Trash (services/trash.ts), newest first; only trashed entries are in it.
+      await entries.createIndex({ projectId: 1, deletedAt: -1 }, { partialFilterExpression: { deletedAt: { $exists: true } } });
+    },
+  },
 ];
 
 // Not safe to run from two processes at once; the stack runs a single app container.

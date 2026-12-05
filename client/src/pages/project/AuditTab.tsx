@@ -39,7 +39,10 @@ function describe(e: AuditEntry): string {
     case 'global_field.updated': return `changed global field "${e.target?.id}"`;
     case 'global_field.deleted': return `deleted global field "${e.target?.id}"`;
     case 'entry.created': return `created ${entry(d)}`;
-    case 'entry.deleted': return `deleted ${entry(d)}`;
+    case 'entry.deleted': return d.forever ? `deleted ${entry(d)} forever` : `deleted ${entry(d)}`;
+    case 'entry.trashed': return `moved ${entry(d)} to the Trash`;
+    case 'entry.restored_from_trash': return `restored ${entry(d)} from the Trash`;
+    case 'entry.purged': return `put ${entry(d)} in the Trash ${d.days} days ago; it has now been deleted for good`;
     case 'entry.restored': return `restored ${entry(d)} to version ${d.version}`;
     case 'entry.workflow_changed': {
       const from = d.from as WorkflowStage;

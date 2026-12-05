@@ -380,6 +380,11 @@ only `/` and `/api/`.
   after this upgrade **everyone is signed out once and signs in again**. Nothing else is needed
   (the migration runs on startup). Personal access tokens, delivery tokens and webhooks keep
   working.
+- **Trash for entries (migration `014-entry-trash`).** Deleting an entry now moves it to the
+  project's Trash for 30 days instead of deleting it. Webhook receivers that listened for
+  `entry.deleted` to take an entry off a website should also listen for `entry.unpublished`: that
+  is what they now get, once per environment, when an entry goes to the Trash; `entry.deleted`
+  comes only when it's deleted for good (from the Trash, or 30 days later).
 
 ---
 

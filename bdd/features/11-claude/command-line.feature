@@ -428,6 +428,40 @@ Feature: Claude's command line
     When "Olive Owner" opens the entry "Closed today"
     Then the request is refused with status 404
 
+  Scenario: Deleting an entry puts it in the Trash, where it can be restored or deleted forever
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And "Olive Owner" has created a "Press release" entry titled "Old news"
+    When Claude runs `opencms.py delete-entry "Harbor Site" {entry:Harbor opens}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "trashed": "{entry:Harbor opens}", "title": "Harbor opens" }
+      """
+    When Claude runs `opencms.py trash "Harbor Site"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "total": 1, "items": [{ "title": "Harbor opens", "contentType": { "uid": "press_release" }, "deletedBy": { "name": "Olive Owner" } }] }
+      """
+    When Claude runs `opencms.py restore-entry "Harbor Site" {entry:Harbor opens}`
+    Then the command succeeds
+    And the entry "Harbor opens" has the stage "draft"
+    When Claude runs `opencms.py delete-entry "Harbor Site" {entry:Harbor opens} --forever`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "deleted": "{entry:Harbor opens}", "title": "Harbor opens" }
+      """
+    And the entry "Harbor opens" is gone for good
+    Given "Olive Owner" has deleted the entry "Old news"
+    When Claude runs `opencms.py empty-trash "Harbor Site"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "deleted": 1 }
+      """
+    And the entry "Old news" is gone for good
+
   Scenario: Deleting content types and global fields that nothing needs any more
     Given the project has a content type "Notice" with fields:
       | uid   | name  | type | required |

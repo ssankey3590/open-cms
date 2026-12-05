@@ -871,12 +871,36 @@ class OpenCMS:
         values = {**cur["fields"], **fields} if merge else fields
         return self.put(f"/projects/{pid}/entries/{eid}", {"fields": values, "version": cur["version"]})
 
-    def delete_entry(self, pid: str, eid: str) -> dict:
-        """Deletes an entry, with its history, and takes it off every environment (entries.delete.own / .any). Links to it
-        then show as missing. Ask the user first: it can't be undone."""
-        entry = self.entry(pid, eid)
-        self.delete(f"/projects/{pid}/entries/{eid}")
-        return {"deleted": eid, "title": entry["title"]}
+    def delete_entry(self, pid: str, eid: str, forever: bool = False) -> dict:
+        """Moves an entry to the Trash (entries.delete.own / .any): it leaves every environment at once and links to it show
+        as missing, but it can be restored for 30 days (restore_from_trash). forever=True then deletes it for good, with its
+        history (entries.delete.any; also for an entry already in the Trash). Ask the user first: forever can't be undone."""
+        try:
+            title = self.entry(pid, eid)["title"]
+            self.delete(f"/projects/{pid}/entries/{eid}")
+        except OpenCMSError as e:
+            trashed = next((t for t in self.trash(pid)["items"] if t["id"] == eid), None) if forever and e.status == 404 else None
+            if trashed is None:
+                raise
+            title = trashed["title"]
+        if not forever:
+            return {"trashed": eid, "title": title}
+        self.delete(f"/projects/{pid}/trash/{eid}")
+        return {"deleted": eid, "title": title}
+
+    def trash(self, pid: str) -> dict:
+        """The project's Trash, newest first: {total, retentionDays, canEmpty, items: [{id, title, contentType, deletedBy,
+        deletedAt, purgeAt, canRestore, canDeleteForever}]}. Entries are deleted for good at purgeAt."""
+        return self.get(f"/projects/{pid}/trash")
+
+    def restore_from_trash(self, pid: str, eid: str) -> dict:
+        """Brings an entry back from the Trash as a draft, with its history (not published again). Needs the right to
+        delete it."""
+        return self.post(f"/projects/{pid}/entries/{eid}/restore")
+
+    def empty_trash(self, pid: str) -> dict:
+        """Deletes everything in the Trash forever (entries.delete.any): {deleted}. Ask the user first: it can't be undone."""
+        return self.delete(f"/projects/{pid}/trash")
 
     def entry_history(self, pid: str, eid: str) -> list:
         """[{version, reason, workflowStage, createdBy, createdAt, ...}], newest first: the entry's saved versions (saves by
@@ -1788,7 +1812,11 @@ def main(argv: list[str] | None = None) -> int:
         (("fields",), {"help": "JSON, @file or -"}), (("--replace",), {"action": "store_true"}))
     cmd("translate-entry", "save a translation's field values", pid, (("entry",), {}), (("locale",), {}), (("fields",), {"help": "JSON, @file or -"}))
     cmd("remove-translation", "remove an entry's translation into one language", pid, (("entry",), {}), (("locale",), {}))
-    cmd("delete-entry", "delete an entry (and take it off every environment); can't be undone", pid, (("entry",), {}))
+    cmd("delete-entry", "move an entry to the Trash (it leaves every environment; restorable for 30 days)", pid, (("entry",), {}),
+        (("--forever",), {"action": "store_true", "help": "delete it for good, with its history (can't be undone)"}))
+    cmd("trash", "the project's Trash: deleted entries, when each is purged", pid)
+    cmd("restore-entry", "bring an entry back from the Trash, as a draft", pid, (("entry",), {}))
+    cmd("empty-trash", "delete everything in the Trash forever (can't be undone)", pid)
     cmd("history", "an entry's saved versions, newest first", pid, (("entry",), {}))
     cmd("entry-version", "one saved version of an entry, with its values", pid, (("entry",), {}), (("version",), {"type": int}))
     cmd("restore", "save an earlier version's values as the entry's newest version", pid, (("entry",), {}), (("version",), {"type": int}))
@@ -1982,7 +2010,10 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "update-entry": result = g.update_entry(project(), args.entry, read_json(args.fields), merge=not args.replace)
             elif c == "translate-entry": result = g.translate_entry(project(), args.entry, args.locale, read_json(args.fields))
             elif c == "remove-translation": result = g.remove_translation(project(), args.entry, args.locale)
-            elif c == "delete-entry": result = g.delete_entry(project(), args.entry)
+            elif c == "delete-entry": result = g.delete_entry(project(), args.entry, args.forever)
+            elif c == "trash": result = g.trash(project())
+            elif c == "restore-entry": result = g.restore_from_trash(project(), args.entry)
+            elif c == "empty-trash": result = g.empty_trash(project())
             elif c == "history": result = g.entry_history(project(), args.entry)
             elif c == "entry-version": result = g.entry_version(project(), args.entry, args.version)
             elif c == "restore": result = g.restore_entry(project(), args.entry, args.version)

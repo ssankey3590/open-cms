@@ -134,6 +134,10 @@ export interface EntryDoc {
   updatedBy: ObjectId;
   createdAt: Date;
   updatedAt: Date;
+  // In the Trash (services/trash.ts): left out of everything but the Trash, purged
+  // TRASH_RETENTION_DAYS later unless restored.
+  deletedAt?: Date;
+  deletedBy?: ObjectId;
 }
 
 // History. Autosaves by the same person in quick succession are merged into one
@@ -148,7 +152,8 @@ export interface EntryVersionDoc {
   fields: Record<string, unknown>;
   translations?: Translations;
   workflowStage: WorkflowStage;
-  reason: 'created' | 'updated' | 'restored' | 'workflow' | 'moved';   // moved: a content type save moved fields, and their values
+  // moved: a content type save moved fields, and their values; restored_from_trash: back from the Trash, as a draft
+  reason: 'created' | 'updated' | 'restored' | 'workflow' | 'moved' | 'restored_from_trash';
   restoredFrom?: number;
   transition?: { from: WorkflowStage; to: WorkflowStage };
   comment?: string;

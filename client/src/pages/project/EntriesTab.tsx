@@ -1,5 +1,5 @@
 import { useState, type SubmitEvent } from 'react';
-import { Link as RouterLink, useNavigate } from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
 import { ENTRY_LIST_MAX, ENTRY_PAGE_SIZES, STAGE_LABELS, WORKFLOW_STAGES, type EntryPageSize, type Locale, type WorkflowStage } from '@opencms/shared';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
@@ -24,15 +24,32 @@ import { useApi } from '../../utils/useApi';
 import { useDebounced } from '../../utils/useDebounced';
 import { STAGE_COLOR } from '../entries/stages';
 import { ExportEntriesDialog, type EntryFilters, type ExportSelection } from './ExportEntriesDialog';
+import { TrashView } from './TrashView';
 
 type Picked = Map<string, { uid: string; title: string }>;   // entry id → its content type
 
-export function EntriesTab({ projectId, access, locales, defaultLocale }: {
+type EntriesTabProps = {
   projectId: string;
   access: ProjectAccess;
   locales: Locale[];
   defaultLocale: string;
-}) {
+};
+
+// The entries list, or the Trash (?view=trash, so a reload or the back button keeps it).
+export function EntriesTab(props: EntriesTabProps) {
+  const [params, setParams] = useSearchParams();
+  const showTrash = (on: boolean) => setParams(p => {
+    const next = new URLSearchParams(p);
+    if (on) next.set('view', 'trash');
+    else next.delete('view');
+    return next;
+  });
+  return params.get('view') === 'trash'
+    ? <TrashView projectId={props.projectId} onBack={() => showTrash(false)} />
+    : <EntriesList {...props} onOpenTrash={() => showTrash(true)} />;
+}
+
+function EntriesList({ projectId, access, locales, defaultLocale, onOpenTrash }: EntriesTabProps & { onOpenTrash: () => void }) {
   const contentTypes = useApi<SchemaSummary[]>(`/projects/${projectId}/content-types`);
   const [contentType, setContentType] = useState('');
   const [stage, setStage] = useState<WorkflowStage | ''>('');
@@ -88,7 +105,15 @@ export function EntriesTab({ projectId, access, locales, defaultLocale }: {
   const filters: EntryFilters = { ...(stage && { stage }), ...(mine && { mine }), ...(q && { q }) };
 
   return (
-    <Card title="Entries" actions={canCreate && <Button variant="contained" onClick={() => setCreating(true)}>New entry</Button>}>
+    <Card
+      title="Entries"
+      actions={
+        <Stack direction="row" spacing={1}>
+          <Button variant="outlined" onClick={onOpenTrash}>Trash</Button>
+          {canCreate && <Button variant="contained" onClick={() => setCreating(true)}>New entry</Button>}
+        </Stack>
+      }
+    >
       <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center', mb: 2 }}>
         <TextField select label="Content type" value={contentType} onChange={e => filter(setContentType)(e.target.value)} sx={{ minWidth: 180 }}
           slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>

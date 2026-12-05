@@ -222,6 +222,33 @@ fields and takes the rest as **pages** the writer adds, each one of the team's s
 - Editing an approved entry returns it to draft: the approval was for different content.
 - Every save sends the version being edited; a stale one gets a 409.
 
+### The Trash
+
+Deleting an entry moves it to the project's Trash instead of deleting it, so a misclick loses
+nothing (`services/trash.ts`, `packages/shared/src/trash.ts`).
+
+- **Marked in place.** The entry gets `deletedAt` and `deletedBy` and stays in `entries`, so
+  everything that rewrites entries (field moves, removing a language) keeps covering it. Every
+  read of live entries adds `notTrashed` to its filter: the list, search, reference checks and
+  titles, exports, spreadsheets and asset usage. A trashed entry opens as a 404 and counts as a
+  missing link, like a deleted one.
+- **Trashing** (`DELETE /entries/:id`, the `.own`/`.any` delete rights) bumps the version (so a
+  save from what was open fails as stale), removes every published copy (webhooks get
+  `entry.unpublished` per environment, with `trashed: true`), keeps the history, is audited
+  (`entry.trashed`) and queues an `entry_purge` job for `deletedAt` + `TRASH_RETENTION_DAYS` (30).
+- **Restoring** (`POST /entries/:id/restore`, the same rights as deleting it) brings it back as a
+  draft with a `restored_from_trash` history snapshot and drops the queued purge; it's never
+  published again on its own.
+- **Deleting forever** (`DELETE /trash/:id`), **emptying** (`DELETE /trash`, only the entries
+  whose content type the caller has `entries.delete.any` for) and the **purge** delete the entry,
+  its history and its purge job in one transaction (audited `entry.deleted` with `forever`, or
+  `entry.purged`; webhooks `entry.deleted`). They need `entries.delete.any`, even for your own
+  entries: they can't be undone, and contributors only have `.own`. A purge that runs early (a job
+  run ahead of time) queues itself again for the entry's date.
+- A content type's entries in the Trash still count for its 409 `has_entries` (with
+  `trashedCount`), since restoring one would leave it without a content type. Deleting the project
+  removes the Trash with everything else. Assets have no Trash.
+
 ### Localization
 
 A project has locales and a fixed default locale. Top-level fields flagged "Translatable" are
@@ -374,7 +401,7 @@ A second API with a separate purpose:
 
 ### Webhooks and background jobs
 
-- Events: `entry.published`, `entry.unpublished`, `entry.deleted`, `entry.workflow_changed` and `export.completed` (plus `ping` from "Send test"). There's no `entry.updated`: autosave would fire it every few seconds.
+- Events: `entry.published`, `entry.unpublished` (also when an entry goes to the Trash), `entry.deleted` (deleted for good, from the Trash), `entry.workflow_changed` and `export.completed` (plus `ping` from "Send test"). There's no `entry.updated`: autosave would fire it every few seconds.
 - Payloads are signed with HMAC and retried with backoff; every attempt is logged in `webhook_deliveries`. Webhook URLs can't resolve to private addresses (SSRF), and redirects aren't followed.
 - A Mongo-backed job queue (a `jobs` collection, claimed atomically by a worker loop) runs webhooks and renders without adding Redis to the stack.
 

@@ -49,5 +49,6 @@ change again.
 
 ## Deleting
 
-**Delete** removes the entry. Whether you can depends on your role: usually your own entries,
-and everyone's for editors and above.
+**Delete** moves the entry to the [Trash](09-the-trash.md), where it can be restored for 30 days
+before it's deleted for good. It leaves every environment at once. Whether you can delete an entry
+depends on your role: usually your own entries, and everyone's for editors and above.

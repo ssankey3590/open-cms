@@ -65,6 +65,7 @@ Feature: Claude Desktop's connector
       | opencms_entry_history   |
       | opencms_entry_exports   |
       | opencms_delete          |
+      | opencms_trash           |
       | opencms_assets          |
       | opencms_template        |
       | opencms_environments    |
@@ -435,6 +436,21 @@ Feature: Claude Desktop's connector
       { "project": "Harbor Site", "what": "entry", "id": "{entry:Harbor opens}" }
       """
     Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "trashed": "{entry:Harbor opens}", "title": "Harbor opens" }
+      """
+    When Claude Desktop calls the tool "opencms_delete" with:
+      """
+      { "project": "Harbor Site", "what": "content_type", "id": "press_release" }
+      """
+    Then the tool call fails saying "in the Trash"
+    When Claude Desktop calls the tool "opencms_delete" with:
+      """
+      { "project": "Harbor Site", "what": "entry", "id": "{entry:Harbor opens}", "forever": true }
+      """
+    Then the tool call succeeds
+    And the entry "Harbor opens" is gone for good
     When Claude Desktop calls the tool "opencms_delete" with:
       """
       { "project": "Harbor Site", "what": "content_type", "id": "press_release" }
@@ -467,6 +483,44 @@ Feature: Claude Desktop's connector
       """
       { "filename": "harbor.png", "usedBy": [] }
       """
+
+  Scenario: Looking in the Trash, restoring and emptying it with a tool
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And "Olive Owner" has created a "Press release" entry titled "Old news"
+    And "Olive Owner" has deleted the entry "Harbor opens"
+    And "Olive Owner" has deleted the entry "Old news"
+    When Claude Desktop calls the tool "opencms_trash" with:
+      """
+      { "project": "Harbor Site" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "total": 2, "retentionDays": 30, "canEmpty": true }
+      """
+    When Claude Desktop calls the tool "opencms_trash" with:
+      """
+      { "project": "Harbor Site", "action": "restore", "entry_id": "{entry:Harbor opens}" }
+      """
+    Then the tool call succeeds
+    And the entry "Harbor opens" has the stage "draft"
+    When Claude Desktop calls the tool "opencms_trash" with:
+      """
+      { "project": "Harbor Site", "action": "empty" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "deleted": 1 }
+      """
+    And the entry "Old news" is gone for good
+    Given "Olive Owner" has deleted the entry "Harbor opens"
+    When Claude Desktop calls the tool "opencms_trash" with:
+      """
+      { "project": "Harbor Site", "action": "delete_forever", "entry_id": "{entry:Harbor opens}" }
+      """
+    Then the tool call succeeds
+    And the entry "Harbor opens" is gone for good
 
   Scenario: Changing and deleting a template with a tool
     Given the project has a document template "Press kit" for "Press release"
