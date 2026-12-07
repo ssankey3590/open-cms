@@ -159,6 +159,24 @@ const MIGRATIONS: Migration[] = [
       await sessions.createIndex({ userId: 1, createdAt: -1 });
     },
   },
+  {
+    id: '014-entry-trash',
+    async up(db) {
+      const { entries } = collections(db);
+      // The Trash (services/trash.ts), newest first; only trashed entries are in it.
+      await entries.createIndex({ projectId: 1, deletedAt: -1 }, { partialFilterExpression: { deletedAt: { $exists: true } } });
+    },
+  },
+  {
+    id: '015-scheduled-actions',
+    async up(db) {
+      const { scheduledActions } = collections(db);
+      // The Scheduled list: upcoming soonest first, recent newest first; an entry's own.
+      await scheduledActions.createIndex({ projectId: 1, status: 1, at: 1 });
+      await scheduledActions.createIndex({ projectId: 1, finishedAt: -1 });
+      await scheduledActions.createIndex({ projectId: 1, entryId: 1, status: 1 });
+    },
+  },
 ];
 
 // Not safe to run from two processes at once; the stack runs a single app container.

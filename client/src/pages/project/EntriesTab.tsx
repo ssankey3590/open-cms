@@ -1,5 +1,5 @@
 import { useState, type SubmitEvent } from 'react';
-import { Link as RouterLink, useNavigate } from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
 import { ENTRY_LIST_MAX, ENTRY_PAGE_SIZES, STAGE_LABELS, WORKFLOW_STAGES, type EntryPageSize, type Locale, type WorkflowStage } from '@opencms/shared';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
@@ -24,15 +24,35 @@ import { useApi } from '../../utils/useApi';
 import { useDebounced } from '../../utils/useDebounced';
 import { STAGE_COLOR } from '../entries/stages';
 import { ExportEntriesDialog, type EntryFilters, type ExportSelection } from './ExportEntriesDialog';
+import { ScheduledView } from './ScheduledView';
+import { TrashView } from './TrashView';
 
 type Picked = Map<string, { uid: string; title: string }>;   // entry id → its content type
 
-export function EntriesTab({ projectId, access, locales, defaultLocale }: {
+type EntriesTabProps = {
   projectId: string;
   access: ProjectAccess;
   locales: Locale[];
   defaultLocale: string;
-}) {
+};
+
+// The entries list, the Trash (?view=trash) or scheduled publishing (?view=scheduled), in the
+// URL so a reload or the back button keeps it.
+export function EntriesTab(props: EntriesTabProps) {
+  const [params, setParams] = useSearchParams();
+  const show = (view: 'trash' | 'scheduled' | null) => setParams(p => {
+    const next = new URLSearchParams(p);
+    if (view) next.set('view', view);
+    else next.delete('view');
+    return next;
+  });
+  const view = params.get('view');
+  if (view === 'trash') return <TrashView projectId={props.projectId} onBack={() => show(null)} />;
+  if (view === 'scheduled') return <ScheduledView projectId={props.projectId} onBack={() => show(null)} />;
+  return <EntriesList {...props} onOpen={show} />;
+}
+
+function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: EntriesTabProps & { onOpen: (view: 'trash' | 'scheduled') => void }) {
   const contentTypes = useApi<SchemaSummary[]>(`/projects/${projectId}/content-types`);
   const [contentType, setContentType] = useState('');
   const [stage, setStage] = useState<WorkflowStage | ''>('');
@@ -88,7 +108,16 @@ export function EntriesTab({ projectId, access, locales, defaultLocale }: {
   const filters: EntryFilters = { ...(stage && { stage }), ...(mine && { mine }), ...(q && { q }) };
 
   return (
-    <Card title="Entries" actions={canCreate && <Button variant="contained" onClick={() => setCreating(true)}>New entry</Button>}>
+    <Card
+      title="Entries"
+      actions={
+        <Stack direction="row" spacing={1}>
+          <Button variant="outlined" onClick={() => onOpen('scheduled')}>Scheduled</Button>
+          <Button variant="outlined" onClick={() => onOpen('trash')}>Trash</Button>
+          {canCreate && <Button variant="contained" onClick={() => setCreating(true)}>New entry</Button>}
+        </Stack>
+      }
+    >
       <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center', mb: 2 }}>
         <TextField select label="Content type" value={contentType} onChange={e => filter(setContentType)(e.target.value)} sx={{ minWidth: 180 }}
           slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>

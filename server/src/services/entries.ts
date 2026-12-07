@@ -28,6 +28,10 @@ import { projectLocales } from './locales';
 // instead of adding a new one for every pause in typing.
 export const HISTORY_MERGE_WINDOW_MS = 10 * 60 * 1000;
 
+// Entries in the Trash are left out of everything but the Trash itself (services/trash.ts):
+// every read of live entries adds this to its filter.
+export const notTrashed = { deletedAt: { $exists: false } } as const;
+
 export const staleEntry = () =>
   new HttpError(409, 'This entry was changed by someone else. Reload to see the latest version.', { code: 'stale_version' });
 
@@ -62,14 +66,14 @@ export function referenceIds(ctx: ContentTypeContext, fields: unknown): Set<stri
 }
 
 // Each reference must point at an entry of this project, of a content type the field
-// allows. (An id from another project isn't found here, so it's refused too.) A draft keeps
-// links to entries deleted since, when the entry already had them (`kept`: its saved links),
+// allows. (An id from another project isn't found here, so it's refused too; nor is an entry in
+// the Trash.) A draft keeps links to entries deleted since, when the entry already had them (`kept`: its saved links),
 // so one deleted entry doesn't stop every save; review and publishing (`full`) refuse them.
 export async function checkReferences(repos: ProjectRepos, ctx: ContentTypeContext, fields: Record<string, unknown>, opts: { kept?: ReadonlySet<string>; full?: boolean } = {}) {
   const refs = collectReferences(ctx.resolved, fields);
   if (refs.length === 0) return;
   const found = await repos.entries.find(
-    { _id: { $in: [...new Set(refs.map(r => r.id))].map(id => new ObjectId(id)) } },
+    { _id: { $in: [...new Set(refs.map(r => r.id))].map(id => new ObjectId(id)) }, ...notTrashed },
     { projection: { contentTypeUid: 1 } },
   ).toArray();
   const types = new Map(found.map(e => [e._id.toHexString(), e.contentTypeUid]));
@@ -90,7 +94,7 @@ export async function checkReferences(repos: ProjectRepos, ctx: ContentTypeConte
 export async function referencedEntries(repos: ProjectRepos, ctx: ContentTypeContext, fields: Record<string, unknown>) {
   const ids = [...new Set(collectReferences(ctx.resolved, fields).map(r => r.id))];
   if (ids.length === 0) return {};
-  const docs = await repos.entries.find({ _id: { $in: ids.map(id => new ObjectId(id)) } }, { projection: { title: 1, contentTypeUid: 1 } }).toArray();
+  const docs = await repos.entries.find({ _id: { $in: ids.map(id => new ObjectId(id)) }, ...notTrashed }, { projection: { title: 1, contentTypeUid: 1 } }).toArray();
   return Object.fromEntries(docs.map(d => [d._id.toHexString(), { title: d.title, contentTypeUid: d.contentTypeUid }]));
 }
 
@@ -113,7 +117,7 @@ export function entryTitle(fields: Record<string, unknown>, ctx: ContentTypeCont
 }
 
 export async function loadEntry(repos: ProjectRepos, id: ObjectId): Promise<EntryDoc> {
-  const entry = await repos.entries.findOne({ _id: id });
+  const entry = await repos.entries.findOne({ _id: id, ...notTrashed });
   if (!entry) throw notFound('Entry not found');
   return entry;
 }
@@ -160,7 +164,7 @@ export async function userNames(ids: ObjectId[]): Promise<Map<string, string>> {
   return new Map(users.map(u => [u._id.toHexString(), u.name]));
 }
 
-const person = (id: ObjectId, names: Map<string, string>) => ({ id: id.toHexString(), name: names.get(id.toHexString()) ?? null });
+export const person = (id: ObjectId, names: Map<string, string>) => ({ id: id.toHexString(), name: names.get(id.toHexString()) ?? null });
 
 // What the caller may do with an entry, by the same rules the routes enforce.
 export function entryActions(entry: EntryDoc, access: ProjectAccess, userId: ObjectId) {

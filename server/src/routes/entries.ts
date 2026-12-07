@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { ObjectId, type Filter } from 'mongodb';
 import { z } from 'zod';
-import { ENTRY_ID_PATTERN, ENTRY_LIST_MAX, ENTRY_SPREADSHEET_LIMITS, SPREADSHEET_TYPES, UID_PATTERN, WORKFLOW_STAGES, findTransition, fixedShapeOf, keepTranslated, libraryField, resolveSchema, spreadsheetColumns, stageAfterEdit, toUid, translatableFields, type WorkflowStage } from '@opencms/shared';
+import { ENTRY_ID_PATTERN, ENTRY_LIST_MAX, ENTRY_SPREADSHEET_LIMITS, SCHEDULE_ACTIONS, SPREADSHEET_TYPES, UID_PATTERN, WORKFLOW_STAGES, canRestoreEntry, findTransition, fixedShapeOf, keepTranslated, libraryField, resolveSchema, spreadsheetColumns, stageAfterEdit, toUid, translatableFields, type WorkflowStage } from '@opencms/shared';
 import { withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import type { ContentTypeDoc, EntryDoc } from '../db/schema';
@@ -18,6 +18,8 @@ import { emitEvent } from '../services/webhooks';
 import { entrySpreadsheet } from '../services/entrySpreadsheets';
 import { checkContentTypeSchema, checkFormLayout, contentTypeDto, loadContentTypeUids, loadGlobalFieldMap, snapshotContentType } from '../services/schemas';
 import { teamSectionBlocks } from '../services/sections';
+import { oneScheduledDto, scheduleAction } from '../services/scheduling';
+import { loadTrashedEntry, restoreEntry, trashEntry } from '../services/trash';
 import {
   entryActions,
   entryDto,
@@ -25,6 +27,7 @@ import {
   entryVersionSummary,
   loadContentTypeContext,
   loadEntry,
+  notTrashed,
   recordEntryVersion,
   staleEntry,
   checkReferences,
@@ -76,6 +79,7 @@ const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // The entries list's filters other than content type and ids (also used by "Export all…").
 function listFilter(req: Request, q: { stage?: WorkflowStage | undefined; mine?: 'true' | 'false' | undefined; q?: string | undefined }): Filter<EntryDoc> {
   return {
+    ...notTrashed,
     ...(q.stage && { workflowStage: q.stage }),
     ...(q.mine === 'true' && { createdBy: req.user!.id }),
     ...(q.q && { title: { $regex: escapeRegex(q.q), $options: 'i' } }),
@@ -275,7 +279,6 @@ router.put('/:entryId', canRead, async (req: Request<{ entryId: string }>, res: 
   res.json(await entryDto(next, ctx, req.access!, req.user!.id));
 });
 
-// DELETE /entries/:entryId — removes the entry and its history.
 const fixedBody = z.object({
   title: z.string().trim().min(1).max(120),
   uid: z.string().regex(UID_PATTERN, 'Use lowercase letters, numbers and underscores, starting with a letter').optional(),
@@ -347,24 +350,22 @@ router.post('/:entryId/content-type', canRead, requirePermission('content_types.
   });
 });
 
+// DELETE /entries/:entryId — moves the entry to the Trash (services/trash.ts), taking it off
+// every environment. Deleting forever is DELETE /trash/:entryId.
 router.delete('/:entryId', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
-  const repos = forProject(req.project!._id);
-  const entry = await loadEntry(repos, parseId(req.params.entryId));
+  const entry = await loadEntry(forProject(req.project!._id), parseId(req.params.entryId));
   if (!entryActions(entry, req.access!, req.user!.id).canDelete) throw forbidden('You can’t delete this entry');
-
-  // Deleting takes it off every environment too.
-  const live = await repos.published.find({ entryId: entry._id }, { projection: { environment: 1 } }).toArray();
-  await withTransaction(async session => {
-    await repos.entries.deleteOne({ _id: entry._id }, { session });
-    await repos.entryVersions.deleteMany({ entryId: entry._id }, { session });
-    await repos.published.deleteMany({ entryId: entry._id }, { session });
-    await recordAudit(audit(req, 'entry.deleted', entry), session);
-  });
-  await emitEvent(req.project!._id, 'entry.deleted', {
-    entry: { id: entry._id.toHexString(), contentType: entry.contentTypeUid, title: entry.title },
-    environments: live.map(p => p.environment),
-  });
+  await trashEntry(entry, req.user!.id);
   res.status(204).send();
+});
+
+// POST /entries/:entryId/restore — back from the Trash as a draft, with its history (not
+// published again). Whoever may delete the entry may restore it.
+router.post('/:entryId/restore', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
+  const entry = await loadTrashedEntry(forProject(req.project!._id), parseId(req.params.entryId));
+  if (!canRestoreEntry(entryPermissions(req.access!, entry.contentTypeUid), isOwn(req, entry))) throw forbidden('You can’t restore this entry');
+  const restored = await restoreEntry(entry, req.user!.id);
+  res.json(await entryDto(restored, await contextFor(req, restored.contentTypeUid), req.access!, req.user!.id));
 });
 
 const workflowBody = z.object({
@@ -504,6 +505,21 @@ router.post('/:entryId/unpublish', canRead, async (req: Request<{ entryId: strin
   if (!entryActions(entry, req.access!, req.user!.id).canUnpublish) throw forbidden('You can’t unpublish this entry');
   await unpublishEntry(req.project!._id, entry, await checkEnvironments(repos, body.environments), req.user!.id);
   res.json(await entryDto(entry, await contextFor(req, entry.contentTypeUid), req.access!, req.user!.id));
+});
+
+const scheduleBody = z.object({
+  action: z.enum(SCHEDULE_ACTIONS),
+  environment: z.string().min(1).max(100),
+  at: z.iso.datetime({ offset: true }),   // a moment; the editor sends UTC
+});
+
+// POST /entries/:entryId/schedule — publish or unpublish later (services/scheduling.ts).
+// The same rights as doing it now; the time must be in the future, within a year. 201: the action.
+router.post('/:entryId/schedule', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
+  const body = parseBody(scheduleBody, req.body);
+  const entry = await loadEntry(forProject(req.project!._id), parseId(req.params.entryId));
+  const s = await scheduleAction(entry, req.access!, req.user!.id, { action: body.action, environment: body.environment, at: new Date(body.at) });
+  res.status(201).json(await oneScheduledDto(s, req.access!, req.user!.id));
 });
 
 // GET /entries/:entryId/versions — history, newest first

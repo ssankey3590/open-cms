@@ -8,6 +8,7 @@
     "start": "node dist/index.js",
     "migrate": "tsx --conditions=source src/migrate.ts",
     "seed": "tsx --conditions=source src/seed.ts",
+    "backup": "tsx --conditions=source src/backup.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "eslint .",

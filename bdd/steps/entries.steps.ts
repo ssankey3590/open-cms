@@ -27,6 +27,7 @@ import { readSpreadsheet } from '../../server/src/services/spreadsheets';
 import { Autosaver, type SaveStatus } from '../../client/src/utils/autosaver';
 import { documentViewPage } from '../../client/src/utils/documentView';
 import { stepOfPath, stepPaths, type StepFields } from '../../client/src/utils/entrySteps';
+import { passTime } from '../support/clock';
 import { assert, expectSubset } from '../support/expect';
 import { app, type OpenCMSWorld } from '../support/world';
 
@@ -71,6 +72,82 @@ When('{string} deletes the entry {string}', async function (this: OpenCMSWorld, 
 
 Given('{string} has deleted the entry {string}', async function (this: OpenCMSWorld, actor: string, title: string) {
   await this.must(actor, 'DELETE', entryPath(this, title));
+});
+
+// ── The Trash ───────────────────────────────────────────────────────────────────────
+
+const DAY = 24 * 60 * 60 * 1000;
+type TrashItem = {
+  id: string; title: string; contentType: { title: string }; deletedBy: { name: string | null }; purgeAt: string;
+  canRestore: boolean; canDeleteForever: boolean;
+};
+
+When('{string} opens the Trash', async function (this: OpenCMSWorld, actor: string) {
+  await this.send(actor, 'GET', this.projectPath('/trash'));
+});
+
+When('{string} restores the entry {string} from the Trash', async function (this: OpenCMSWorld, actor: string, title: string) {
+  await this.send(actor, 'POST', entryPath(this, title, '/restore'));
+});
+
+When('{string} deletes the entry {string} forever', async function (this: OpenCMSWorld, actor: string, title: string) {
+  await this.send(actor, 'DELETE', this.projectPath(`/trash/${this.entryId(title)}`));
+});
+
+When('{string} empties the Trash', async function (this: OpenCMSWorld, actor: string) {
+  await this.send(actor, 'DELETE', this.projectPath('/trash'));
+});
+
+// | title | content type | deleted by | purged in |   newest first; any columns ("purged in": "30 days")
+Then('the Trash lists:', function (this: OpenCMSWorld, table: DataTable) {
+  const res = this.lastResponse();
+  assert.equal(res.status, 200, describeResponse(res));
+  const columns = table.raw()[0] ?? [];
+  const actual = (res.body.items as TrashItem[]).map(item => {
+    const days = Math.round((new Date(item.purgeAt).getTime() - Date.now()) / DAY);
+    const all: Record<string, string> = {
+      title: item.title, 'content type': item.contentType.title, 'deleted by': item.deletedBy.name ?? '',
+      'purged in': `${days} ${days === 1 ? 'day' : 'days'}`,
+    };
+    return Object.fromEntries(columns.map(c => [c, all[c]]));
+  });
+  assert.deepStrictEqual(actual, table.hashes());
+});
+
+Then('the Trash is empty', function (this: OpenCMSWorld) {
+  const res = this.lastResponse();
+  assert.equal(res.status, 200, describeResponse(res));
+  assert.deepStrictEqual(res.body.items, []);
+});
+
+// | person | restore | delete forever | empty the Trash |   (yes / no), as each sees it in the Trash
+Then('in the Trash, people may do this with {string}:', async function (this: OpenCMSWorld, title: string, table: DataTable) {
+  const id = this.entryId(title);
+  for (const row of table.hashes()) {
+    const res = await this.must(row.person!, 'GET', this.projectPath('/trash'));
+    const item = (res.body.items as TrashItem[]).find(i => i.id === id);
+    assert.ok(item, `${row.person} doesn't see "${title}" in the Trash: ${describeResponse(res)}`);
+    const word = (b: boolean) => (b ? 'yes' : 'no');
+    assert.deepStrictEqual(
+      { person: row.person, restore: word(item.canRestore), 'delete forever': word(item.canDeleteForever), 'empty the Trash': word(res.body.canEmpty) },
+      row,
+    );
+  }
+});
+
+// Not in the Trash, not openable, and its history is gone too.
+Then('the entry {string} is gone for good', async function (this: OpenCMSWorld, title: string) {
+  const id = this.entryId(title);
+  const trash = await this.must(await this.ownerOf(), 'GET', this.projectPath('/trash'));
+  assert.ok(!(trash.body.items as TrashItem[]).some(i => i.id === id), `"${title}" is still in the Trash`);
+  const { entries, entryVersions } = collections();
+  assert.equal(await entries.countDocuments({ _id: new ObjectId(id) }), 0, `"${title}" is still stored`);
+  assert.equal(await entryVersions.countDocuments({ entryId: new ObjectId(id) }), 0, `"${title}"'s history is still stored`);
+});
+
+// Time passes (support/clock.ts): the Trash's purges and every queued job come that much nearer.
+When('{int} day(s) go(es) by', async function (this: OpenCMSWorld, days: number) {
+  await passTime(days * DAY);
 });
 
 // | field | error |   the field's path, as the form highlights it ("contacts.1.email")
@@ -308,7 +385,7 @@ Given('{int} minutes go by before the next save', async function (this: OpenCMSW
   }
 });
 
-const CHANGE: Record<string, string> = { created: 'created', updated: 'saved', workflow: 'stage changed', restored: 'restored', moved: 'field moved' };
+const CHANGE: Record<string, string> = { created: 'created', updated: 'saved', workflow: 'stage changed', restored: 'restored', moved: 'field moved', restored_from_trash: 'restored from Trash' };
 
 // | version | change | title | by | stage | restored from | comment |   newest first; any columns
 // (change: created, saved, stage changed, restored).

@@ -174,13 +174,14 @@ describe('who may do what', () => {
     expect(res.status).toBe(404);
   });
 
-  it('deletes an entry with its history', async () => {
+  it('moves a deleted entry to the Trash, keeping its history', async () => {
     const { as } = await setup();
     const { id } = await createEntry(as.contributor);
 
     expect((await as.contributor.del(`/entries/${id}`)).status).toBe(204);
     expect((await as.contributor.get(`/entries/${id}`)).status).toBe(404);
-    expect(await collections().entryVersions.countDocuments({})).toBe(0);
+    expect(await collections().entryVersions.countDocuments({})).toBe(1);
+    expect((await as.contributor.get('/trash')).body.items).toEqual([expect.objectContaining({ id })]);
   });
 });
 
@@ -294,9 +295,10 @@ describe('content types with entries', () => {
 
     const res = await as.owner.del('/content-types/brief');
     expect(res.status).toBe(409);
-    expect(res.body.details).toEqual({ code: 'has_entries', entryCount: 1 });
+    expect(res.body.details).toEqual({ code: 'has_entries', entryCount: 1, trashedCount: 0 });
 
     await as.contributor.del(`/entries/${id}`).expect(204);
+    await as.owner.del(`/trash/${id}`).expect(204);
     expect((await as.owner.del('/content-types/brief')).status).toBe(204);
   });
 

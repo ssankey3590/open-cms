@@ -196,10 +196,13 @@ export function browserHelpers(page: Page, baseUrl: string) {
       return menu;
     },
 
-    // Picks Export PDF, Export Word or Export Markdown in the entry's Export menu.
+    // Picks Export PDF, Export Word or Export Markdown in the entry's Export menu, then waits
+    // for the menu to finish fading out: until it's gone its backdrop takes every click, so
+    // a click right after a quick export (History) would do nothing.
     exportAs: async (item: 'Export PDF' | 'Export Word' | 'Export Markdown') => {
       const menu = await helpers.openExportMenu();
       await (await find(menu, xpath(`.//*[@role="menuitem"][starts-with(normalize-space(), "${item}")]`), `menu item "${item}"`)).click();
+      await page.waitForSelector('#export-menu', { hidden: true });
     },
 
     // Signing out is a request; the app shows the login page once it's done. Without
@@ -209,12 +212,12 @@ export function browserHelpers(page: Page, baseUrl: string) {
       await page.waitForFunction(() => location.pathname === '/login');
     },
 
-    // Calls the API from the page, with the signed-in user's cookie.
+    // Calls the API from the page, with the signed-in user's cookie (null for a 204).
     api: <T = unknown>(path: string, method = 'GET', body?: unknown) =>
       page.evaluate(async (p, m, b) => {
         const res = await fetch(`/api${p}`, { method: m, headers: b ? { 'Content-Type': 'application/json' } : {}, body: b ? JSON.stringify(b) : undefined });
         if (!res.ok) throw new Error(`${m} ${p}: ${res.status} ${await res.text()}`);
-        return res.json();
+        return res.status === 204 ? null : res.json();
       }, path, method, body) as Promise<T>,
 
     // Runs `start` (a click that makes the browser save a file) and returns the file

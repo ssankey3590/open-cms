@@ -63,10 +63,24 @@ Feature: Webhooks
     Then the receiver has received 0 requests
     When "Olive Owner" sends DELETE "/api/projects/{project}/entries/{entry:Mug}"
     And the job worker runs
+    Then the receiver has received 0 requests
+    When "Olive Owner" sends DELETE "/api/projects/{project}/trash/{entry:Mug}"
+    And the job worker runs
     Then the receiver has received 1 request
     And the receiver's last request is the event "entry.deleted" with:
       """
       { "data": { "entry": { "id": "{entry:Mug}", "title": "Mug" } } }
+      """
+
+  Scenario: Moving a published entry to the Trash sends an unpublished event per environment
+    Given "Olive Owner" has added a webhook "Website rebuild" for "entry.unpublished"
+    And the entry "Mug" has been published to "production"
+    When "Olive Owner" deletes the entry "Mug"
+    And the job worker runs
+    Then the receiver has received 1 request
+    And the receiver's last request is the event "entry.unpublished" with:
+      """
+      { "data": { "environment": "production", "entry": { "id": "{entry:Mug}", "title": "Mug" } } }
       """
 
   Scenario: Workflow changes are sent too

@@ -20,10 +20,11 @@ export function registerJob(type: string, handler: Handler) {
   handlers.set(type, handler);
 }
 
-export async function enqueueJob(type: string, payload: Record<string, unknown>, session?: ClientSession, maxAttempts = 3): Promise<ObjectId> {
+// `runAt`: not before then (default now).
+export async function enqueueJob(type: string, payload: Record<string, unknown>, session?: ClientSession, maxAttempts = 3, runAt?: Date): Promise<ObjectId> {
   const now = new Date();
   const res = await collections().jobs.insertOne(
-    { type, payload, status: 'queued', attempts: 0, maxAttempts, runAt: now, createdAt: now, updatedAt: now } as JobDoc,
+    { type, payload, status: 'queued', attempts: 0, maxAttempts, runAt: runAt ?? now, createdAt: now, updatedAt: now } as JobDoc,
     { session },
   );
   wake?.();

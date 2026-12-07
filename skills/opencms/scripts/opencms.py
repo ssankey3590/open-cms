@@ -37,6 +37,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +83,17 @@ def load_config() -> dict:
     except (OSError, ValueError):
         return {}
 
+
+
+def utc_time(value: str) -> str:
+    """An ISO 8601 time as UTC ("...Z"); without a zone it's this computer's local time."""
+    try:
+        when = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        raise OpenCMSError(400, f"Not a time: {value!r}; give an ISO 8601 time such as 2026-12-24T09:00 or 2026-12-24T15:00Z")
+    if when.tzinfo is None:
+        when = when.astimezone()
+    return when.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 class OpenCMS:
     """A client for one OpenCMS, acting as the token's owner."""
@@ -871,12 +883,36 @@ class OpenCMS:
         values = {**cur["fields"], **fields} if merge else fields
         return self.put(f"/projects/{pid}/entries/{eid}", {"fields": values, "version": cur["version"]})
 
-    def delete_entry(self, pid: str, eid: str) -> dict:
-        """Deletes an entry, with its history, and takes it off every environment (entries.delete.own / .any). Links to it
-        then show as missing. Ask the user first: it can't be undone."""
-        entry = self.entry(pid, eid)
-        self.delete(f"/projects/{pid}/entries/{eid}")
-        return {"deleted": eid, "title": entry["title"]}
+    def delete_entry(self, pid: str, eid: str, forever: bool = False) -> dict:
+        """Moves an entry to the Trash (entries.delete.own / .any): it leaves every environment at once and links to it show
+        as missing, but it can be restored for 30 days (restore_from_trash). forever=True then deletes it for good, with its
+        history (entries.delete.any; also for an entry already in the Trash). Ask the user first: forever can't be undone."""
+        try:
+            title = self.entry(pid, eid)["title"]
+            self.delete(f"/projects/{pid}/entries/{eid}")
+        except OpenCMSError as e:
+            trashed = next((t for t in self.trash(pid)["items"] if t["id"] == eid), None) if forever and e.status == 404 else None
+            if trashed is None:
+                raise
+            title = trashed["title"]
+        if not forever:
+            return {"trashed": eid, "title": title}
+        self.delete(f"/projects/{pid}/trash/{eid}")
+        return {"deleted": eid, "title": title}
+
+    def trash(self, pid: str) -> dict:
+        """The project's Trash, newest first: {total, retentionDays, canEmpty, items: [{id, title, contentType, deletedBy,
+        deletedAt, purgeAt, canRestore, canDeleteForever}]}. Entries are deleted for good at purgeAt."""
+        return self.get(f"/projects/{pid}/trash")
+
+    def restore_from_trash(self, pid: str, eid: str) -> dict:
+        """Brings an entry back from the Trash as a draft, with its history (not published again). Needs the right to
+        delete it."""
+        return self.post(f"/projects/{pid}/entries/{eid}/restore")
+
+    def empty_trash(self, pid: str) -> dict:
+        """Deletes everything in the Trash forever (entries.delete.any): {deleted}. Ask the user first: it can't be undone."""
+        return self.delete(f"/projects/{pid}/trash")
 
     def entry_history(self, pid: str, eid: str) -> list:
         """[{version, reason, workflowStage, createdBy, createdAt, ...}], newest first: the entry's saved versions (saves by
@@ -930,6 +966,24 @@ class OpenCMS:
 
     def unpublish(self, pid: str, eid: str, environments: list[str]) -> dict:
         return self.post(f"/projects/{pid}/entries/{eid}/unpublish", {"environments": environments})
+
+    def schedule(self, pid: str, eid: str, action: str, environments: list[str], at: str) -> list:
+        """Publish (action publish) or unpublish (unpublish) the entry later, at `at`: an ISO 8601 time, in UTC with Z or an
+        offset, or without one meaning this computer's local time ("2026-12-24T09:00"). In the future, within a year; the
+        same rights as doing it now. One scheduled action per environment: [{id, action, environment, at, status, entry,
+        scheduledBy, canCancel}]. When the time comes it publishes the entry as saved then, as you; if it can't (incomplete
+        entry, rights gone, environment deleted), nothing is published and the action is failed with an `error`."""
+        when = utc_time(at)
+        return [self.post(f"/projects/{pid}/entries/{eid}/schedule", {"action": action, "environment": env, "at": when}) for env in environments]
+
+    def scheduled(self, pid: str, eid: str | None = None) -> dict:
+        """Scheduled publishing in the project (or for one entry): {upcoming: soonest first, recent: done, failed (with
+        `error`, the reason) or cancelled, newest first}."""
+        return self.get(f"/projects/{pid}/scheduled", **({"entry": eid} if eid else {}))
+
+    def cancel_scheduled(self, pid: str, scheduled_id: str) -> dict:
+        """Cancels a scheduled action that hasn't run (yours, or anyone's if you may publish or unpublish any entry)."""
+        return self.delete(f"/projects/{pid}/scheduled/{scheduled_id}")
 
     # ── Assets ────────────────────────────────────────────────────────────────
 
@@ -1788,7 +1842,11 @@ def main(argv: list[str] | None = None) -> int:
         (("fields",), {"help": "JSON, @file or -"}), (("--replace",), {"action": "store_true"}))
     cmd("translate-entry", "save a translation's field values", pid, (("entry",), {}), (("locale",), {}), (("fields",), {"help": "JSON, @file or -"}))
     cmd("remove-translation", "remove an entry's translation into one language", pid, (("entry",), {}), (("locale",), {}))
-    cmd("delete-entry", "delete an entry (and take it off every environment); can't be undone", pid, (("entry",), {}))
+    cmd("delete-entry", "move an entry to the Trash (it leaves every environment; restorable for 30 days)", pid, (("entry",), {}),
+        (("--forever",), {"action": "store_true", "help": "delete it for good, with its history (can't be undone)"}))
+    cmd("trash", "the project's Trash: deleted entries, when each is purged", pid)
+    cmd("restore-entry", "bring an entry back from the Trash, as a draft", pid, (("entry",), {}))
+    cmd("empty-trash", "delete everything in the Trash forever (can't be undone)", pid)
     cmd("history", "an entry's saved versions, newest first", pid, (("entry",), {}))
     cmd("entry-version", "one saved version of an entry, with its values", pid, (("entry",), {}), (("version",), {"type": int}))
     cmd("restore", "save an earlier version's values as the entry's newest version", pid, (("entry",), {}), (("version",), {"type": int}))
@@ -1797,6 +1855,11 @@ def main(argv: list[str] | None = None) -> int:
     cmd("workflow", "move an entry: in_review, approved or draft", pid, (("entry",), {}), (("to",), {"choices": ["in_review", "approved", "draft"]}), (("--comment",), {}))
     cmd("publish", "publish the saved entry", pid, (("entry",), {}), (("--env",), {"default": "production", "help": "comma-separated environment uids"}))
     cmd("unpublish", "take an entry off environments", pid, (("entry",), {}), (("--env",), {"default": "production"}))
+    at = (("--at",), {"required": True, "help": "when: ISO 8601, e.g. 2026-12-24T09:00 (local time) or 2026-12-24T15:00Z"})
+    cmd("schedule-publish", "publish the entry later, as saved then", pid, (("entry",), {}), at, (("--env",), {"default": "production", "help": "comma-separated environment uids"}))
+    cmd("schedule-unpublish", "take the entry off environments later", pid, (("entry",), {}), at, (("--env",), {"default": "production", "help": "comma-separated environment uids"}))
+    cmd("scheduled", "scheduled publishing: upcoming and recent", pid, (("--entry",), {"help": "only this entry's"}))
+    cmd("cancel-scheduled", "cancel a scheduled publish or unpublish", pid, (("scheduled",), {"help": "scheduled action id"}))
     cmd("upload", "upload a file to the asset library", pid, (("file",), {}))
     cmd("assets", "a project's files, newest first", pid, (("--search",), {}), (("--kind",), {"choices": ["image", "document"]}),
         (("--limit",), {"type": int, "default": 48}))
@@ -1982,7 +2045,10 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "update-entry": result = g.update_entry(project(), args.entry, read_json(args.fields), merge=not args.replace)
             elif c == "translate-entry": result = g.translate_entry(project(), args.entry, args.locale, read_json(args.fields))
             elif c == "remove-translation": result = g.remove_translation(project(), args.entry, args.locale)
-            elif c == "delete-entry": result = g.delete_entry(project(), args.entry)
+            elif c == "delete-entry": result = g.delete_entry(project(), args.entry, args.forever)
+            elif c == "trash": result = g.trash(project())
+            elif c == "restore-entry": result = g.restore_from_trash(project(), args.entry)
+            elif c == "empty-trash": result = g.empty_trash(project())
             elif c == "history": result = g.entry_history(project(), args.entry)
             elif c == "entry-version": result = g.entry_version(project(), args.entry, args.version)
             elif c == "restore": result = g.restore_entry(project(), args.entry, args.version)
@@ -1994,6 +2060,10 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "workflow": result = g.move_entry(project(), args.entry, args.to, args.comment)
             elif c == "publish": result = g.publish(project(), args.entry, args.env.split(","))
             elif c == "unpublish": result = g.unpublish(project(), args.entry, args.env.split(","))
+            elif c in ("schedule-publish", "schedule-unpublish"):
+                result = g.schedule(project(), args.entry, c.removeprefix("schedule-"), args.env.split(","), args.at)
+            elif c == "scheduled": result = g.scheduled(project(), args.entry)
+            elif c == "cancel-scheduled": result = g.cancel_scheduled(project(), args.scheduled)
             elif c == "upload": result = g.upload_asset(project(), args.file)
             elif c == "templates": result = g.templates(project(), args.content_type)
             elif c == "template": result = g.template(project(), args.template)
