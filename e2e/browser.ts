@@ -196,10 +196,13 @@ export function browserHelpers(page: Page, baseUrl: string) {
       return menu;
     },
 
-    // Picks Export PDF, Export Word or Export Markdown in the entry's Export menu.
+    // Picks Export PDF, Export Word or Export Markdown in the entry's Export menu, then waits
+    // for the menu to finish fading out: until it's gone its backdrop takes every click, so
+    // a click right after a quick export (History) would do nothing.
     exportAs: async (item: 'Export PDF' | 'Export Word' | 'Export Markdown') => {
       const menu = await helpers.openExportMenu();
       await (await find(menu, xpath(`.//*[@role="menuitem"][starts-with(normalize-space(), "${item}")]`), `menu item "${item}"`)).click();
+      await page.waitForSelector('#export-menu', { hidden: true });
     },
 
     // Signing out is a request; the app shows the login page once it's done. Without
