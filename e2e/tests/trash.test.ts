@@ -42,7 +42,8 @@ const createEntry = async (title: string) =>
   (await ui.api<{ id: string }>(`/projects/${projectId}/entries`, 'POST', { contentType: 'meeting_notes', fields: { title, ...FIELDS } })).id;
 const trashTitles = async () => {
   await page.waitForSelector('table[aria-label="Entries in the Trash"]');
-  return page.$$eval('table[aria-label="Entries in the Trash"] tbody tr td:first-child', tds => tds.map(td => td.textContent));
+  // The title is the second column, after the checkbox that picks entries for bulk actions.
+  return page.$$eval('table[aria-label="Entries in the Trash"] tbody tr td:nth-child(2)', tds => tds.map(td => td.textContent));
 };
 
 async function openTrash() {

@@ -736,6 +736,82 @@ describe.skipIf(!hasPython)('Claude skills', () => {
     expect(opencms('entry', P, id)).toMatchObject({ code: 1, err: { status: 404 } });
   });
 
+  it('make a field unique, act on many entries at once, set how long records are kept and read notifications', async () => {
+    const P = 'Tool Project';
+    const projects = opencms('projects').out as { id: string; name: string }[];
+    const toolId = projects.find(p => p.name === P)!.id;
+    const demoId = projects.find(p => p.name === 'Demo Project')!.id;
+    const mcp = (...calls: [string, object][]) => {
+      const messages = [
+        { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+        ...calls.map(([name, args], n) => ({ jsonrpc: '2.0', id: n + 2, method: 'tools/call', params: { name, arguments: args } })),
+      ];
+      const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+      return r.stdout.trim().split('\n').map(l => JSON.parse(l)).slice(1).map(reply => JSON.parse(reply.result.content[0].text));
+    };
+
+    // Unique fields: opencms.py unique-field and opencms_unique_field.
+    expect(opencms('create-content-type', P, JSON.stringify({ title: 'Product', titleField: 'title', schema: [
+      { uid: 'title', displayName: 'Title', type: 'text', required: true }, { uid: 'code', displayName: 'Code', type: 'text' }] })).out).toMatchObject({ uid: 'product' });
+    const unique = opencms('unique-field', P, 'product', 'code');
+    expect(unique.code, unique.stderr).toBe(0);
+    const blue = opencms('create-entry', P, 'product', JSON.stringify({ title: 'Blue mug', code: 'MUG-1' })).out.id as string;
+    expect(opencms('create-entry', P, 'product', JSON.stringify({ title: 'Red mug', code: ' mug-1' })).err)
+      .toMatchObject({ status: 400, details: { code: 'invalid_entry', errors: { code: 'Already used by "Blue mug"' } } });
+    expect(opencms('unique-field', P, 'product', 'code', '--off').code).toBe(0);
+    const red = opencms('create-entry', P, 'product', JSON.stringify({ title: 'Red mug', code: 'mug-1' })).out.id as string;
+    expect(opencms('unique-field', P, 'product', 'code')).toMatchObject({ code: 1, err: { status: 409, details: { code: 'duplicate_values' } } });
+    mcp(['opencms_unique_field', { project: P, content_type: 'product', field: 'title' }]);
+    const schema = opencms('api', 'GET', `/projects/${toolId}/content-types/product`).out.schema as { uid: string; unique?: boolean }[];
+    expect(schema).toMatchObject([{ uid: 'title', unique: true }, { uid: 'code' }]);
+    expect(schema[1]!.unique).toBeUndefined();
+
+    // Bulk actions: opencms.py bulk and opencms_bulk.
+    expect(opencms('bulk', P, 'submit', '--content-type', 'product').out).toMatchObject({ summary: '2 submitted for review' });
+    expect(opencms('bulk', P, 'return-to-draft', '--ids', `${blue},${red}`).out).toMatchObject({ summary: '2 returned to draft' });
+    const bulk = mcp(
+      ['opencms_bulk', { project: P, action: 'trash', content_type: 'product' }],
+      ['opencms_bulk', { project: P, action: 'delete_forever', entry_ids: [blue, red] }],
+    );
+    expect(bulk[0]).toMatchObject({ summary: '2 moved to the Trash' });
+    expect(bulk[1]).toMatchObject({ summary: '2 deleted forever', results: [{ title: 'Blue mug', ok: true }, { title: 'Red mug', ok: true }] });
+    expect(opencms('delete-content-type', P, 'product').out).toEqual({ deleted: 'product' });
+
+    // Data retention: opencms.py retention / set-retention and opencms_retention.
+    const before = opencms('retention').out.settings as Record<string, number | null>;
+    expect(before).toHaveProperty('jobs');
+    expect(opencms('set-retention', '--jobs', '14', '--exports', '30').out).toMatchObject({ settings: { jobs: 14, exports: 30 } });
+    expect(opencms('set-retention', '--jobs', '0')).toMatchObject({ code: 1, err: { status: 400 } });
+    expect(mcp(['opencms_retention', { action: 'set', settings: { jobs: before.jobs, exports: before.exports } }])[0])
+      .toMatchObject({ settings: { jobs: before.jobs, exports: before.exports } });
+    expect(mcp(['opencms_retention', {}])[0].settings).toEqual(before);
+
+    // Notifications: Demo User submits an entry of the Demo Project, which its owner may approve.
+    opencms('read-notifications', '--all');
+    await ui.logout();
+    await ui.login('user@opencms.dev');
+    const entry = await ui.api<{ id: string; version: number }>(`/projects/${demoId}/entries`, 'POST', {
+      contentType: 'meeting_notes', fields: { title: 'Skills check', date: '2026-12-04', summary: 'For Claude to see.' },
+    });
+    await ui.api(`/projects/${demoId}/entries/${entry.id}/workflow`, 'POST', { to: 'in_review', version: entry.version });
+    await ui.logout();
+    await ui.login('admin@opencms.dev');
+
+    const unread = opencms('notifications', '--unread');
+    expect(unread.code, unread.stderr).toBe(0);
+    expect(unread.out).toMatchObject([{ type: 'review_requested', text: 'Demo User submitted “Skills check” for review', read: false, entryId: entry.id }]);
+    expect(opencms('read-notifications', unread.out[0].id).out).toEqual({ marked: 1 });
+    expect(opencms('read-notifications')).toMatchObject({ code: 1, err: { status: 400 } });
+    const notes = mcp(['opencms_notifications', {}], ['opencms_notifications', { action: 'read', all: true }]);
+    expect(notes[0][0]).toMatchObject({ text: 'Demo User submitted “Skills check” for review', read: true });
+    expect(notes[1]).toEqual({ marked: 0 });
+    expect(opencms('notifications', '--unread').out).toEqual([]);
+
+    // Leave the Demo Project as it was for the other test files.
+    opencms('api', 'DELETE', `/projects/${demoId}/entries/${entry.id}`);
+    opencms('api', 'DELETE', `/projects/${demoId}/trash/${entry.id}`);
+  });
+
   it('manage the project’s files and templates', async () => {
     // In the project made by the steps above.
     const P = 'Tool Project';
