@@ -12,6 +12,8 @@ Select a field in the builder to see its settings:
 - **Multiple values** (or **Multiple items** for groups): a list instead of a single value.
 - **Translatable (can differ per language)**: the field gets a value per language. Only top-level
   fields can be translatable; to translate fields inside a group, make the group translatable.
+- **Unique (no two entries may share a value)** (single-line text and numbers at the top level of
+  a content type): see [Unique fields](07-unique-fields.md).
 - **Show as a table in Word and PDF documents** (groups and global fields): people still fill it in
   as a form, but the generated document shows it as a table. A group with multiple items (such as
   a revision history) gets a row for each item and a column for each field; a single group (such as

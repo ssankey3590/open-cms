@@ -165,6 +165,13 @@ TOOLS: list[dict] = [
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "schema": S("a content type's uid, global:<uid> or section:<uid>"),
                      "field": S("the field's uid path (contacts.note; through blocks, pages.quote.text)"),
                      "markdown": {"type": "boolean", "description": "default true"}}, "required": ["project", "schema", "field"]}},
+    {"name": "opencms_unique_field",
+     "description": "Make a top-level single-line text or number field of a content type unique (unique false: values may repeat again): no "
+                    "two entries may then share a value (text compared without case or surrounding spaces; empty values and entries in the "
+                    "Trash don't count). Refused while entries share a value (duplicate_values lists them: change those first), and for "
+                    "lists, translatable or Markdown text.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "field": S("the field's uid"),
+                     "unique": {"type": "boolean", "description": "default true"}}, "required": ["project", "content_type", "field"]}},
     {"name": "opencms_print_as_table",
      "description": "Show a group field as a table in generated Word and PDF documents, or (table false) as headings and values again; the entry "
                     "form doesn't change. A list of groups prints a row per item and a column per field; a single group, its fields' names and values.",
@@ -743,6 +750,8 @@ def call_tool(name: str, a: dict):
                             bool(a.get("acknowledge_breaking_changes")))
     if name == "opencms_markdown_field":
         return g.markdown_field(pid(), a["schema"], a["field"], a.get("markdown", True) is not False)
+    if name == "opencms_unique_field":
+        return g.unique_field(pid(), a["content_type"], a["field"], a.get("unique", True) is not False)
     if name == "opencms_print_as_table":
         return g.print_as_table(pid(), a["content_type"], a["field"], a.get("table", True) is not False)
     if name == "opencms_list_entries":

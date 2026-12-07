@@ -4,6 +4,7 @@ export * from './fields';
 export * from './textPattern';
 export * from './entries';
 export * from './schemaDiff';
+export * from './uniqueFields';
 export * from './fieldMoves';
 export * from './formLayout';
 export * from './sections';

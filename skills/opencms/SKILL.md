@@ -78,6 +78,7 @@ python3 scripts/opencms.py import-diagram "Demo Project" <entry id> body ./flow.
 python3 scripts/opencms.py export-diagram "Demo Project" <entry id> process_flow --out ./   # diagram field → .drawio
 python3 scripts/opencms.py print-as-table "Demo Project" sdp revision_history   # a group list → a table in Word / PDF
 python3 scripts/opencms.py markdown-field "Demo Project" sdp summary   # text holds Markdown: previewed, printed formatted (--off)
+python3 scripts/opencms.py unique-field "Demo Project" product sku    # no two entries may share a value (--off)
 python3 scripts/opencms.py move-field "Demo Project" sdp phase --into details   # entries' values move with it
 python3 scripts/opencms.py copy-field "Demo Project" sdp contacts --to press_release --after title   # a field (and all in it) into another schema
 python3 scripts/opencms.py sections "Demo Team"                                  # page types of flexible documents

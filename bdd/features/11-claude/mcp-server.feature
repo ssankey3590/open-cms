@@ -47,6 +47,7 @@ Feature: Claude Desktop's connector
       | opencms_list_entries    |
       | opencms_copy_field      |
       | opencms_markdown_field  |
+      | opencms_unique_field    |
       | opencms_import_table    |
       | opencms_export_table    |
       | opencms_export_entries  |
@@ -213,6 +214,26 @@ Feature: Claude Desktop's connector
       { "project": "Harbor Site", "schema": "press_release", "field": "title" }
       """
     Then the tool call fails saying "The title field can’t be Markdown"
+
+  Scenario: Making a field unique with a tool
+    When Claude Desktop calls the tool "opencms_unique_field" with:
+      """
+      { "project": "Harbor Site", "content_type": "press_release", "field": "title" }
+      """
+    Then the tool call succeeds
+    When "Olive Owner" sends GET "/api/projects/{project}/content-types/press_release"
+    Then the response contains:
+      """
+      { "schema": [{ "uid": "title", "unique": true }, { "uid": "contacts" }] }
+      """
+    When Claude Desktop calls the tool "opencms_unique_field" with:
+      """
+      { "project": "Harbor Site", "content_type": "press_release", "field": "contacts" }
+      """
+    Then the tool call fails with:
+      """
+      { "error": "\"contacts\" isn't a top-level single-line text or number field of content type \"press_release\"", "status": 400 }
+      """
 
   Scenario: Making a global field and changing it with tools
     When Claude Desktop calls the tool "opencms_global_fields" with:

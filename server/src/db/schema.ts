@@ -138,6 +138,11 @@ export interface EntryDoc {
   // TRASH_RETENTION_DAYS later unless restored.
   deletedAt?: Date;
   deletedBy?: ObjectId;
+  // What its unique fields' values reserve ("<uid>:<normalized>", shared/uniqueFields.ts), under
+  // a unique index; absent when there are none (an empty list would clash in the index). In
+  // the Trash they move to trashedUniqueKeys, so they're free until it's restored.
+  uniqueKeys?: string[];
+  trashedUniqueKeys?: string[];
 }
 
 // History. Autosaves by the same person in quick succession are merged into one

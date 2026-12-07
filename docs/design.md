@@ -282,6 +282,26 @@ their metadata.
 `buildEntryValidator(schema)` compiles a Zod schema from `FieldDef[]`. It lives in
 `packages/shared`, so the client form and the server API enforce exactly the same rules.
 
+**Unique fields.** A top-level single-line text or number field of a content type can be `unique`
+(not a list, translatable or Markdown; never in groups, blocks, global fields or sections). No two
+live entries of the content type may then hold the same value. Each entry stores the keys its values
+reserve, `uniqueKeys: ["<uid>:<normalized value>"]` (`uniqueKey` in `shared/uniqueFields.ts`: text
+trimmed, NFC and lower-cased; numbers in one form; empty values reserve nothing), under a unique
+index `{ projectId, contentTypeUid, uniqueKeys }` that only covers entries having keys (an empty
+list would clash in a multikey index). The index is what makes it safe under concurrent saves: the
+server checks first for a readable error (`400 invalid_entry`, the field's error `Already used by
+"<title>"`, drafts included so autosave shows it) and turns the index's duplicate key error from a
+race into the same refusal (`services/uniqueValues.ts`).
+
+- **The Trash** moves the keys to `trashedUniqueKeys`, so a trashed entry frees its values; restoring
+  moves them back, refused with `409 unique_conflict` (naming the field and the entry holding the
+  value) if one was taken meanwhile.
+- **Content type saves** that change the unique fields (made unique or not, renamed, retyped,
+  removed) or move fields recompute every entry's keys in the save's transaction, the Trash's into
+  `trashedUniqueKeys`. Making a field unique while live entries share a value is refused with
+  `409 duplicate_values` listing them; it can't be acknowledged away.
+- Delivery, GraphQL and the generated types don't change: uniqueness is a rule for saves only.
+
 ---
 
 ## 5. Forms and the builder

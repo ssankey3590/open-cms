@@ -529,6 +529,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
                 isTitleField={isTitlePath(selected)}
                 isBlockType={selectedIsBlockType}
                 isTopLevel={selected.length === 1 && !isSection}
+                canBeUnique={isContentType && selected.length === 1}
                 librarySections={isContentType && selected.length === 1 ? librarySections : null}
                 issues={issuesByField.get(pathKey(selected)) ?? []}
                 globalFields={globalFields}

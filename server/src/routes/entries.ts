@@ -20,6 +20,7 @@ import { checkContentTypeSchema, checkFormLayout, contentTypeDto, loadContentTyp
 import { teamSectionBlocks } from '../services/sections';
 import { oneScheduledDto, scheduleAction } from '../services/scheduling';
 import { loadTrashedEntry, restoreEntry, trashEntry } from '../services/trash';
+import { savingUniqueKeys, setUniqueKeys, uniqueKeysOf } from '../services/uniqueValues';
 import {
   entryActions,
   entryDto,
@@ -139,6 +140,7 @@ router.post('/', requirePermission('entries.create'), async (req: Request, res: 
   await checkReferences(repos, ctx, fields);
   await attachDiagrams(repos, ctx.resolved, fields);
   const assetIds = await checkAssets(repos, ctx, fields);
+  const uniqueKeys = uniqueKeysOf(ctx, fields);
 
   const now = new Date();
   const entry: EntryDoc = {
@@ -149,6 +151,7 @@ router.post('/', requirePermission('entries.create'), async (req: Request, res: 
     title: entryTitle(fields, ctx),
     fields,
     assetIds,
+    ...(uniqueKeys.length && { uniqueKeys }),
     version: 1,
     workflowStage: 'draft',
     createdBy: req.user!.id,
@@ -157,11 +160,11 @@ router.post('/', requirePermission('entries.create'), async (req: Request, res: 
     updatedAt: now,
   };
 
-  await withTransaction(async session => {
+  await savingUniqueKeys(repos, ctx, uniqueKeys, entry._id, () => withTransaction(async session => {
     await repos.entries.insertOne(entry, { session });   // forProject sets projectId itself
     await recordEntryVersion(repos, entry, 'created', req.user!.id, session);
     await recordAudit(audit(req, 'entry.created', entry), session);
-  });
+  }));
 
   res.status(201).json(await entryDto(entry, ctx, req.access!, req.user!.id));
 });
@@ -244,6 +247,7 @@ router.put('/:entryId', canRead, async (req: Request<{ entryId: string }>, res: 
   await checkAssets(repos, ctx, parsed);
   const fields = withHiddenFields(current.fields, parsed, ctx);
   const assetIds = assetIdsOf(ctx, fields, current.translations);
+  const uniqueKeys = uniqueKeysOf(ctx, fields);
   const next: EntryDoc = {
     ...current,
     fields,
@@ -255,12 +259,15 @@ router.put('/:entryId', canRead, async (req: Request<{ entryId: string }>, res: 
     updatedBy: req.user!.id,
     updatedAt: new Date(),
   };
+  if (uniqueKeys.length) next.uniqueKeys = uniqueKeys;
+  else delete next.uniqueKeys;
 
-  await withTransaction(async session => {
+  await savingUniqueKeys(repos, ctx, uniqueKeys, current._id, () => withTransaction(async session => {
     const { title, contentTypeVersion, workflowStage, updatedBy, updatedAt } = next;
+    const keys = setUniqueKeys(uniqueKeys);
     const result = await repos.entries.updateOne(
       { _id: current._id, version: body.version },
-      { $set: { fields, assetIds, title, contentTypeVersion, workflowStage, updatedBy, updatedAt }, $inc: { version: 1 } },
+      { $set: { fields, assetIds, title, contentTypeVersion, workflowStage, updatedBy, updatedAt, ...keys.$set }, ...(keys.$unset && { $unset: keys.$unset }), $inc: { version: 1 } },
       { session },
     );
     if (result.matchedCount === 0) throw staleEntry();
@@ -274,7 +281,7 @@ router.put('/:entryId', canRead, async (req: Request<{ entryId: string }>, res: 
     if (workflowStage !== current.workflowStage) {
       await recordAudit(audit(req, 'entry.workflow_changed', next, { from: current.workflowStage, to: workflowStage, byEdit: true }), session);
     }
-  });
+  }));
 
   res.json(await entryDto(next, ctx, req.access!, req.user!.id));
 });
@@ -322,8 +329,10 @@ router.post('/:entryId/content-type', canRead, requirePermission('content_types.
     const translations = Object.fromEntries(Object.entries(source.translations ?? {})
       .map(([locale, t]) => [locale, Object.fromEntries(Object.entries(t).filter(([k]) => fixed.has(k)))])
       .filter(([, t]) => Object.keys(t as object).length > 0));
+    const uniqueKeys = uniqueKeysOf(ctx, fields);   // a new content type: nothing to clash with
     entry = {
       _id: new ObjectId(), projectId: req.project!._id, contentTypeUid: uid, contentTypeVersion: 1, title: entryTitle(fields, ctx), fields,
+      ...(uniqueKeys.length && { uniqueKeys }),
       ...(Object.keys(translations).length && { translations }), assetIds: assetIdsOf(ctx, fields, translations),
       version: 1, workflowStage: 'draft', createdBy: req.user!.id, updatedBy: req.user!.id, createdAt: now, updatedAt: now,
     };

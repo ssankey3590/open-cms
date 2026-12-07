@@ -199,6 +199,31 @@ Feature: Claude's command line
     When Claude runs `opencms.py markdown-field "Harbor Site" press_release contacts.email`
     Then the command fails with status 400 and code "invalid_schema"
 
+  Scenario: Making a field unique, and not unique again
+    When Claude runs `opencms.py unique-field "Harbor Site" press_release title`
+    Then the command succeeds
+    When "Olive Owner" sends GET "/api/projects/{project}/content-types/press_release"
+    Then the response contains:
+      """
+      { "schema": [{ "uid": "title", "unique": true }, { "uid": "summary" }, { "uid": "contacts" }] }
+      """
+    When Claude runs `opencms.py unique-field "Harbor Site" press_release title --off`
+    Then the command succeeds
+    When "Olive Owner" sends GET "/api/projects/{project}/content-types/press_release"
+    Then the response's "schema.0" has no "unique"
+
+  Scenario: Only a top-level text or number field can be unique, and only while no entries share its value
+    When Claude runs `opencms.py unique-field "Harbor Site" press_release contacts`
+    Then the command fails with status 400
+    And the command's error contains:
+      """
+      { "error": "\"contacts\" isn't a top-level single-line text or number field of content type \"press_release\"" }
+      """
+    Given "Olive Owner" has created a "Press release" entry titled "Launch"
+    And "Olive Owner" has created a "Press release" entry titled "launch"
+    When Claude runs `opencms.py unique-field "Harbor Site" press_release title`
+    Then the command fails with status 409 and code "duplicate_values"
+
   Scenario: Reading a spreadsheet into a table field, and exporting it again
     Given the project has a content type "Budget plan" with fields:
       | uid    | name   | type  | required |

@@ -852,6 +852,22 @@ class OpenCMS:
         return {"kind": "content-type", "name": f'content type "{uid}"', "doc": doc, "schema": doc["schema"], "key": "schema",
                 "save": lambda changes, ack: self.update_content_type(pid, uid, changes, ack)}
 
+    def unique_field(self, pid: str, content_type: str, field: str, unique: bool = True) -> dict:
+        """Makes a top-level single-line text or number field of a content type unique (unique=False: not any more): no two
+        entries may then hold the same value (text compared without case or surrounding spaces; empty values don't count;
+        entries in the Trash don't hold theirs). Refused while entries share a value (409, duplicate_values, listing them:
+        change those first), and for lists, translatable or Markdown text (400, invalid_schema)."""
+        cur = self.content_type(pid, content_type)
+        schema = copy.deepcopy(cur["schema"])
+        f = next((x for x in schema if x.get("uid") == field), None)
+        if f is None or f.get("type") not in ("text", "number"):
+            raise OpenCMSError(400, f'"{field}" isn\'t a top-level single-line text or number field of content type "{content_type}"')
+        if unique:
+            f["unique"] = True
+        else:
+            f.pop("unique", None)
+        return self.update_content_type(pid, content_type, {"schema": schema})
+
     def print_as_table(self, pid: str, content_type: str, field: str, table: bool = True) -> dict:
         """Shows a group field (uid, or group.uid inside a group) as a table in generated Word and PDF
         documents (table=False: as headings and values again). The entry form doesn't change."""
@@ -1603,14 +1619,17 @@ def unique_uid(base: str, taken: list[str]) -> str:
 def pasted_field(siblings: list, field: dict, nested: bool, kind: str, into_blocks: bool) -> dict:
     """The copy of `field` that goes among `siblings`, as the client's pasteField makes it: a block type in a blocks
     field (no required, multiple, printAs), a group elsewhere (no titleField), translatable only at the top level of a
-    content type or global field; a taken uid gets a new one, a taken name " (copy)"."""
+    content type or global field, unique only at a content type's top level; a taken uid gets a new one, a taken name
+    " (copy)"."""
     f = copy.deepcopy(field)
-    kept = {k: f.pop(k) for k in ("titleField", "required", "multiple", "printAs", "localized") if k in f}
+    kept = {k: f.pop(k) for k in ("titleField", "required", "multiple", "printAs", "localized", "unique") if k in f}
     for k in (("titleField",) if into_blocks else ("required", "multiple", "printAs")):
         if k in kept:
             f[k] = kept[k]
     if "localized" in kept and not into_blocks and not nested and kind != "section":
         f["localized"] = kept["localized"]
+    if "unique" in kept and not nested and kind == "content-type":
+        f["unique"] = kept["unique"]
     taken = [x.get("uid") for x in siblings]
     name_taken = any(x.get("displayName") == f.get("displayName") for x in siblings)
     if f["uid"] in taken or name_taken:
@@ -1720,6 +1739,9 @@ def main(argv: list[str] | None = None) -> int:
         (("schema",), {"help": "a content type's uid, global:<uid> or section:<uid>"}),
         (("field",), {"help": "its uid path, e.g. summary or contacts.note"}),
         (("--off",), {"action": "store_true", "help": "back to plain text"}))
+    cmd("unique-field", "make a top-level text or number field unique: no two entries may share a value", pid,
+        (("content_type",), {}), (("field",), {"help": "the field's uid"}),
+        (("--off",), {"action": "store_true", "help": "values may repeat again"}))
     cmd("print-as-table", "show a group field as a table in Word and PDF documents (the form stays the same)", pid,
         (("content_type",), {}), (("field",), {"help": "the group's uid (group.uid inside a group)"}),
         (("--off",), {"action": "store_true", "help": "back to headings and values"}))
@@ -1948,6 +1970,7 @@ def main(argv: list[str] | None = None) -> int:
                 to_pid = g.find_project(args.to_project)["id"] if args.to_project else None
                 result = g.copy_field(project(), args.source, args.field, args.to, to_pid, args.into, args.after, args.acknowledge)
             elif c == "markdown-field": result = g.markdown_field(project(), args.schema, args.field, not args.off)
+            elif c == "unique-field": result = g.unique_field(project(), args.content_type, args.field, not args.off)
             elif c == "print-as-table": result = g.print_as_table(project(), args.content_type, args.field, not args.off)
             elif c == "global-fields": result = g.global_fields(project())
             elif c == "create-global-field": result = g.create_global_field(project(), read_json(args.definition))

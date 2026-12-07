@@ -11,3 +11,4 @@ Fields are the pieces of a content type. Each has a **display name** (the label 
   limits
 - [Tables](05-tables.md): rows and columns, typed in or imported from a spreadsheet
 - [Diagrams](06-diagrams.md): flowcharts and other diagrams, drawn in draw.io or imported
+- [Unique fields](07-unique-fields.md): values no two entries may share, such as product codes

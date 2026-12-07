@@ -177,6 +177,18 @@ const MIGRATIONS: Migration[] = [
       await scheduledActions.createIndex({ projectId: 1, entryId: 1, status: 1 });
     },
   },
+  {
+    id: '016-unique-fields',
+    async up(db) {
+      const { entries } = collections(db);
+      // Unique fields (shared/uniqueFields.ts): no two live entries of a content type reserve the
+      // same key. Only entries with keys are indexed: an empty list would clash with every other.
+      await entries.createIndex(
+        { projectId: 1, contentTypeUid: 1, uniqueKeys: 1 },
+        { unique: true, partialFilterExpression: { uniqueKeys: { $exists: true } }, name: 'unique_fields' },
+      );
+    },
+  },
 ];
 
 // Not safe to run from two processes at once; the stack runs a single app container.

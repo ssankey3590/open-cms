@@ -12,7 +12,8 @@ import type { EntryDoc } from '../db/schema';
 import { notFound } from '../http/errors';
 import { entryPermissions, type ProjectAccess } from './access';
 import { recordAudit, target } from './audit';
-import { notTrashed, recordEntryVersion, staleEntry, userNames } from './entries';
+import { loadContentTypeContext, notTrashed, recordEntryVersion, staleEntry, userNames } from './entries';
+import { restoringUniqueKeys } from './uniqueValues';
 import { enqueueJob, registerJob } from './jobs';
 import { cancelForEntry } from './scheduling';
 import { emitEvent } from './webhooks';
@@ -56,9 +57,13 @@ export async function trashEntry(entry: EntryDoc, actorId: ObjectId) {
   await withTransaction(async session => {
     const live = await repos.published.find({ entryId: entry._id }, { projection: { environment: 1 }, session }).toArray();
     environments = live.map(p => p.environment);
+    // Its unique values are free while it's in the Trash (services/uniqueValues.ts).
     const result = await repos.entries.updateOne(
       { _id: entry._id, ...notTrashed },
-      { $set: { deletedAt, deletedBy: actorId }, $inc: { version: 1 } },
+      [
+        { $set: { deletedAt, deletedBy: actorId, version: { $add: ['$version', 1] }, trashedUniqueKeys: '$uniqueKeys' } },
+        { $unset: 'uniqueKeys' },
+      ],
       { session },
     );
     if (result.matchedCount === 0) throw notFound('Entry not found');
@@ -80,17 +85,24 @@ export async function restoreEntry(entry: EntryDoc, actorId: ObjectId): Promise<
   const next: EntryDoc = { ...entry, workflowStage: 'draft', version: entry.version + 1, updatedBy: actorId, updatedAt: new Date() };
   delete next.deletedAt;
   delete next.deletedBy;
-  await withTransaction(async session => {
+  delete next.trashedUniqueKeys;
+  if (entry.trashedUniqueKeys) next.uniqueKeys = entry.trashedUniqueKeys;
+  const schema = (await loadContentTypeContext(repos, entry.contentTypeUid))?.resolved ?? [];
+  // Its unique values come back with it, unless another entry took one meanwhile (409).
+  await restoringUniqueKeys(repos, entry, schema, () => withTransaction(async session => {
     const result = await repos.entries.updateOne(
       { _id: entry._id, version: entry.version, ...inTrash },
-      { $set: { workflowStage: 'draft', updatedBy: actorId, updatedAt: next.updatedAt }, $unset: { deletedAt: '', deletedBy: '' }, $inc: { version: 1 } },
+      [
+        { $set: { workflowStage: 'draft', updatedBy: actorId, updatedAt: next.updatedAt, version: { $add: ['$version', 1] }, uniqueKeys: '$trashedUniqueKeys' } },
+        { $unset: ['deletedAt', 'deletedBy', 'trashedUniqueKeys'] },
+      ],
       { session },
     );
     if (result.matchedCount === 0) throw staleEntry();
     await recordEntryVersion(repos, next, 'restored_from_trash', actorId, session);
     await audit(next, actorId, 'entry.restored_from_trash', { from: entry.workflowStage }, session);
     await dropPurge(entry, session);
-  });
+  }));
   return next;
 }
 

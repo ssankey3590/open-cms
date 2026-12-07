@@ -39,8 +39,11 @@ interface BaseField {
   localized?: boolean;  // translated per locale (top-level fields only; see locales.ts)
 }
 
+// `unique` (text and number fields at a content type's top level, holding one value): no two
+// entries of the content type may share a value (uniqueFields.ts).
 export interface TextField extends BaseField {
   type: 'text';
+  unique?: boolean;
   // pattern and patternMessage: only with format 'regex'. markdown: the value is Markdown
   // (inline formatting only), printed formatted (markdownText.ts); not with a format.
   options?: { minLength?: number; maxLength?: number; format?: TextFormat; pattern?: string; patternMessage?: string; markdown?: boolean };
@@ -56,6 +59,7 @@ export interface RichTextField extends BaseField {
 }
 export interface NumberField extends BaseField {
   type: 'number';
+  unique?: boolean;
   options?: { min?: number; max?: number; integer?: boolean };
 }
 export interface BooleanField extends BaseField {
@@ -193,6 +197,7 @@ export const fieldDefSchema: z.ZodMiniType<FieldDef> = z.lazy(() =>
     z.strictObject({
       ...base,
       type: z.literal('text'),
+      unique: z.optional(z.boolean()),
       options: z.optional(z.strictObject({
         minLength: z.optional(count(z.maximum(SCHEMA_LIMITS.textMaxLength))),
         maxLength: z.optional(count(z.minimum(1), z.maximum(SCHEMA_LIMITS.textMaxLength))),
@@ -214,6 +219,7 @@ export const fieldDefSchema: z.ZodMiniType<FieldDef> = z.lazy(() =>
     z.strictObject({
       ...base,
       type: z.literal('number'),
+      unique: z.optional(z.boolean()),
       options: z.optional(z.strictObject({
         min: z.optional(z.number()),   // Zod 4 numbers are finite
         max: z.optional(z.number()),
@@ -328,6 +334,15 @@ export function validateSchema(input: unknown, opts: ValidateSchemaOptions = {})
       }
       if (f.multiple && (f.type === 'text' || f.type === 'multiline') && f.options?.markdown) {
         issues.push({ path: at('multiple'), message: 'Markdown text holds one value; put it in a group with multiple items for several' });
+      }
+      if ((f.type === 'text' || f.type === 'number') && f.unique) {
+        // Entries carry one key per unique field's value (uniqueFields.ts), checked by the content type.
+        const message = path.length > 0 || opts.isSection || opts.isGlobalField ? 'Only top-level fields of a content type can be unique'
+          : f.multiple ? 'A unique field holds one value'
+          : f.localized ? 'A unique field can’t be translatable'
+          : f.type === 'text' && f.options?.markdown ? 'Markdown text can’t be unique'
+          : null;
+        if (message) issues.push({ path: at('unique'), message });
       }
       if (f.required && !f.multiple && (f.type === 'group' || f.type === 'global_field')) {
         issues.push({ path: at('required'), message: 'Only a group with multiple items can be required (at least one item)' });

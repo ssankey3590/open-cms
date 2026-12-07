@@ -194,14 +194,16 @@ export function pasteProblem(schema: FieldDef[], field: FieldDef, parentPath: Fi
 export function pasteField(schema: FieldDef[], field: FieldDef, parentPath: FieldPath, kind: SchemaKind, after?: number): { schema: FieldDef[]; path: FieldPath } {
   const intoBlocks = parentPath.length > 0 && getField(schema, parentPath)?.type === 'blocks';
   const siblings = (parentPath.length ? childrenOf(getField(schema, parentPath)) : schema) ?? [];
-  // A block type has a titleField and nothing of required, multiple, printAs or localized.
-  const { titleField, required, multiple, printAs, localized, ...rest } = structuredClone(field) as FieldDef & { titleField?: string; printAs?: string };
+  // A block type has a titleField and nothing of required, multiple, printAs or localized;
+  // only a content type's top-level fields can be unique.
+  const { titleField, required, multiple, printAs, localized, unique, ...rest } = structuredClone(field) as FieldDef & { titleField?: string; printAs?: string; unique?: boolean };
   const copy = {
     ...rest,
     ...(intoBlocks
       ? titleField !== undefined && { titleField }
       : { ...(required !== undefined && { required }), ...(multiple !== undefined && { multiple }), ...(printAs !== undefined && { printAs }) }),
     ...(localized !== undefined && !intoBlocks && !parentPath.length && kind !== 'section' && { localized }),
+    ...(unique !== undefined && !parentPath.length && kind === 'content-type' && { unique }),
   } as FieldDef;
 
   const taken = siblings.map(f => f.uid);

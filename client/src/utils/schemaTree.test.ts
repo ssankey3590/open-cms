@@ -229,6 +229,13 @@ describe('copy and paste', () => {
     expect(pasteProblem(schema, schema[0]!, [0], 'content-type')).toMatch(/only be pasted into a group/);
   });
 
+  it('keeps unique only at the top level of a content type', () => {
+    const sku: FieldDef = { uid: 'sku', displayName: 'SKU', type: 'text', unique: true };
+    expect(getField(pasteField(schema, sku, [], 'content-type').schema, [3])).toEqual(sku);
+    expect(getField(pasteField(schema, sku, [1], 'content-type').schema, [1, 1])).toEqual({ uid: 'sku', displayName: 'SKU', type: 'text' });
+    expect(pasteField([], sku, [], 'global-field').schema[0]).toEqual({ uid: 'sku', displayName: 'SKU', type: 'text' });
+  });
+
   it('keeps translatable only at the top level', () => {
     expect(getField(pasteField(schema, schema[0]!, [1], 'content-type').schema, [1, 1])).not.toHaveProperty('localized');
     expect(pasteField(schema, schema[0]!, [], 'section').schema[3]).not.toHaveProperty('localized');
