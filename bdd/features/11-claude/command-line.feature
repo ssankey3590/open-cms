@@ -524,6 +524,55 @@ Feature: Claude's command line
       """
     And the entry "Old news" is gone for good
 
+  Scenario: Doing one thing to many entries at once, picked by id or by filters
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And "Olive Owner" has created a "Press release" entry titled "Old news"
+    When Claude runs `opencms.py bulk "Harbor Site" submit --ids {entry:Harbor opens},{entry:Old news}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "summary": "2 submitted for review", "results": [{ "title": "Harbor opens", "ok": true }, { "title": "Old news", "ok": true }] }
+      """
+    And the entry "Harbor opens" has the stage "in review"
+    When Claude runs `opencms.py bulk "Harbor Site" publish --content-type press_release --stage in_review --env production,staging`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "summary": "2 published" }
+      """
+    And the entry "Old news" is live in "production, staging"
+    When Claude runs `opencms.py bulk "Harbor Site" approve --ids {entry:Harbor opens} --mine`
+    Then the command fails with status 400
+    When Claude runs `opencms.py bulk "Harbor Site" trash --content-type press_release --mine`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "summary": "2 moved to the Trash" }
+      """
+    When Claude runs `opencms.py bulk "Harbor Site" restore --content-type press_release`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "summary": "2 restored" }
+      """
+    And the entry "Old news" has the stage "draft"
+
+  Scenario: A bulk action reports the entries it skipped, and why
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And "Olive Owner" has created a "Press release" entry titled "Old news"
+    When Claude runs `opencms.py bulk "Harbor Site" return-to-draft --ids {entry:Harbor opens},{entry:Old news}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      {
+        "summary": "0 returned to draft, 2 skipped",
+        "results": [
+          { "title": "Harbor opens", "ok": false, "error": { "code": "invalid_move", "message": "An entry can't move from draft to draft" } },
+          { "title": "Old news", "ok": false, "error": { "code": "invalid_move" } }
+        ]
+      }
+      """
+
   Scenario: Deleting content types and global fields that nothing needs any more
     Given the project has a content type "Notice" with fields:
       | uid   | name  | type | required |

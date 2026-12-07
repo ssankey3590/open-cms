@@ -11,6 +11,7 @@ export * from './sections';
 export * from './workflow';
 export * from './trash';
 export * from './scheduling';
+export * from './bulk';
 export * from './headingNumbers';
 export * from './templates';
 export * from './document';

@@ -352,6 +352,21 @@ TOOLS: list[dict] = [
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
                      "to": S("the stage", enum=["in_review", "approved", "draft"]), "comment": S("optional")},
                      "required": ["project", "entry_id", "to"]}},
+    {"name": "opencms_bulk",
+     "description": "Do one thing to many entries at once (at most 100), as the app's selection toolbar does: action publish or "
+                    "unpublish (environments, default [production]; at: later, ISO 8601 as for opencms_scheduled), submit (for review), "
+                    "approve, return_to_draft, trash, or for entries in the Trash restore and delete_forever (can't be undone: only after "
+                    "the user has confirmed). Pick the entries with entry_ids, or with content_type plus optional stage and mine (entries "
+                    "you created; in the Trash, ones you deleted). Each entry is checked like doing it alone: the result's summary says "
+                    "how many were done and skipped, and results say why each skipped one was.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("what to do", enum=["publish", "unpublish", "submit", "approve", "return_to_draft", "trash", "restore", "delete_forever"]),
+                     "entry_ids": {"type": "array", "items": {"type": "string"}, "description": "the entries' ids"},
+                     "content_type": S("or: every entry of this content type (uid)"), "stage": S("with content_type", enum=["draft", "in_review", "approved"]),
+                     "mine": {"type": "boolean", "description": "with content_type: only yours"},
+                     "environments": {"type": "array", "items": {"type": "string"}, "description": "publish / unpublish: environment uids"},
+                     "at": S("publish / unpublish later, e.g. 2026-12-24T15:00Z")},
+                     "required": ["project", "action"]}},
     {"name": "opencms_publish_entry",
      "description": "Publish an entry's saved version to environments (it must pass full validation), so websites get it from the "
                     "Delivery API, or with unpublish true take it off them.",
@@ -593,6 +608,11 @@ def call_tool(name: str, a: dict):
         return g.translate_entry(pid(), a["entry_id"], a["locale"], a["fields"])
     if name == "opencms_move_entry":
         return g.move_entry(pid(), a["entry_id"], a["to"], a.get("comment"))
+    if name == "opencms_bulk":
+        if not a.get("entry_ids") and not a.get("content_type"):
+            raise OpenCMSError(400, "Give entry_ids, or content_type to pick the entries")
+        return g.bulk(pid(), a["action"], a.get("entry_ids"), a.get("content_type"), a.get("stage"), bool(a.get("mine")),
+                      a.get("environments"), a.get("at"))
     if name == "opencms_publish_entry":
         envs = a.get("environments") or ["production"]
         return (g.unpublish if a.get("unpublish") else g.publish)(pid(), a["entry_id"], envs)

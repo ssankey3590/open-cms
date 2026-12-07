@@ -249,6 +249,28 @@ nothing (`services/trash.ts`, `packages/shared/src/trash.ts`).
   `trashedCount`), since restoring one would leave it without a content type. Deleting the project
   removes the Trash with everything else. Assets have no Trash.
 
+### Bulk actions
+
+Ticking entries in the entries list (or the Trash) does one thing to all of them at once
+(`POST /entries/bulk`, `services/bulk.ts`, `packages/shared/src/bulk.ts`): publish or unpublish
+(now, or scheduled with `at`), a workflow move (`to`), trash, and for entries in the Trash restore
+and delete forever, at most `BULK_LIMIT` (100) entries a request.
+
+- **Partial success.** Each entry runs on its own, one after another, through the same service
+  and rights check as its single-entry route (`publishAs` / `unpublishAs`, `moveEntry` in
+  `services/workflow.ts`, `trashAs` / `restoreAs` / `deleteForeverAs`, `scheduleAction`), each in
+  its own transaction. So a request never half-does one entry, and an entry that can't be done
+  doesn't stop the others: the response lists every entry in order as `{ id, title, ok, error?:
+  { code, message } }`, with the same reasons a single action gives (`forbidden`,
+  `invalid_entry` with the fields, `invalid_move`, `not_published`, `unique_conflict`, `not_found`).
+- **The same side effects.** Audit records and webhooks stay per entry; the audit records carry
+  `details.bulk: true`. Bulk actions take each entry's current version, so there's no stale check.
+- What's wrong with the request as a whole (no environments or stage, an unknown environment, a
+  time in the past) is a 400 before any entry is touched (`bulkActionProblem`, `checkEnvironments`,
+  `scheduleTimeProblem`).
+- The results dialog sums it up with `bulkSummary` ("12 published, 2 skipped") and lists each
+  skipped entry with its reason.
+
 ### Localization
 
 A project has locales and a fixed default locale. Top-level fields flagged "Translatable" are

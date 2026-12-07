@@ -6,9 +6,10 @@ import { ObjectId } from 'mongodb';
 import { withTransaction } from '../db/mongo';
 import { forProject, type ProjectRepos } from '../db/projectScope';
 import type { EntryDoc, PublishedEntryDoc } from '../db/schema';
-import { badRequest } from '../http/errors';
+import { HttpError, badRequest, forbidden } from '../http/errors';
+import type { ProjectAccess } from './access';
 import { recordAudit, target } from './audit';
-import { checkReferences, loadContentTypeContext, validateFields } from './entries';
+import { checkReferences, entryActions, loadContentTypeContext, staleEntry, validateFields } from './entries';
 import { emitEvent } from './webhooks';
 
 // The shape of a published entry, in the Delivery API and in webhook payloads.
@@ -32,8 +33,29 @@ export async function checkEnvironments(repos: ProjectRepos, uids: string[]): Pr
   return unique;
 }
 
-// `scheduled`: done by a scheduled action (services/scheduling.ts), which the audit record says.
-type PublishOptions = { scheduled?: boolean };
+// `scheduled`: done by a scheduled action (services/scheduling.ts); `bulk`: one of a bulk
+// action (services/bulk.ts). The audit record says which.
+type PublishOptions = { scheduled?: boolean; bulk?: boolean };
+const how = (opts: PublishOptions) => ({ ...(opts.scheduled && { scheduled: true }), ...(opts.bulk && { bulk: true }) });
+
+// POST /entries/:id/publish, and each entry of a bulk publish: the caller's rights, then the
+// version they saw (bulk actions take the current one). `environments` already checked.
+export async function publishAs(entry: EntryDoc, access: ProjectAccess, userId: ObjectId, environments: string[], opts: { version?: number; bulk?: boolean } = {}) {
+  if (!entryActions(entry, access, userId).canPublish) throw forbidden('You can’t publish this entry');
+  if (opts.version !== undefined && entry.version !== opts.version) throw staleEntry();
+  await publishEntry(entry.projectId, entry, environments, userId, { bulk: opts.bulk });
+}
+
+// POST /entries/:id/unpublish, and each entry of a bulk unpublish. `strict` (bulk): 409
+// not_published when it isn't live in any of them, rather than doing nothing.
+export async function unpublishAs(entry: EntryDoc, access: ProjectAccess, userId: ObjectId, environments: string[], opts: { bulk?: boolean; strict?: boolean } = {}) {
+  if (!entryActions(entry, access, userId).canUnpublish) throw forbidden('You can’t unpublish this entry');
+  const removed = await unpublishEntry(entry.projectId, entry, environments, userId, { bulk: opts.bulk });
+  if (opts.strict && removed.length === 0) {
+    throw new HttpError(409, `It isn’t live in ${environments.join(' or ')}`, { code: 'not_published' });
+  }
+  return removed;
+}
 
 export async function publishEntry(projectId: ObjectId, entry: EntryDoc, environments: string[], actorId: ObjectId, opts: PublishOptions = {}) {
   const repos = forProject(projectId);
@@ -60,7 +82,7 @@ export async function publishEntry(projectId: ObjectId, entry: EntryDoc, environ
     }
     await recordAudit({
       projectId, actorId, action: 'entry.published', target: target('entry', entry._id),
-      details: { title: entry.title, contentType: entry.contentTypeUid, version: entry.version, environments, ...(opts.scheduled && { scheduled: true }) },
+      details: { title: entry.title, contentType: entry.contentTypeUid, version: entry.version, environments, ...how(opts) },
     }, session);
   });
   for (const copy of copies) await emitEvent(projectId, 'entry.published', { entry: deliveryEntry(copy) }, copy.environment);
@@ -75,7 +97,7 @@ export async function unpublishEntry(projectId: ObjectId, entry: EntryDoc, envir
     await repos.published.deleteMany({ entryId: entry._id, environment: { $in: live.map(p => p.environment) } }, { session });
     await recordAudit({
       projectId, actorId, action: 'entry.unpublished', target: target('entry', entry._id),
-      details: { title: entry.title, contentType: entry.contentTypeUid, environments: live.map(p => p.environment), ...(opts.scheduled && { scheduled: true }) },
+      details: { title: entry.title, contentType: entry.contentTypeUid, environments: live.map(p => p.environment), ...how(opts) },
     }, session);
   });
   for (const p of live) {

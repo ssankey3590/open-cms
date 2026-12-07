@@ -95,6 +95,30 @@ def utc_time(value: str) -> str:
         when = when.astimezone()
     return when.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
+# Bulk actions: the command's name → the API's action and, for the workflow, the stage. Kept
+# alike with BULK_ACTIONS / bulkVerb / bulkSummary in packages/shared/src/bulk.ts.
+BULK_LIMIT = 100
+BULK_ACTIONS = {
+    "publish": ("publish", None), "unpublish": ("unpublish", None), "submit": ("workflow", "in_review"),
+    "approve": ("workflow", "approved"), "return-to-draft": ("workflow", "draft"), "trash": ("trash", None),
+    "restore": ("restore", None), "delete-forever": ("delete_forever", None),
+}
+STAGE_VERBS = {"in_review": "submitted for review", "approved": "approved", "draft": "returned to draft"}
+
+
+def bulk_verb(action: str, to: str | None = None, scheduled: bool = False) -> str:
+    if action in ("publish", "unpublish"):
+        return f"scheduled to {action}" if scheduled else f"{action}ed"
+    return STAGE_VERBS[to or "draft"] if action == "workflow" else {
+        "trash": "moved to the Trash", "restore": "restored", "delete_forever": "deleted forever"}[action]
+
+
+def bulk_summary(results: list, verb: str) -> str:
+    done = sum(1 for r in results if r["ok"])
+    skipped = len(results) - done
+    return f"{done} {verb}, {skipped} skipped" if skipped else f"{done} {verb}"
+
+
 class OpenCMS:
     """A client for one OpenCMS, acting as the token's owner."""
 
@@ -1001,6 +1025,50 @@ class OpenCMS:
         """Cancels a scheduled action that hasn't run (yours, or anyone's if you may publish or unpublish any entry)."""
         return self.delete(f"/projects/{pid}/scheduled/{scheduled_id}")
 
+    def bulk(self, pid: str, action: str, ids: list[str] | None = None, content_type: str | None = None, stage: str | None = None,
+             mine: bool = False, environments: list[str] | None = None, at: str | None = None) -> dict:
+        """Does one thing to many entries at once (at most 100), as the app's selection toolbar does: action publish,
+        unpublish (environments, default production; at: later, as for schedule), submit, approve, return-to-draft, trash,
+        or, for entries in the Trash, restore and delete-forever (can't be undone: ask the user first). Pick the entries by
+        id, or with filters: content_type, plus stage and mine (entries you created; in the Trash, ones you deleted). Each
+        entry is checked like doing it alone, so the ones that can't be done are skipped with the reason:
+        {summary: "2 published, 1 skipped", results: [{id, title, ok, error?: {code, message}}]}."""
+        name = action.replace("_", "-")
+        if name not in BULK_ACTIONS:
+            raise OpenCMSError(400, f"Unknown bulk action {action!r}: one of {', '.join(BULK_ACTIONS)}")
+        api_action, to = BULK_ACTIONS[name]
+        if ids and (content_type or stage or mine):
+            raise OpenCMSError(400, "Pick the entries either by id or with filters (content type, stage, mine), not both")
+        if not ids:
+            if not content_type:
+                raise OpenCMSError(400, "Give the entries' ids, or a content type to pick them")
+            ids = self._bulk_pick(pid, api_action in ("restore", "delete_forever"), content_type, stage, mine)
+            if not ids:
+                return {"summary": "No entries match", "results": []}
+        body: dict = {"action": api_action, "entryIds": list(ids)}
+        if to:
+            body["to"] = to
+        if api_action in ("publish", "unpublish"):
+            body["environments"] = environments or ["production"]
+        if at:
+            body["at"] = utc_time(at)
+        results = self.post(f"/projects/{pid}/entries/bulk", body)["results"]
+        return {"summary": bulk_summary(results, bulk_verb(api_action, to, bool(at))), "results": results}
+
+    def _bulk_pick(self, pid: str, in_trash: bool, content_type: str, stage: str | None, mine: bool) -> list[str]:
+        if in_trash:
+            me = self.me()["id"] if mine else None
+            items = [t for t in self.trash(pid)["items"] if t["contentType"]["uid"] == content_type
+                     and (not stage or t["workflowStage"] == stage) and (not me or t["deletedBy"]["id"] == me)]
+        else:
+            listed = self.get(f"/projects/{pid}/entries", contentType=content_type, stage=stage, mine="true" if mine else None, limit=BULK_LIMIT + 1)
+            items = listed["items"]
+            if listed["total"] > BULK_LIMIT:
+                raise OpenCMSError(400, f"{listed['total']} entries match: at most {BULK_LIMIT} at a time. Narrow the filters, or give their ids")
+        if len(items) > BULK_LIMIT:
+            raise OpenCMSError(400, f"{len(items)} entries match: at most {BULK_LIMIT} at a time. Narrow the filters, or give their ids")
+        return [t["id"] for t in items]
+
     # ── Assets ────────────────────────────────────────────────────────────────
 
     def upload_asset(self, pid: str, file: str | Path) -> dict:
@@ -1882,6 +1950,13 @@ def main(argv: list[str] | None = None) -> int:
     cmd("schedule-unpublish", "take the entry off environments later", pid, (("entry",), {}), at, (("--env",), {"default": "production", "help": "comma-separated environment uids"}))
     cmd("scheduled", "scheduled publishing: upcoming and recent", pid, (("--entry",), {"help": "only this entry's"}))
     cmd("cancel-scheduled", "cancel a scheduled publish or unpublish", pid, (("scheduled",), {"help": "scheduled action id"}))
+    cmd("bulk", "do one thing to many entries at once (at most 100); skipped ones say why", pid,
+        (("action",), {"choices": list(BULK_ACTIONS)}),
+        (("--ids",), {"help": "comma-separated entry ids"}), (("--content-type",), {"help": "or pick every entry of this content type..."}),
+        (("--stage",), {"choices": ["draft", "in_review", "approved"], "help": "...in this stage"}),
+        (("--mine",), {"action": "store_true", "help": "...that you created (in the Trash: that you deleted)"}),
+        (("--env",), {"default": "production", "help": "publish / unpublish: comma-separated environment uids"}),
+        (("--at",), {"help": "publish / unpublish later: ISO 8601, e.g. 2026-12-24T09:00 (local time)"}))
     cmd("upload", "upload a file to the asset library", pid, (("file",), {}))
     cmd("assets", "a project's files, newest first", pid, (("--search",), {}), (("--kind",), {"choices": ["image", "document"]}),
         (("--limit",), {"type": int, "default": 48}))
@@ -2087,6 +2162,9 @@ def main(argv: list[str] | None = None) -> int:
                 result = g.schedule(project(), args.entry, c.removeprefix("schedule-"), args.env.split(","), args.at)
             elif c == "scheduled": result = g.scheduled(project(), args.entry)
             elif c == "cancel-scheduled": result = g.cancel_scheduled(project(), args.scheduled)
+            elif c == "bulk":
+                result = g.bulk(project(), args.action, args.ids.split(",") if args.ids else None, args.content_type, args.stage,
+                                args.mine, args.env.split(","), args.at)
             elif c == "upload": result = g.upload_asset(project(), args.file)
             elif c == "templates": result = g.templates(project(), args.content_type)
             elif c == "template": result = g.template(project(), args.template)

@@ -1,11 +1,12 @@
 import { useState, type SubmitEvent } from 'react';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
-import { ENTRY_LIST_MAX, ENTRY_PAGE_SIZES, STAGE_LABELS, WORKFLOW_STAGES, type EntryPageSize, type Locale, type WorkflowStage } from '@opencms/shared';
+import { BULK_LIMIT, ENTRY_LIST_MAX, ENTRY_PAGE_SIZES, STAGE_LABELS, WORKFLOW_STAGES, type EntryPageSize, type Locale, type Permission, type WorkflowStage } from '@opencms/shared';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
 import Link from '@mui/material/Link';
+import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -23,11 +24,23 @@ import { api, errorMessage } from '../../utils/api';
 import { useApi } from '../../utils/useApi';
 import { useDebounced } from '../../utils/useDebounced';
 import { STAGE_COLOR } from '../entries/stages';
+import { BulkActionDialog, type BulkChoice } from './BulkActionDialog';
 import { ExportEntriesDialog, type EntryFilters, type ExportSelection } from './ExportEntriesDialog';
 import { ScheduledView } from './ScheduledView';
 import { TrashView } from './TrashView';
 
 type Picked = Map<string, { uid: string; title: string }>;   // entry id → its content type
+
+// The selection toolbar's actions, each shown when the role may do it to some entries (the
+// server checks every entry).
+const BULK_MENU: { choice: BulkChoice; label: string; needs: Permission[] }[] = [
+  { choice: 'publish', label: 'Publish…', needs: ['entries.publish.own', 'entries.publish.any'] },
+  { choice: 'unpublish', label: 'Unpublish…', needs: ['entries.unpublish.own', 'entries.unpublish.any'] },
+  { choice: 'submit', label: 'Submit for review…', needs: ['entries.submit_review'] },
+  { choice: 'approve', label: 'Approve…', needs: ['entries.approve'] },
+  { choice: 'return_to_draft', label: 'Return to draft…', needs: ['entries.approve', 'entries.update.own', 'entries.update.any'] },
+  { choice: 'trash', label: 'Move to the Trash…', needs: ['entries.delete.own', 'entries.delete.any'] },
+];
 
 type EntriesTabProps = {
   projectId: string;
@@ -64,6 +77,9 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
   // Entries ticked for export: kept across pages and filters until cleared.
   const [picked, setPicked] = useState<Picked>(new Map());
   const [exporting, setExporting] = useState<ExportSelection | null>(null);
+  const [bulkMenu, setBulkMenu] = useState<HTMLElement | null>(null);
+  const [bulk, setBulk] = useState<BulkChoice | null>(null);
+  const bulkChoices = BULK_MENU.filter(m => m.needs.some(p => access.permissions.includes(p)));
   // Rows per page, kept with the account.
   const { user, savePreferences } = useAuth();
   const [pageSize, setPageSize] = useState<EntryPageSize>(user?.preferences.entryPageSize ?? 25);
@@ -157,6 +173,11 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
           action={(
             <Stack direction="row" spacing={1}>
               <Button color="inherit" size="small" onClick={() => setPicked(new Map())}>Clear selection</Button>
+              {bulkChoices.length > 0 && (
+                <Button variant="outlined" size="small" disabled={picked.size > BULK_LIMIT} aria-haspopup="menu" onClick={e => setBulkMenu(e.currentTarget)}>
+                  Actions
+                </Button>
+              )}
               <Button
                 variant="contained"
                 size="small"
@@ -170,7 +191,22 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
         >
           {picked.size} selected
           {pickedTypes.length > 1 && ` from ${pickedTypes.length} content types: entries are exported to a spreadsheet one content type at a time.`}
+          {picked.size > BULK_LIMIT && ` Actions take at most ${BULK_LIMIT} entries at a time.`}
         </Alert>
+      )}
+      <Menu anchorEl={bulkMenu} open={!!bulkMenu} onClose={() => setBulkMenu(null)}>
+        {bulkChoices.map(m => (
+          <MenuItem key={m.choice} onClick={() => { setBulkMenu(null); setBulk(m.choice); }}>{m.label}</MenuItem>
+        ))}
+      </Menu>
+      {bulk && (
+        <BulkActionDialog
+          projectId={projectId}
+          choice={bulk}
+          entryIds={[...picked.keys()]}
+          onClose={() => setBulk(null)}
+          onDone={() => { setPicked(new Map()); entries.reload(); }}
+        />
       )}
 
       {total > 0 && (

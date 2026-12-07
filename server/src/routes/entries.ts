@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { ObjectId, type Filter } from 'mongodb';
 import { z } from 'zod';
-import { ENTRY_ID_PATTERN, ENTRY_LIST_MAX, ENTRY_SPREADSHEET_LIMITS, SCHEDULE_ACTIONS, SPREADSHEET_TYPES, UID_PATTERN, WORKFLOW_STAGES, canRestoreEntry, findTransition, fixedShapeOf, keepTranslated, libraryField, resolveSchema, spreadsheetColumns, stageAfterEdit, toUid, translatableFields, type WorkflowStage } from '@opencms/shared';
+import { BULK_ACTIONS, BULK_LIMIT, ENTRY_ID_PATTERN, ENTRY_LIST_MAX, ENTRY_SPREADSHEET_LIMITS, SCHEDULE_ACTIONS, SPREADSHEET_TYPES, UID_PATTERN, WORKFLOW_STAGES, bulkActionProblem, fixedShapeOf, keepTranslated, libraryField, resolveSchema, spreadsheetColumns, stageAfterEdit, toUid, translatableFields, type WorkflowStage } from '@opencms/shared';
 import { withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import type { ContentTypeDoc, EntryDoc } from '../db/schema';
@@ -10,17 +10,18 @@ import { parseBody, parseId } from '../http/validate';
 import { requirePermission } from '../middleware/access';
 import { entryPermissions } from '../services/access';
 import { recordAudit, target } from '../services/audit';
-import { checkEnvironments, publishEntry, publishedStatus, unpublishEntry } from '../services/publishing';
+import { runBulk } from '../services/bulk';
+import { checkEnvironments, publishAs, publishedStatus, unpublishAs } from '../services/publishing';
 import { assetIdsOf, checkAssets } from '../services/assets';
 import { attachDiagrams } from '../services/diagrams';
 import { projectLocales, requireLocale } from '../services/locales';
-import { emitEvent } from '../services/webhooks';
 import { entrySpreadsheet } from '../services/entrySpreadsheets';
 import { checkContentTypeSchema, checkFormLayout, contentTypeDto, loadContentTypeUids, loadGlobalFieldMap, snapshotContentType } from '../services/schemas';
 import { teamSectionBlocks } from '../services/sections';
 import { oneScheduledDto, scheduleAction } from '../services/scheduling';
-import { loadTrashedEntry, restoreEntry, trashEntry } from '../services/trash';
+import { loadTrashedEntry, restoreAs, trashAs } from '../services/trash';
 import { savingUniqueKeys, setUniqueKeys, uniqueKeysOf } from '../services/uniqueValues';
+import { moveEntry } from '../services/workflow';
 import {
   entryActions,
   entryDto,
@@ -51,8 +52,6 @@ async function contextFor(req: Request, uid: string): Promise<ContentTypeContext
   if (!ctx) throw notFound('Content type not found');
   return ctx;
 }
-
-const isOwn = (req: Request, entry: EntryDoc) => entry.createdBy.equals(req.user!.id);
 
 function audit(req: Request, action: string, entry: EntryDoc, details: Record<string, unknown> = {}) {
   return {
@@ -214,6 +213,32 @@ router.post('/spreadsheet', canRead, async (req: Request, res: Response) => {
   }).send(file.data);
 });
 
+const bulkBody = z.object({
+  action: z.enum(BULK_ACTIONS),
+  entryIds: z.array(z.string().regex(ENTRY_ID_PATTERN)).min(1).max(BULK_LIMIT),
+  environments: z.array(z.string().min(1).max(100)).max(20).optional(),
+  at: z.iso.datetime({ offset: true }).optional(),   // publish / unpublish later
+  to: z.enum(WORKFLOW_STAGES).optional(),            // workflow: the stage
+}).strict();
+
+// POST /entries/bulk { action, entryIds, environments?, at?, to? } — does one thing to each
+// entry (services/bulk.ts): { results: [{ id, title, ok, error?: { code, message } }] }, in
+// the order given. Entries that can't be done are skipped with the reason; a request that's
+// wrong as a whole (a missing stage, an unknown environment, a past time) is a 400.
+router.post('/bulk', canRead, async (req: Request, res: Response) => {
+  const body = parseBody(bulkBody, req.body);
+  const problem = bulkActionProblem(body);
+  if (problem) throw badRequest(problem);
+  const results = await runBulk(req.project!._id, req.access!, req.user!.id, {
+    action: body.action,
+    entryIds: body.entryIds.map(id => new ObjectId(id)),
+    environments: body.environments,
+    at: body.at ? new Date(body.at) : undefined,
+    to: body.to,
+  });
+  res.json({ results });
+});
+
 // GET /entries/:entryId — the entry with its current (resolved) content type and
 // what the caller may do with it.
 router.get('/:entryId', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
@@ -363,8 +388,7 @@ router.post('/:entryId/content-type', canRead, requirePermission('content_types.
 // every environment. Deleting forever is DELETE /trash/:entryId.
 router.delete('/:entryId', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
   const entry = await loadEntry(forProject(req.project!._id), parseId(req.params.entryId));
-  if (!entryActions(entry, req.access!, req.user!.id).canDelete) throw forbidden('You can’t delete this entry');
-  await trashEntry(entry, req.user!.id);
+  await trashAs(entry, req.access!, req.user!.id);
   res.status(204).send();
 });
 
@@ -372,8 +396,7 @@ router.delete('/:entryId', canRead, async (req: Request<{ entryId: string }>, re
 // published again). Whoever may delete the entry may restore it.
 router.post('/:entryId/restore', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
   const entry = await loadTrashedEntry(forProject(req.project!._id), parseId(req.params.entryId));
-  if (!canRestoreEntry(entryPermissions(req.access!, entry.contentTypeUid), isOwn(req, entry))) throw forbidden('You can’t restore this entry');
-  const restored = await restoreEntry(entry, req.user!.id);
+  const restored = await restoreAs(entry, req.access!, req.user!.id);
   res.json(await entryDto(restored, await contextFor(req, restored.contentTypeUid), req.access!, req.user!.id));
 });
 
@@ -387,40 +410,9 @@ const workflowBody = z.object({
 // review and approving need the entry to pass full validation.
 router.post('/:entryId/workflow', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
   const body = parseBody(workflowBody, req.body);
-  const repos = forProject(req.project!._id);
-  const current = await loadEntry(repos, parseId(req.params.entryId));
-
-  const transition = findTransition(current.workflowStage, body.to);
-  if (!transition) throw badRequest(`An entry can't move from ${current.workflowStage} to ${body.to}`);
-  if (!transition.allowed(entryPermissions(req.access!, current.contentTypeUid), isOwn(req, current))) throw forbidden();
-  if (current.version !== body.version) throw staleEntry();
-
+  const current = await loadEntry(forProject(req.project!._id), parseId(req.params.entryId));
   const ctx = await contextFor(req, current.contentTypeUid);
-  if (transition.requiresValid) {
-    validateFields(ctx, current.fields, false);
-    await checkReferences(repos, ctx, current.fields, { full: true });
-  }
-
-  const next: EntryDoc = { ...current, workflowStage: body.to, version: current.version + 1, updatedBy: req.user!.id, updatedAt: new Date() };
-  const comment = body.comment || undefined;
-
-  await withTransaction(async session => {
-    const result = await repos.entries.updateOne(
-      { _id: current._id, version: body.version },
-      { $set: { workflowStage: next.workflowStage, updatedBy: next.updatedBy, updatedAt: next.updatedAt }, $inc: { version: 1 } },
-      { session },
-    );
-    if (result.matchedCount === 0) throw staleEntry();
-
-    const change = { from: current.workflowStage, to: body.to };
-    await recordEntryVersion(repos, next, 'workflow', req.user!.id, session, { transition: change, ...(comment && { comment }) });
-    await recordAudit(audit(req, 'entry.workflow_changed', next, { ...change, ...(comment && { comment }) }), session);
-  });
-  await emitEvent(req.project!._id, 'entry.workflow_changed', {
-    entry: { id: next._id.toHexString(), contentType: next.contentTypeUid, title: next.title, version: next.version },
-    from: current.workflowStage, to: body.to,
-  });
-
+  const next = await moveEntry(current, req.access!, req.user!.id, { to: body.to, version: body.version, comment: body.comment });
   res.json(await entryDto(next, ctx, req.access!, req.user!.id));
 });
 
@@ -496,11 +488,7 @@ router.post('/:entryId/publish', canRead, async (req: Request<{ entryId: string 
   const body = parseBody(publishBody, req.body);
   const repos = forProject(req.project!._id);
   const entry = await loadEntry(repos, parseId(req.params.entryId));
-  if (!entryActions(entry, req.access!, req.user!.id).canPublish) throw forbidden('You can’t publish this entry');
-  if (entry.version !== body.version) throw staleEntry();
-  const environments = await checkEnvironments(repos, body.environments);
-
-  await publishEntry(req.project!._id, entry, environments, req.user!.id);
+  await publishAs(entry, req.access!, req.user!.id, await checkEnvironments(repos, body.environments), { version: body.version });
   res.json(await entryDto(entry, await contextFor(req, entry.contentTypeUid), req.access!, req.user!.id));
 });
 
@@ -511,8 +499,7 @@ router.post('/:entryId/unpublish', canRead, async (req: Request<{ entryId: strin
   const body = parseBody(unpublishBody, req.body);
   const repos = forProject(req.project!._id);
   const entry = await loadEntry(repos, parseId(req.params.entryId));
-  if (!entryActions(entry, req.access!, req.user!.id).canUnpublish) throw forbidden('You can’t unpublish this entry');
-  await unpublishEntry(req.project!._id, entry, await checkEnvironments(repos, body.environments), req.user!.id);
+  await unpublishAs(entry, req.access!, req.user!.id, await checkEnvironments(repos, body.environments));
   res.json(await entryDto(entry, await contextFor(req, entry.contentTypeUid), req.access!, req.user!.id));
 });
 

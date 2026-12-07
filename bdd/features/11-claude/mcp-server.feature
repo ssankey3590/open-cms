@@ -59,6 +59,7 @@ Feature: Claude Desktop's connector
       | opencms_global_fields   |
       | opencms_translate_entry |
       | opencms_move_entry      |
+      | opencms_bulk            |
       | opencms_publish_entry   |
       | opencms_scheduled       |
       | opencms_templates       |
@@ -535,6 +536,42 @@ Feature: Claude Desktop's connector
       """
       { "filename": "harbor.png", "usedBy": [] }
       """
+
+  Scenario: Doing one thing to many entries at once with a tool
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And "Olive Owner" has created a "Press release" entry titled "Old news"
+    When Claude Desktop calls the tool "opencms_bulk" with:
+      """
+      { "project": "Harbor Site", "action": "publish", "entry_ids": ["{entry:Harbor opens}", "{entry:Old news}"], "environments": ["production"] }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "summary": "2 published", "results": [{ "title": "Harbor opens", "ok": true }, { "title": "Old news", "ok": true }] }
+      """
+    And the entry "Harbor opens" is live in "production"
+    When Claude Desktop calls the tool "opencms_bulk" with:
+      """
+      { "project": "Harbor Site", "action": "trash", "content_type": "press_release" }
+      """
+    Then the tool's result contains:
+      """
+      { "summary": "2 moved to the Trash" }
+      """
+    When Claude Desktop calls the tool "opencms_bulk" with:
+      """
+      { "project": "Harbor Site", "action": "delete_forever", "entry_ids": ["{entry:Old news}"] }
+      """
+    Then the tool's result contains:
+      """
+      { "summary": "1 deleted forever" }
+      """
+    And the entry "Old news" is gone for good
+    When Claude Desktop calls the tool "opencms_bulk" with:
+      """
+      { "project": "Harbor Site", "action": "approve" }
+      """
+    Then the tool call fails saying "Give entry_ids, or content_type to pick the entries"
 
   Scenario: Looking in the Trash, restoring and emptying it with a tool
     Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
