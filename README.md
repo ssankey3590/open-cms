@@ -373,6 +373,14 @@ container's IP.
 The nginx site must proxy every path to the app, including `/v1/` (the Delivery API), not
 only `/` and `/api/`.
 
+The app sends its own security headers (Content-Security-Policy, `X-Frame-Options`,
+`X-Content-Type-Options`, `Referrer-Policy`, `Cross-Origin-Opener-Policy`,
+`Permissions-Policy`, and HSTS when `COOKIE_SECURE` is on; see docs/design.md §2 "Security
+headers"). Don't add these in the nginx site as well: a second Content-Security-Policy is
+enforced *on top of* the app's, so a looser one changes nothing and a different one breaks
+pages (the draw.io editor and the Delivery API need their own). nginx only needs to pass them
+through, which it does by default.
+
 ### Upgrade notes
 
 - **Revocable sessions (migration `013-sessions`).** Sign-in cookies now name a session stored

@@ -30,12 +30,17 @@ export function verifyToken(token: string): { userId: string; sessionId: string 
   }
 }
 
+// Secure cookies require HTTPS; set COOKIE_SECURE=false for a plain-HTTP deployment. HSTS
+// follows the same setting (http/securityHeaders.ts).
+export function secureCookies(): boolean {
+  return process.env.COOKIE_SECURE ? process.env.COOKIE_SECURE === 'true' : process.env.NODE_ENV === 'production';
+}
+
 export function cookieOptions(): CookieOptions {
   const isProd = process.env.NODE_ENV === 'production';
   return {
     httpOnly: true,
-    // Secure cookies require HTTPS; set COOKIE_SECURE=false for a plain-HTTP deployment.
-    secure: process.env.COOKIE_SECURE ? process.env.COOKIE_SECURE === 'true' : isProd,
+    secure: secureCookies(),
     sameSite: isProd ? 'strict' : 'lax',
     maxAge: SESSION_TTL_MS,
   };

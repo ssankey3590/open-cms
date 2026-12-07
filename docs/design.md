@@ -85,6 +85,13 @@ Organization (OpenCMS, one document; kept as a model so a second org isn't a rew
 - **Counted in memory** per fixed minute, like the Delivery API's per-token limit: the stack runs one app container, and a restart only gives everyone a fresh minute. More containers would need a shared store (express-rate-limit has Redis and others).
 - Claude's tools (`opencms.py` and the MCP connector) wait the `Retry-After` seconds, at most a minute, and send a refused call once more.
 
+### Security headers
+
+- **The app sets them itself** (`http/securityHeaders.ts`, hand-rolled, no dependency) on the built client it serves and on every `/api` answer, so a deployment is safe whatever proxy sits in front: a Content-Security-Policy that loads scripts, styles, pictures, frames and API calls only from the app's own origin (`default-src 'self'`, `object-src 'none'`, `base-uri`, `form-action` and `frame-ancestors 'self'`), `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Cross-Origin-Opener-Policy: same-origin` and a `Permissions-Policy` turning off camera, microphone and geolocation.
+- **Scripts** are the bundle's files plus one inline script, `index.html`'s color-scheme script (it must run before the bundle so pages don't flash). Its sha256 is read from the built `index.html` when the app starts, so editing the script needs no change here. Styles allow `'unsafe-inline'`: Material UI writes its styles at run time, and document previews carry their own `<style>`. Pictures allow `data:` (inline icons and document previews' images) and `blob:` (files made in the browser).
+- **HSTS** (`max-age` one year, subdomains) only when cookies are secure (`secureCookies`: `COOKIE_SECURE`, on by default in production), since both mean the site is served over HTTPS.
+- **Left alone:** the Delivery API (`/v1`, open CORS for websites), signed asset and diagram files, and the draw.io editor (`/drawio`) keep their own headers; asset files served under `/api` replace the CSP with their stricter `default-src 'none'; sandbox`. The Vite dev server doesn't send these headers.
+
 ### Org-level and team-level roles (fixed)
 
 | Role | Can do |
