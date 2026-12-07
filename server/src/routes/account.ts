@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
-import { COLOR_SCHEMES, ENTRY_PAGE_SIZES, ENTRY_VIEWS, MAX_PERSONAL_TOKENS } from '@opencms/shared';
+import { COLOR_SCHEMES, ENTRY_PAGE_SIZES, ENTRY_VIEWS, MAX_PERSONAL_TOKENS, NOTIFICATION_TYPES } from '@opencms/shared';
 import { collections } from '../db/mongo';
 import type { PersonalTokenDoc } from '../db/schema';
 import { badRequest, forbidden, notFound } from '../http/errors';
@@ -21,12 +21,18 @@ const preferencesBody = z.object({
   colorScheme: z.enum(COLOR_SCHEMES).optional(),
   entryView: z.enum(ENTRY_VIEWS).optional(),
   entryPageSize: z.literal(ENTRY_PAGE_SIZES).optional(),
+  // Some kinds on or off; the others stay as they are.
+  notifications: z.object(Object.fromEntries(NOTIFICATION_TYPES.map(t => [t, z.boolean().optional()]))).strict().optional(),
 }).strict();
 
 // PATCH /api/account/preferences — changes some of your settings; returns all of them
 router.patch('/preferences', async (req: Request, res: Response) => {
   const body = parseBody(preferencesBody, req.body);
-  const set = Object.fromEntries(Object.entries(body).map(([k, v]) => [`preferences.${k}`, v]));
+  const { notifications, ...rest } = body;
+  const set = Object.fromEntries([
+    ...Object.entries(rest).map(([k, v]) => [`preferences.${k}`, v]),
+    ...Object.entries(notifications ?? {}).map(([k, v]) => [`preferences.notifications.${k}`, v]),
+  ]);
   const user = await collections().users.findOneAndUpdate(
     { _id: req.user!.id },
     { $set: { ...set, updatedAt: new Date() } },

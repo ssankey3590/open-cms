@@ -9,4 +9,4 @@ OpenCMS organizes work in **teams** and **projects**:
   document) and **entries** are the actual pieces of content, written in a form generated from the
   content type.
 
-These articles get you signed in and finding your way around.
+These articles get you signed in, finding your way around and keeping up with what needs you.

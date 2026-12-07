@@ -118,7 +118,8 @@ python3 scripts/opencms.py sign-out-user pat@example.com                   # org
 python3 scripts/opencms.py reset-password pat@example.com 'Temp0rary-Pass!'  # org admins: a temporary password they must change at next sign-in
 python3 scripts/opencms.py sessions                                        # where you're signed in; end-session <id|device>, end-other-sessions
 python3 scripts/opencms.py retention                                       # org admins: how long the daily clean-up keeps each kind of record
-python3 scripts/opencms.py set-retention --audit-log 365 --exports forever  # org admins: days or forever; --jobs, --webhook-deliveries, --scheduled-actions, --entry-history
+python3 scripts/opencms.py set-retention --audit-log 365 --exports forever  # org admins: days or forever; --jobs, --webhook-deliveries, --scheduled-actions, --entry-history, --notifications
+python3 scripts/opencms.py notifications --unread                          # your notifications (the bell), newest first; read-notifications <id…> | --all
 python3 scripts/opencms.py delete-project "Old Project"              # what deleting it would delete (nothing deleted)
 python3 scripts/opencms.py delete-project "Old Project" --confirm old-project   # deletes it and all it holds (owners)
 python3 scripts/opencms.py delete-team "Old Team"                    # what deleting it would delete (nothing deleted)

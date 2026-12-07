@@ -394,6 +394,10 @@ only `/` and `/api/`.
   before until an org admin sets a period on the **Data retention** page. The migration adds
   indexes on large collections (`audit_log`, `entry_versions`), which can take a while on a
   big database the first time the app starts.
+- **Notifications (migration `018-notifications`).** The top bar's bell lists in-app
+  notifications (entries submitted for review, approved or returned to draft, failed scheduled
+  actions, being added to a team or project). The migration adds the `notifications` indexes.
+  They're kept 90 days, a new kind on the **Data retention** page. There's no email yet.
 
 ---
 

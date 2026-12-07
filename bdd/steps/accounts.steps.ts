@@ -577,3 +577,51 @@ Then('the response says to try again within a minute', function (this: OpenCMSWo
   assert.ok(seconds > 0 && seconds <= 60, `Retry-After is "${res.headers['retry-after']}"`);
   assert.equal(res.body?.details?.retryAfter, seconds);
 });
+
+// ── Notifications ───────────────────────────────────────────────────────────────────
+
+interface NotificationItem { id: string; text: string; read: boolean }
+
+async function notificationsOf(world: OpenCMSWorld, name: string, query = ''): Promise<NotificationItem[]> {
+  return (await world.must(name, 'GET', `/api/notifications${query}`)).body as NotificationItem[];
+}
+
+function assertNotifications(list: NotificationItem[], table: DataTable) {
+  assert.deepStrictEqual(
+    list.map(n => ({ notification: n.text, read: n.read ? 'yes' : 'no' })),
+    table.hashes().map(r => ({ notification: r.notification!, read: r.read! })),
+  );
+}
+
+Then('{string} has {int} unread notification(s)', async function (this: OpenCMSWorld, name: string, count: number) {
+  const res = await this.must(name, 'GET', '/api/notifications/count');
+  assert.deepStrictEqual(res.body, { unread: count });
+});
+
+Then('{string} has no notifications', async function (this: OpenCMSWorld, name: string) {
+  assert.deepStrictEqual(await notificationsOf(this, name), []);
+});
+
+// | notification | read |   newest first; read: yes or no
+Then('the notifications of {string} are:', async function (this: OpenCMSWorld, name: string, table: DataTable) {
+  assertNotifications(await notificationsOf(this, name), table);
+});
+
+Then('the unread notifications of {string} are:', async function (this: OpenCMSWorld, name: string, table: DataTable) {
+  assertNotifications(await notificationsOf(this, name, '?unread=true'), table);
+});
+
+Then('the first notification of {string} says {string}', async function (this: OpenCMSWorld, name: string, text: string) {
+  const [first] = await notificationsOf(this, name);
+  assert.ok(first?.text.startsWith(text), `expected "${first?.text}" to start with "${text}"`);
+});
+
+When('{string} marks the notification {string} as read', async function (this: OpenCMSWorld, name: string, text: string) {
+  const n = (await notificationsOf(this, name)).find(n => n.text === text);
+  assert.ok(n, `no notification "${text}"`);
+  await this.must(name, 'POST', '/api/notifications/read', { ids: [n.id] });
+});
+
+When('{string} marks all notifications as read', async function (this: OpenCMSWorld, name: string) {
+  await this.must(name, 'POST', '/api/notifications/read', { all: true });
+});

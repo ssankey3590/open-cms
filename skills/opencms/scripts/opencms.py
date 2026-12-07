@@ -125,6 +125,7 @@ RETENTION_OPTIONS = (
     ("jobs", "jobs", "finished jobs"), ("webhook-deliveries", "webhookDeliveries", "webhook deliveries"),
     ("scheduled-actions", "scheduledActions", "finished scheduled actions"), ("exports", "exports", "exports and their files"),
     ("audit-log", "auditLog", "audit log"), ("entry-history", "entryHistory", "entry history (each entry keeps its latest 20 versions)"),
+    ("notifications", "notifications", "notifications"),
 )
 
 
@@ -478,7 +479,7 @@ class OpenCMS:
 
     def retention(self) -> dict:
         """How long the daily clean-up keeps each kind of record (org admins): {settings, defaults} map jobs (finished),
-        webhookDeliveries, scheduledActions (finished), exports (their files), auditLog and entryHistory to days, null =
+        webhookDeliveries, scheduledActions (finished), exports (their files), auditLog, entryHistory and notifications to days, null =
         forever; historyKeptVersions (each entry always keeps its latest versions); lastRun {at, removed: counts} or null."""
         return self.get("/settings/retention")
 
@@ -489,6 +490,27 @@ class OpenCMS:
         if not settings:
             raise OpenCMSError(400, "Give at least one period to change")
         return self.put("/settings/retention", settings)
+
+    # ── Your notifications ────────────────────────────────────────────────────
+
+    def notifications(self, unread: bool = False) -> list:
+        """Your newest notifications (at most 50), newest first: [{id, type (review_requested, approved, returned_to_draft,
+        schedule_failed, added_to_project, added_to_team), text, title, count (entries, more than 1 for a bulk action), read,
+        createdAt, actor {id, name} or null, projectId, teamId, entryId (one entry) or null, entryIds}]. unread: only unread
+        ones. Ones about projects you can no longer see are left out."""
+        return self.get("/notifications", unread="true") if unread else self.get("/notifications")
+
+    def unread_notifications(self) -> int:
+        """How many of your notifications are unread."""
+        return self.get("/notifications/count")["unread"]
+
+    def read_notifications(self, ids: list | None = None, every: bool = False) -> dict:
+        """Marks some of your notifications (their ids) or all of them as read. Returns {marked}."""
+        if every:
+            return self.post("/notifications/read", {"all": True})
+        if not ids:
+            raise OpenCMSError(400, "Give the ids of the notifications to mark as read, or --all")
+        return self.post("/notifications/read", {"ids": list(ids)})
 
     # ── Your sessions (where you're signed in) ────────────────────────────────
 
@@ -1907,6 +1929,9 @@ def main(argv: list[str] | None = None) -> int:
     cmd("retention", "how long the daily clean-up keeps each kind of record (org admins)")
     cmd("set-retention", "change how long some records are kept: days, or forever (org admins; audited)",
         *[((f"--{flag}",), {"metavar": "DAYS|forever", "help": label}) for flag, _, label in RETENTION_OPTIONS])
+    cmd("notifications", "your newest notifications, newest first", (("--unread",), {"action": "store_true", "help": "only unread ones"}))
+    cmd("read-notifications", "mark some or all of your notifications as read", (("ids",), {"nargs": "*", "help": "notification ids"}),
+        (("--all",), {"action": "store_true", "help": "every one"}))
     cmd("sessions", "where you're signed in (browsers), newest first")
     cmd("end-session", "sign out of one browser", (("session",), {"help": "its id, or its device (e.g. \"Chrome on Windows\") when only one has it"}))
     cmd("end-other-sessions", "sign out of every browser (tokens keep working)")
@@ -2128,6 +2153,8 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "reset-password": result = g.reset_password(args.person, args.password)
             elif c == "retention": result = g.retention()
             elif c == "set-retention": result = g.set_retention(retention_changes(args))
+            elif c == "notifications": result = g.notifications(args.unread)
+            elif c == "read-notifications": result = g.read_notifications(args.ids, args.all)
             elif c == "sessions": result = g.sessions()
             elif c == "end-session": result = g.end_session(args.session)
             elif c == "end-other-sessions": result = g.end_other_sessions()

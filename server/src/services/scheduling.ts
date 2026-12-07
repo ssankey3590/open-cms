@@ -15,6 +15,7 @@ import { entryPermissions, projectAccessFor, type ProjectAccess } from './access
 import { person, userNames } from './entries';
 import { enqueueJob, registerJob } from './jobs';
 import { checkEnvironments, publishEntry, unpublishEntry } from './publishing';
+import { notify } from './notifications';
 
 const JOB = 'scheduled_action';
 export const MAX_UPCOMING_PER_ENTRY = 20;
@@ -158,11 +159,15 @@ async function run(s: ScheduledActionDoc): Promise<string | null> {
   return null;
 }
 
-function finish(s: ScheduledActionDoc, error: string | null) {
-  return forProject(s.projectId).scheduled.updateOne(
+// A failure tells the person who scheduled it.
+async function finish(s: ScheduledActionDoc, error: string | null) {
+  const result = await forProject(s.projectId).scheduled.updateOne(
     { _id: s._id, status: 'scheduled' },
     { $set: { status: error ? 'failed' : 'done', finishedAt: new Date(), ...(error && { error }) } },
   );
+  if (error && result.modifiedCount) {
+    await notify({ userId: s.scheduledBy, type: 'schedule_failed', projectId: s.projectId, entryIds: [s.entryId], title: s.title, action: s.action, detail: error });
+  }
 }
 
 async function loadDue(payload: Record<string, unknown>) {

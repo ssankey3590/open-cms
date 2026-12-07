@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_PREFERENCES } from '@opencms/shared';
 import { collections } from '../src/db/mongo';
 import { PASSWORD, api, cookieFor, createUser } from './helpers';
 
@@ -34,7 +35,7 @@ describe('POST /api/auth/login', () => {
     const res = await api().post('/api/auth/login').send({ email: user.email, password: PASSWORD });
 
     expect(res.status).toBe(200);
-    expect(res.body.user).toEqual({ id: user._id.toHexString(), email: user.email, name: 'Ada', orgRole: 'member', mustChangePassword: false, preferences: { colorScheme: 'system', entryView: 'form', entryPageSize: 25 } });
+    expect(res.body.user).toEqual({ id: user._id.toHexString(), email: user.email, name: 'Ada', orgRole: 'member', mustChangePassword: false, preferences: DEFAULT_PREFERENCES });
     const cookie = ([] as string[]).concat(res.headers['set-cookie'] ?? []).find(c => c.startsWith('token='));
     expect(cookie).toMatch(/HttpOnly/i);
   });

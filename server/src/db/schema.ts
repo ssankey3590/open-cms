@@ -2,7 +2,7 @@
 // Zod at the route edge, so these types describe what is already in the database.
 import type { ObjectId } from 'mongodb';
 import type {
-  AssetKind, CustomRole, DocxTag, FieldDef, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, TeamRole, TemplateBlock,
+  AssetKind, CustomRole, NotificationSettings, NotificationType, DocxTag, FieldDef, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, TeamRole, TemplateBlock,
   TemplateTheme, Translations, UserPreferences, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
@@ -16,7 +16,8 @@ export interface UserDoc {
   // Set by an org admin giving a temporary password (adding the account or resetting it);
   // until the person picks their own, only /auth/me, changing it and signing out work.
   mustChangePassword?: boolean;
-  preferences?: Partial<UserPreferences>;   // missing ones are DEFAULT_PREFERENCES
+  // Missing ones are DEFAULT_PREFERENCES (notifications kind by kind).
+  preferences?: Partial<Omit<UserPreferences, 'notifications'>> & { notifications?: Partial<NotificationSettings> };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -463,4 +464,21 @@ export interface OrgSettingsDoc {
 export interface MigrationDoc {
   _id: string;
   appliedAt: Date;
+}
+// What the bell lists (services/notifications.ts). Org-level: one person's, about a project
+// (entries, membership) or a team. A bulk action makes one per person, listing its entries.
+export interface NotificationDoc {
+  _id: ObjectId;
+  userId: ObjectId;              // who it's for
+  type: NotificationType;
+  projectId?: ObjectId;
+  teamId?: ObjectId;             // added_to_team
+  entryIds: ObjectId[];
+  count: number;                 // entryIds.length, or 1
+  title: string;                 // the first entry's title, or the project's or team's name
+  actorId?: ObjectId;            // who did it (none for a failed scheduled action)
+  action?: 'publish' | 'unpublish';   // schedule_failed
+  detail?: string;               // schedule_failed: why
+  createdAt: Date;
+  readAt?: Date;
 }

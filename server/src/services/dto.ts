@@ -14,7 +14,7 @@ export function currentUserDto(u: Pick<UserDoc, '_id' | 'email' | 'name' | 'orgR
 }
 
 export function preferencesDto(p: UserDoc['preferences']): UserPreferences {
-  return { ...DEFAULT_PREFERENCES, ...p };
+  return { ...DEFAULT_PREFERENCES, ...p, notifications: { ...DEFAULT_PREFERENCES.notifications, ...p?.notifications } };
 }
 
 // The org admin's user list also shows account status, and until when sign-in is paused

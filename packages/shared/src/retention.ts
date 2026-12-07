@@ -2,7 +2,7 @@
 // each kind of record. A period is whole days; null keeps that kind forever. The server
 // stores an org admin's changes in org_settings; the settings page shows these rules too.
 
-export const RETENTION_KINDS = ['jobs', 'webhookDeliveries', 'scheduledActions', 'exports', 'auditLog', 'entryHistory'] as const;
+export const RETENTION_KINDS = ['jobs', 'webhookDeliveries', 'scheduledActions', 'exports', 'auditLog', 'entryHistory', 'notifications'] as const;
 export type RetentionKind = (typeof RETENTION_KINDS)[number];
 export type RetentionSettings = Record<RetentionKind, number | null>;
 
@@ -15,6 +15,7 @@ export const RETENTION_DEFAULTS: RetentionSettings = {
   exports: null,
   auditLog: null,
   entryHistory: null,
+  notifications: 90,
 };
 
 export const RETENTION_LABELS: Record<RetentionKind, string> = {
@@ -24,6 +25,7 @@ export const RETENTION_LABELS: Record<RetentionKind, string> = {
   exports: 'Exports',
   auditLog: 'Audit log',
   entryHistory: 'Entry history',
+  notifications: 'Notifications',
 };
 
 export const RETENTION_DESCRIPTIONS: Record<RetentionKind, string> = {
@@ -33,6 +35,7 @@ export const RETENTION_DESCRIPTIONS: Record<RetentionKind, string> = {
   exports: 'Exported files. Once removed, the export shows as expired and the entry can be exported again.',
   auditLog: 'Every project\u2019s record of who did what.',
   entryHistory: 'Earlier versions of entries. Each entry always keeps its latest 20.',
+  notifications: 'What the bell in the top bar lists, read or not.',
 };
 
 export const RETENTION_LIMITS = { minDays: 1, maxDays: 3650 } as const;

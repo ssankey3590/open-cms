@@ -13,6 +13,7 @@ export * from './trash';
 export * from './scheduling';
 export * from './bulk';
 export * from './retention';
+export * from './notifications';
 export * from './headingNumbers';
 export * from './templates';
 export * from './document';

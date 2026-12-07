@@ -97,6 +97,9 @@ reset someone's password: Claude sets a temporary password for you to pass on, a
 their own when they next sign in. They can also have it show or change [how long records are
 kept](../07-administration/10-data-retention.md) before the daily clean-up deletes them.
 
+Anyone can ask Claude what's new: it reads your [notifications](../01-getting-started/04-notifications.md)
+and can mark them as read.
+
 If an administrator has reset *your* password, Claude can't do anything for you until you've
 signed in and chosen a new one: your token waits for it too.
 

@@ -1,3 +1,5 @@
+import { DEFAULT_NOTIFICATION_SETTINGS, type NotificationSettings } from './notifications';
+
 // Org- and team-level roles are fixed (not customizable per project).
 
 export const ORG_ROLES = ['org_admin', 'member'] as const;
@@ -45,9 +47,12 @@ export interface UserPreferences {
   colorScheme: ColorScheme;
   entryView: EntryView;
   entryPageSize: EntryPageSize;
+  notifications: NotificationSettings;   // which notifications they get (notifications.ts)
 }
 
-export const DEFAULT_PREFERENCES: UserPreferences = { colorScheme: 'system', entryView: 'form', entryPageSize: 25 };
+export const DEFAULT_PREFERENCES: UserPreferences = {
+  colorScheme: 'system', entryView: 'form', entryPageSize: 25, notifications: DEFAULT_NOTIFICATION_SETTINGS,
+};
 
 // Lowercase letters, digits and single hyphens: safe in URLs and as unique keys.
 export const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;

@@ -80,6 +80,7 @@ Feature: Claude Desktop's connector
       | opencms_users           |
       | opencms_sessions        |
       | opencms_retention       |
+      | opencms_notifications   |
       | opencms_delete_project  |
       | opencms_api             |
     And every tool says what it does and which arguments it needs
@@ -788,6 +789,25 @@ Feature: Claude Desktop's connector
       """
       { "settings": { "auditLog": null } }
       """
+
+  Scenario: Reading notifications with a tool
+    Given "Ava Author" is an author of the project
+    And "Ava Author" has created a "Press release" entry titled "Harbor opens"
+    And "Ava Author" has moved the entry "Harbor opens" to "in review"
+    When Claude Desktop calls the tool "opencms_notifications"
+    Then the tool's result contains:
+      """
+      [{ "text": "Ava Author submitted “Harbor opens” for review", "read": false }]
+      """
+    When Claude Desktop calls the tool "opencms_notifications" with:
+      """
+      { "action": "read", "all": true }
+      """
+    Then the tool's result contains:
+      """
+      { "marked": 1 }
+      """
+    And "Olive Owner" has 0 unread notifications
 
   Scenario: Seeing where you're signed in and signing out of other devices with a tool
     Given "Olive Owner" has signed in on the phone

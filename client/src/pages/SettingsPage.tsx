@@ -16,6 +16,7 @@ import { Card, ErrorText, Muted } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { errorMessage } from '../utils/api';
 import { ChangePasswordCard } from './ChangePasswordCard';
+import { NotificationsCard } from './NotificationsCard';
 import { SessionsCard } from './SessionsCard';
 
 const SCHEMES: { value: ColorScheme; label: string; icon: ReactNode }[] = [
@@ -67,6 +68,7 @@ export function SettingsPage() {
           </FormControl>
           <ErrorText>{error}</ErrorText>
         </Card>
+        <NotificationsCard />
         <ChangePasswordCard onChanged={() => setSessionsShown(n => n + 1)} />
         <SessionsCard key={sessionsShown} />
       </Stack>

@@ -53,6 +53,7 @@ import webhooksRouter from './webhooks';
 import assetsRouter from './assets';
 import spreadsheetsRouter from './spreadsheets';
 import diagramsRouter from './diagrams';
+import { notify } from '../services/notifications';
 
 const router = Router();
 const project = Router({ mergeParams: true });
@@ -175,6 +176,7 @@ project.post('/members', requirePermission('members.manage'), async (req: Reques
     await repos.members.insertOne({ userId, role, addedBy: req.user!.id, createdAt: now, updatedAt: now }, { session });
     await recordAudit({ projectId: p._id, actorId: req.user!.id, action: 'member.added', target: target('user', userId), details: { role, roleName: roleName(role, p) } }, session);
   }, role);
+  await notify({ userId, type: 'added_to_project', projectId: p._id, entryIds: [], title: p.name, actorId: req.user!.id });
   res.status(201).json({ userId: userId.toHexString(), role });
 });
 

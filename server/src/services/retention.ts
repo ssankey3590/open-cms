@@ -120,6 +120,8 @@ export async function runMaintenance(now: Date = new Date()): Promise<Record<Ret
   if (before) removed.auditLog = await deleteInBatches(c.auditLog, { createdAt: { $lt: before } });
   before = cutoff('entryHistory');
   if (before) removed.entryHistory = await pruneHistory(before);
+  before = cutoff('notifications');
+  if (before) removed.notifications = await deleteInBatches(c.notifications, { createdAt: { $lt: before } });
 
   await c.orgSettings.updateOne({ _id: 'org' }, { $set: { maintenance: { lastRunAt: now, removed } } }, { upsert: true });
   return removed;

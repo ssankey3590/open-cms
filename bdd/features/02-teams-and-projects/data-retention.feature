@@ -1,7 +1,7 @@
 Feature: Data retention
-  Some records only matter for a while: the job queue's finished jobs, webhook deliveries and
-  finished scheduled actions. A clean-up runs every day and deletes them after a period: 7, 30
-  and 90 days unless an org admin changes it. Exports and their files, the audit log and
+  Some records only matter for a while: the job queue's finished jobs, webhook deliveries,
+  finished scheduled actions and notifications. A clean-up runs every day and deletes them
+  after a period: 7, 30, 90 and 90 days unless an org admin changes it. Exports and their files, the audit log and
   entries' history are kept forever until an org admin sets a period for them too; even then
   each entry keeps its latest 20 versions, however old. An export whose file has been cleaned
   up shows as expired: export the entry again for a new file. Only org admins see or change
@@ -28,6 +28,7 @@ Feature: Data retention
       | Exports                    | forever  |
       | Audit log                  | forever  |
       | Entry history              | forever  |
+      | Notifications              | 90 days  |
 
   Scenario: Only org admins see or change the settings
     When "Olive Owner" opens the data retention settings
@@ -52,6 +53,7 @@ Feature: Data retention
       | Exports                    | 30 days  |
       | Audit log                  | 365 days |
       | Entry history              | forever  |
+      | Notifications              | 90 days  |
     And the organization's audit log records "retention.changed" by "Ada Admin" with:
       """
       { "from": { "exports": null, "auditLog": null }, "to": { "exports": 30, "auditLog": 365 } }

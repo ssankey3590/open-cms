@@ -68,6 +68,15 @@ Organization (OpenCMS, one document; kept as a model so a second org isn't a rew
 - **Addresses** come from `req.ip`. Behind a reverse proxy that needs Express's `trust proxy` (`TRUST_PROXY`); the default trusts proxies on loopback and private networks (nginx in compose), not clients connecting straight from the internet, who could otherwise forge `X-Forwarded-For`.
 - **Org admins** see a paused account on the Users page (`signInLockedUntil` in `GET /users`: the later of its account and account-and-address pauses) and can unlock it (`DELETE /users/:id/sign-in-lock`, audited as `user.sign_in_unlocked`), which deletes all of that account's failures. An address-wide pause belongs to no account and simply runs out.
 
+### Notifications
+
+- **In the app only** (the top bar's bell); email would need an SMTP server and is left for later. `notifications` is an org-level collection (`{ userId, type, projectId | teamId, entryIds, count, title, actorId?, action?, detail?, createdAt, readAt? }`, indexes `{ userId, createdAt }` and `{ userId, readAt }` from migration `018-notifications`).
+- **Kinds** (`NOTIFICATION_TYPES` in `packages/shared/src/notifications.ts`, which also makes the text, so the app, the API and Claude say the same): `review_requested` to every project member whose role may approve that entry (`entries.approve` after role and content type restrictions), `approved` and `returned_to_draft` to the entry's author, `schedule_failed` to the scheduler with the reason, `added_to_project` / `added_to_team` to the person added. Never to the person who did it, nor to deactivated accounts.
+- **Made after the change commits**, in the services, so the API, the app and bulk actions behave alike: `moveEntry` (`services/workflow.ts`), the scheduled action job's `finish`, and the member routes. A `Notifier` collects them: one action sends at once; a bulk action passes one `Notifier` to every entry and sends at the end, so each person gets one notification per kind counting the entries. A failure to notify is logged and never fails the change.
+- **Reading re-checks access**: `GET /notifications[?unread=true]` (newest 50) and `GET /notifications/count` leave out notifications about a project the reader can no longer open, or whose entries they can no longer read, and teams they've left, so titles never leak. `POST /notifications/read { ids | all: true }` marks the caller's own.
+- **Opt-outs** per kind in `user.preferences.notifications` (`PATCH /account/preferences { notifications: { approved: false } }`; missing kinds are on), applied when notifications are made. The client asks for the count every minute (`NOTIFICATION_POLL_MS`).
+- **Kept 90 days** by default, as a data retention kind (§10).
+
 ### Request limits
 
 - **Every call to the management API counts** (`http/rateLimit.ts`, with express-rate-limit), apart from the health check: at most `API_RATE_LIMIT` requests a minute (default 1000), far more than a person working in the app sends, so only floods, runaway scripts and loops reach it. Past it the API answers 429 `rate_limited` with `Retry-After` and `details.retryAfter` (the seconds until that minute is up) and the message "Too many requests. Try again in N seconds."; every answer carries `X-RateLimit-Limit`, `-Remaining` and `-Reset`, as the Delivery API's do.
@@ -517,12 +526,12 @@ API for them and no Claude tool.
 ### Data retention
 
 Some collections grow with every action: finished jobs, webhook deliveries, finished
-scheduled actions, exports with their files, the audit log and entry history. A daily
+scheduled actions, exports with their files, the audit log, entry history and notifications. A daily
 `maintenance` job (`server/src/services/retention.ts`) deletes what's past its period:
 
 - **Periods** are per kind, in whole days (1 to 3650) or forever (`packages/shared/src/retention.ts`:
   `RETENTION_DEFAULTS`, `retentionProblem`). Operational records go by default (jobs 7 days,
-  webhook deliveries 30, scheduled actions 90); exports, the audit log and history stay
+  webhook deliveries 30, scheduled actions 90, notifications 90); exports, the audit log and history stay
   forever until an org admin sets a period. They're stored in the single `org_settings`
   document (`_id: 'org'`) as an org admin's changes; `GET`/`PUT /api/settings/retention`
   (org admins; `PUT` takes any of the kinds, others keep theirs; audited `retention.changed`

@@ -164,6 +164,11 @@ When('{string} moves the entry {string} to {string}', async function (this: Open
   await this.send(actor, 'POST', this.projectPath(`/entries/${this.entryId(title)}/workflow`), { to: stage(to), version });
 });
 
+Given('{string} has moved the entry {string} to {string}', async function (this: OpenCMSWorld, actor: string, title: string, to: string) {
+  const version = await entryVersion(this, title);
+  await this.must(actor, 'POST', this.projectPath(`/entries/${this.entryId(title)}/workflow`), { to: stage(to), version });
+});
+
 // Submitted and approved by one of the project's owners.
 Given('the entry {string} has been approved', async function (this: OpenCMSWorld, title: string) {
   const owner = await this.ownerOf();

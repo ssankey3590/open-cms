@@ -10,6 +10,7 @@ import { HttpError, badRequest, forbidden } from '../http/errors';
 import { entryPermissions, type ProjectAccess } from './access';
 import { recordAudit, target } from './audit';
 import { checkReferences, loadContentTypeContext, recordEntryVersion, staleEntry, validateFields } from './entries';
+import { Notifier, notifyWorkflow } from './notifications';
 import { emitEvent } from './webhooks';
 
 const REFUSALS: Record<string, string> = {
@@ -24,6 +25,7 @@ export interface MoveOptions {
   version?: number;     // the version the caller saw (stale → 409); bulk actions take the current one
   comment?: string | undefined;
   bulk?: boolean;       // one of a bulk action, which the audit record says
+  notifier?: Notifier;  // a bulk action's, which sends them all at the end; otherwise sent now
 }
 
 // Submitting for review and approving need the entry to pass full validation. Returns the
@@ -66,5 +68,8 @@ export async function moveEntry(entry: EntryDoc, access: ProjectAccess, userId: 
     entry: { id: next._id.toHexString(), contentType: next.contentTypeUid, title: next.title, version: next.version },
     ...change,
   });
+  const notifier = opts.notifier ?? new Notifier();
+  await notifyWorkflow(notifier, next, change.from, change.to, userId);
+  if (!opts.notifier) await notifier.flush();
   return next;
 }

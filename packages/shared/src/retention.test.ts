@@ -6,7 +6,7 @@ const DAY = 24 * 60 * 60 * 1000;
 describe('retention settings', () => {
   it('keeps operational records for a while and content records forever by default', () => {
     expect(RETENTION_DEFAULTS).toEqual({
-      jobs: 7, webhookDeliveries: 30, scheduledActions: 90, exports: null, auditLog: null, entryHistory: null,
+      jobs: 7, webhookDeliveries: 30, scheduledActions: 90, exports: null, auditLog: null, entryHistory: null, notifications: 90,
     });
     expect(Object.keys(RETENTION_DEFAULTS).sort()).toEqual([...RETENTION_KINDS].sort());
     expect(HISTORY_KEPT_VERSIONS).toBe(20);

@@ -14,6 +14,7 @@ admins decide the periods: select **Data retention** in the top bar.
 | Exports | forever | Exported PDF, Word and Markdown files |
 | Audit log | forever | Every project's [record of who did what](06-audit-log.md) |
 | Entry history | forever | Earlier [versions of entries](../02-entries/03-history.md) |
+| Notifications | 90 days | What the [bell](../01-getting-started/04-notifications.md) in the top bar lists, read or not |
 
 Jobs, deliveries and actions that are still waiting or running are never cleaned up, and
 neither are scheduled actions that haven't happened yet.

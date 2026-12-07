@@ -1,6 +1,6 @@
 // Response shapes from the API (see server/src/services/dto.ts and the routes).
 import type {
-  AssetKind,
+  AssetKind, NotificationType,
   DocumentTemplateDef, EntryValues, FieldDef, FormLayout, LayoutIssue, MemberRole, OrgRole, OutputFormat, Permission, SchemaChange, SchemaIssue, TemplateKind,
   Locale, ScheduleAction, ScheduledStatus, TeamRole, TemplateIssue, Translations, UserPreferences, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
@@ -455,3 +455,19 @@ export interface Asset {
 export interface AssetDetail extends Asset { usedBy: { id: string; title: string }[]; publishedUses: number }
 
 export interface AssetList { items: Asset[]; total: number }
+
+// GET /api/notifications (server/src/services/notifications.ts notificationDtos)
+export interface AppNotification {
+  id: string;
+  type: NotificationType;
+  text: string;
+  title: string;
+  count: number;
+  read: boolean;
+  createdAt: string;
+  actor: { id: string; name: string } | null;
+  projectId: string | null;
+  teamId: string | null;
+  entryId: string | null;   // one entry; null for a bulk action's
+  entryIds: string[];
+}

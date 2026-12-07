@@ -511,12 +511,22 @@ TOOLS: list[dict] = [
     {"name": "opencms_retention",
      "description": "How long the daily clean-up keeps each kind of record (org admins). Kinds: jobs (finished), webhookDeliveries, "
                     "scheduledActions (finished), exports (their files; an export past its period shows as expired and the entry "
-                    "can be exported again), auditLog, entryHistory (each entry always keeps its latest 20 versions). Periods are "
+                    "can be exported again), auditLog, entryHistory (each entry always keeps its latest 20 versions), "
+                    "notifications. Periods are "
                     "whole days from 1 to 3650, or null to keep forever. action get (default) returns {settings, defaults, "
                     "historyKeptVersions, lastRun}; set (settings: some kinds and their periods; others keep theirs) changes them, "
                     "audited.",
      "inputSchema": {"type": "object", "properties": {"action": S("default get", enum=["get", "set"]),
                      "settings": {"type": "object", "description": "set: kinds → days, or null for forever"}}}},
+    {"name": "opencms_notifications",
+     "description": "The user's in-app notifications (the bell): the newest 50, newest first, each with type (review_requested, "
+                    "approved, returned_to_draft, schedule_failed, added_to_project, added_to_team), text, count (entries; more "
+                    "than 1 for a bulk action), read, projectId, entryId (one entry) and entryIds. action list (default; unread: "
+                    "only unread ones) or read (ids, or all: true) marks them as read and returns {marked}.",
+     "inputSchema": {"type": "object", "properties": {"action": S("default list", enum=["list", "read"]),
+                     "unread": {"type": "boolean", "description": "list: only unread ones"},
+                     "ids": {"type": "array", "items": {"type": "string"}, "description": "read: notification ids"},
+                     "all": {"type": "boolean", "description": "read: every one"}}}},
     {"name": "opencms_sessions",
      "description": "Where the user is signed in (browsers), newest first: device (e.g. \"Chrome on Windows\"), ip, current, createdAt, "
                     "lastSeenAt. action end (session: its id, or its device when only one has it) signs out of that browser; end_others "
@@ -750,6 +760,10 @@ def call_tool(name: str, a: dict):
         if (a.get("action") or "get") == "set":
             return g.set_retention(a.get("settings") or {})
         return g.retention()
+    if name == "opencms_notifications":
+        if (a.get("action") or "list") == "read":
+            return g.read_notifications(a.get("ids"), bool(a.get("all")))
+        return g.notifications(bool(a.get("unread")))
     if name == "opencms_sessions":
         action = a.get("action") or "list"
         if action == "end": return g.end_session(a["session"])

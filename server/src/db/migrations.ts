@@ -207,6 +207,17 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    id: '018-notifications',
+    async up(db) {
+      const c = collections(db);
+      // The bell's list (newest first) and unread count (services/notifications.ts), and
+      // the daily clean-up of old ones.
+      await c.notifications.createIndex({ userId: 1, createdAt: -1 });
+      await c.notifications.createIndex({ userId: 1, readAt: 1 });
+      await c.notifications.createIndex({ createdAt: 1 });
+    },
+  },
 ];
 
 // Not safe to run from two processes at once; the stack runs a single app container.

@@ -32,7 +32,8 @@ export async function passTime(ms: number): Promise<void> {
 }
 
 // What the daily clean-up looks at (services/retention.ts) happened `ms` earlier: finished
-// jobs, webhook deliveries, finished scheduled actions, exports, audit records and history.
+// jobs, webhook deliveries, finished scheduled actions, exports, audit records, history and
+// notifications.
 async function ageRecords(ms: number): Promise<void> {
   const c = collections();
   const age = async (coll: { updateMany: (f: object, u: object[]) => Promise<unknown> }, field: string, filter: object = {}) => {
@@ -45,4 +46,5 @@ async function ageRecords(ms: number): Promise<void> {
   await age(c.auditLog, 'createdAt');
   await age(c.entryVersions, 'createdAt');
   await age(c.entryVersions, 'updatedAt');
+  await age(c.notifications, 'createdAt');
 }

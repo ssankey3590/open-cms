@@ -926,9 +926,29 @@ Feature: Claude's command line
       | Exports                    | 30 days  |
       | Audit log                  | forever  |
       | Entry history              | forever  |
+      | Notifications              | 90 days  |
     When Claude runs `opencms.py set-retention --jobs 0`
     Then the command fails with status 400
     When Claude runs `opencms.py set-retention`
+    Then the command fails with status 400
+
+  Scenario: Reading notifications and marking them as read
+    Given "Ava Author" is an author of the project
+    And "Ava Author" has created a "Press release" entry titled "Harbor opens"
+    And "Ava Author" has moved the entry "Harbor opens" to "in review"
+    When Claude runs `opencms.py notifications --unread`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      [{ "type": "review_requested", "text": "Ava Author submitted “Harbor opens” for review", "read": false, "entryId": "{entry:Harbor opens}" }]
+      """
+    When Claude runs `opencms.py read-notifications --all`
+    Then the command's output contains:
+      """
+      { "marked": 1 }
+      """
+    And "Olive Owner" has 0 unread notifications
+    When Claude runs `opencms.py read-notifications`
     Then the command fails with status 400
 
   Scenario: Seeing where you're signed in and signing out of other devices

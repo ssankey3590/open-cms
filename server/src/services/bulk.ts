@@ -12,6 +12,7 @@ import type { ProjectAccess } from './access';
 import { loadEntry } from './entries';
 import { checkEnvironments, publishAs, unpublishAs } from './publishing';
 import { scheduleAction } from './scheduling';
+import { Notifier } from './notifications';
 import { deleteForeverAs, loadTrashedEntry, restoreAs, trashAs } from './trash';
 import { moveEntry } from './workflow';
 
@@ -34,6 +35,8 @@ export async function runBulk(projectId: ObjectId, access: ProjectAccess, userId
     if (problem) throw badRequest(problem);
   }
 
+  // One notification per person for the whole action, sent at the end.
+  const notifier = new Notifier();
   const one = async (entry: EntryDoc) => {
     switch (input.action) {
       case 'publish':
@@ -46,7 +49,7 @@ export async function runBulk(projectId: ObjectId, access: ProjectAccess, userId
           await unpublishAs(entry, access, userId, environments, { ...bulk, strict: true });
         }
         return;
-      case 'workflow': await moveEntry(entry, access, userId, { to: input.to!, ...bulk }); return;
+      case 'workflow': await moveEntry(entry, access, userId, { to: input.to!, ...bulk, notifier }); return;
       case 'trash': await trashAs(entry, access, userId, bulk); return;
       case 'restore': await restoreAs(entry, access, userId, bulk); return;
       case 'delete_forever': await deleteForeverAs(entry, access, userId, bulk); return;
@@ -74,5 +77,6 @@ export async function runBulk(projectId: ObjectId, access: ProjectAccess, userId
       results.push({ id: key, title, ok: false, error });
     }
   }
+  await notifier.flush();
   return results;
 }
