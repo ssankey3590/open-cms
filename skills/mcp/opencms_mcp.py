@@ -508,6 +508,15 @@ TOOLS: list[dict] = [
                      "person": S("update, unlock, sign_out, reset_password"), "name": S("create, update"), "email": S("create"),
                      "password": S("create, reset_password"),
                      "org_role": S("create, update", enum=["member", "org_admin"]), "active": {"type": "boolean"}}}},
+    {"name": "opencms_retention",
+     "description": "How long the daily clean-up keeps each kind of record (org admins). Kinds: jobs (finished), webhookDeliveries, "
+                    "scheduledActions (finished), exports (their files; an export past its period shows as expired and the entry "
+                    "can be exported again), auditLog, entryHistory (each entry always keeps its latest 20 versions). Periods are "
+                    "whole days from 1 to 3650, or null to keep forever. action get (default) returns {settings, defaults, "
+                    "historyKeptVersions, lastRun}; set (settings: some kinds and their periods; others keep theirs) changes them, "
+                    "audited.",
+     "inputSchema": {"type": "object", "properties": {"action": S("default get", enum=["get", "set"]),
+                     "settings": {"type": "object", "description": "set: kinds → days, or null for forever"}}}},
     {"name": "opencms_sessions",
      "description": "Where the user is signed in (browsers), newest first: device (e.g. \"Chrome on Windows\"), ip, current, createdAt, "
                     "lastSeenAt. action end (session: its id, or its device when only one has it) signs out of that browser; end_others "
@@ -737,6 +746,10 @@ def call_tool(name: str, a: dict):
         if action == "sign_out": return g.sign_out_user(a["person"])
         if action == "reset_password": return g.reset_password(a["person"], a["password"])
         return g.users()
+    if name == "opencms_retention":
+        if (a.get("action") or "get") == "set":
+            return g.set_retention(a.get("settings") or {})
+        return g.retention()
     if name == "opencms_sessions":
         action = a.get("action") or "list"
         if action == "end": return g.end_session(a["session"])

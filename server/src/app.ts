@@ -9,6 +9,7 @@ import usersRouter from './routes/users';
 import teamsRouter from './routes/teams';
 import projectsRouter from './routes/projects';
 import deliveryRouter from './routes/delivery';
+import settingsRouter from './routes/settings';
 import { publicAssets } from './routes/assets';
 import { drawioFiles, publicDiagrams } from './routes/diagrams';
 import { drawioDir } from './services/render/diagram';
@@ -48,6 +49,7 @@ export function createApp() {
   app.use('/api/users', usersRouter);
   app.use('/api/teams', teamsRouter);
   app.use('/api/projects', projectsRouter);
+  app.use('/api/settings', settingsRouter);
 
   // Unknown API routes get a JSON 404 rather than falling through to the client.
   app.use('/api', (_req, res) => {

@@ -7,10 +7,12 @@ import path from 'node:path';
 import { Given, Then, When, type DataTable } from '@cucumber/cucumber';
 import { Collection, ObjectId } from 'mongodb';
 import sharp from 'sharp';
+import { RETENTION_KINDS, RETENTION_LABELS, type RetentionKind } from '@opencms/shared';
 import type { Response } from 'supertest';
 import { collections } from '../../server/src/db/mongo';
 import { forProject } from '../../server/src/db/projectScope';
 import { BackupError, readManifest, backup, restoreFiles } from '../../server/src/services/backup';
+import { MAINTENANCE_JOB, runMaintenance, scheduleMaintenance } from '../../server/src/services/retention';
 import { insertUser, type ProjectFixture, type TeamFixture } from '../support/fixtures';
 import { assert, expectSubset } from '../support/expect';
 import type { OpenCMSWorld } from '../support/world';
@@ -502,4 +504,76 @@ Then('the file store is as it was before the restore', function (this: OpenCMSWo
 
 Then('the file store is empty', function (this: OpenCMSWorld) {
   assert.deepStrictEqual([...this.store.files.keys()], []);
+});
+
+// ── Data retention (services/retention.ts) ─────────────────────────────────────────────
+
+When('{string} opens the data retention settings', async function (this: OpenCMSWorld, actor: string) {
+  await this.send(actor, 'GET', '/api/settings/retention');
+});
+
+// Periods in days by kind (jobs, webhookDeliveries, scheduledActions, exports, auditLog,
+// entryHistory); null keeps that kind forever. Kinds left out keep their period.
+When('{string} sets the data retention to:', async function (this: OpenCMSWorld, actor: string, json: string) {
+  await this.send(actor, 'PUT', '/api/settings/retention', this.json(json));
+});
+
+const kindNamed = (label: string): RetentionKind => {
+  const kind = RETENTION_KINDS.find(k => RETENTION_LABELS[k] === label.trim());
+  if (!kind) throw new Error(`Unknown records "${label}" (${RETENTION_KINDS.map(k => RETENTION_LABELS[k]).join(', ')})`);
+  return kind;
+};
+
+async function retention(world: OpenCMSWorld) {
+  return (await world.must(await overseer(world), 'GET', '/api/settings/retention')).body as {
+    settings: Record<RetentionKind, number | null>;
+    lastRun: { at: string; removed: Record<RetentionKind, number> } | null;
+  };
+}
+
+// | records | kept for |   "7 days", "1 day" or "forever", in the page's order
+Then('the data retention settings are:', async function (this: OpenCMSWorld, table: DataTable) {
+  const { settings } = await retention(this);
+  const actual = RETENTION_KINDS.map(k => ({
+    records: RETENTION_LABELS[k],
+    'kept for': settings[k] === null ? 'forever' : `${settings[k]} day${settings[k] === 1 ? '' : 's'}`,
+  }));
+  assert.deepStrictEqual(actual, table.hashes());
+});
+
+// The job the worker runs every day, run now.
+When('the daily clean-up runs', async function () {
+  await runMaintenance();
+});
+
+Given('the daily clean-up is scheduled', async function () {
+  await scheduleMaintenance();
+});
+
+// | records | count |   only the kinds listed
+Then('the last clean-up removed:', async function (this: OpenCMSWorld, table: DataTable) {
+  const { lastRun } = await retention(this);
+  assert.ok(lastRun, 'The clean-up hasn\'t run');
+  const rows = table.hashes();
+  assert.deepStrictEqual(
+    rows.map(r => ({ records: r.records, count: String(lastRun.removed[kindNamed(r.records!)]) })),
+    rows,
+  );
+});
+
+Then('the next clean-up is due in {int} day(s)', async function (this: OpenCMSWorld, days: number) {
+  const queued = await collections().jobs.find({ type: MAINTENANCE_JOB, status: 'queued' }).toArray();
+  assert.equal(queued.length, 1, `${queued.length} clean-ups are queued`);
+  const inMs = queued[0]!.runAt.getTime() - Date.now();
+  assert.ok(Math.abs(inMs - days * 24 * 60 * 60 * 1000) < 60_000, `The next clean-up is due in ${Math.round(inMs / 3_600_000)} hours`);
+});
+
+// Org-level records (no project or team), such as changes to the organization's settings.
+Then('the organization\'s audit log records {string} by {string} with:', async function (this: OpenCMSWorld, action: string, actor: string, json: string) {
+  const records = await collections().auditLog.find({ action, projectId: { $exists: false }, teamId: { $exists: false } }).toArray();
+  const by = this.users.get(actor);
+  assert.ok(by, `No user "${actor}"`);
+  const found = records.filter(r => r.actorId.equals(by._id));
+  assert.equal(found.length, 1, `${found.length} "${action}" records by ${actor}`);
+  expectSubset(found[0]!.details, this.json(json));
 });

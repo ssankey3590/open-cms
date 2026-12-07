@@ -388,6 +388,12 @@ only `/` and `/api/`.
 - **Scheduled publishing (migration `015-scheduled-actions`).** Entries can be published or
   unpublished at a set time, run by the app's job worker. Nothing to do on upgrade; scheduled
   actions run only while the app is up, so one due during downtime runs as soon as it's back.
+- **Data retention (migration `017-data-retention`).** A daily clean-up, run by the app's job
+  worker, now deletes finished jobs after 7 days, webhook deliveries after 30 and finished
+  scheduled actions after 90. Exports, the audit log and entry history are kept forever as
+  before until an org admin sets a period on the **Data retention** page. The migration adds
+  indexes on large collections (`audit_log`, `entry_versions`), which can take a while on a
+  big database the first time the app starts.
 
 ---
 

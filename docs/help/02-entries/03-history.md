@@ -17,3 +17,7 @@ version. Stage changes and restores always get a version of their own.
 Under the versions, **Exports** lists the entry's latest PDF, Word and Markdown exports (by anyone), newest
 first, with the template each was made from, who made it and when. Select **Download** to get the
 file again. See [Exporting an entry](../03-documents/01-exporting.md).
+
+Your organization may keep exported files and older versions for a set time only
+([Data retention](../07-administration/10-data-retention.md)). An export whose file has been
+removed shows **Expired — export again**; each entry always keeps its latest 20 versions.

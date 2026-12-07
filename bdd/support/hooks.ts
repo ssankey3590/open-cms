@@ -21,6 +21,8 @@ BeforeAll({ timeout: 180_000 }, async () => {
   replSet = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } });
   const db = await connectDb(replSet.getUri(), 'bdd');
   await runMigrations(db, () => {});
+  // The daily clean-up the migrations queue; scenarios start it themselves when they need it.
+  await db.collection('jobs').deleteMany({});
 });
 
 Before(function (this: OpenCMSWorld) {

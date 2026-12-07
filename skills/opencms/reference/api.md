@@ -23,6 +23,7 @@ the address they come from) any call answers 429 `rate_limited` with `Retry-Afte
 | `DELETE /users/:id/sessions` | signs someone out of every browser (org admins; audited); `{ended}`. Their personal access tokens keep working. Deactivating someone (`isActive: false`) ends their sessions too |
 | `GET /account/sessions` | where you're signed in (browsers), newest first: `[{id, device, userAgent, ip, current, createdAt, lastSeenAt, expiresAt}]`; `device` reads like "Chrome on Windows". Through a token none is `current` |
 | `DELETE /account/sessions/:id` · `DELETE /account/sessions?others=true` | signs out one of your browsers (204; 404 for someone else's) / every one but the current (through a token: all of them); `{ended}`. Tokens aren't sessions and keep working; changing your password (`PATCH /auth/password`) also ends your other sessions |
+| `GET /settings/retention` · `PUT /settings/retention {jobs?, webhookDeliveries?, scheduledActions?, exports?, auditLog?, entryHistory?}` | how long the daily clean-up keeps each kind of record (org admins): `{settings, defaults, historyKeptVersions, lastRun: {at, removed} \| null}`; periods are whole days 1–3650 or null (forever); `PUT` changes only the kinds given (400 otherwise; audited `retention.changed`). Exports past their period get `status: 'expired'` (no file; export again) |
 | `GET /users/directory` · `GET /users/lookup?email=` | the organization's active users / find one by email (org admins, team admins and owners) |
 
 ## A project

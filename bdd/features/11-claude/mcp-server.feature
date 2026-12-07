@@ -79,6 +79,7 @@ Feature: Claude Desktop's connector
       | opencms_library         |
       | opencms_users           |
       | opencms_sessions        |
+      | opencms_retention       |
       | opencms_delete_project  |
       | opencms_api             |
     And every tool says what it does and which arguments it needs
@@ -760,6 +761,33 @@ Feature: Claude Desktop's connector
       { "email": "mo.member@example.com", "signInLockedUntil": null }
       """
     And "Mo Member" can sign in again
+
+  Scenario: Seeing and changing data retention with a tool (org admins)
+    When Claude Desktop calls the tool "opencms_retention"
+    Then the tool call fails saying "403"
+    Given an org admin "Ada Admin"
+    And "Ada Admin" has given Claude a personal access token
+    When Claude Desktop calls the tool "opencms_retention"
+    Then the tool's result contains:
+      """
+      { "settings": { "jobs": 7, "auditLog": null }, "historyKeptVersions": 20 }
+      """
+    When Claude Desktop calls the tool "opencms_retention" with:
+      """
+      { "action": "set", "settings": { "exports": 30, "auditLog": 365 } }
+      """
+    Then the tool's result contains:
+      """
+      { "settings": { "jobs": 7, "exports": 30, "auditLog": 365 } }
+      """
+    When Claude Desktop calls the tool "opencms_retention" with:
+      """
+      { "action": "set", "settings": { "auditLog": null } }
+      """
+    Then the tool's result contains:
+      """
+      { "settings": { "auditLog": null } }
+      """
 
   Scenario: Seeing where you're signed in and signing out of other devices with a tool
     Given "Olive Owner" has signed in on the phone

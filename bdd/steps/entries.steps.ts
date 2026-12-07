@@ -1015,3 +1015,18 @@ Then('the audit records {string} of the entries {string} say they were done in b
     assert.equal(records[0]!.details.bulk, true, `"${title}"'s "${action}" record doesn't say bulk`);
   }
 });
+
+// Each save a day after the one before, so none merges into the last version of the history.
+Given('{string} has saved the entry {string} {int} times, a day apart', async function (this: OpenCMSWorld, actor: string, title: string, times: number) {
+  for (let i = 1; i <= times; i++) {
+    await passTime(DAY);
+    const { body } = await this.must(actor, 'GET', this.projectPath(`/entries/${this.entryId(title)}`));
+    await this.must(actor, 'PUT', this.projectPath(`/entries/${this.entryId(title)}`), { fields: { ...body.fields, title }, version: body.version });
+  }
+});
+
+Then('the history of the entry {string} holds versions {int} to {int}', async function (this: OpenCMSWorld, title: string, from: number, to: number) {
+  const res = await this.must(await this.ownerOf(), 'GET', entryPath(this, title, '/versions'));
+  const versions = (res.body as { version: number }[]).map(v => v.version).sort((a, b) => a - b);
+  assert.deepStrictEqual(versions, Array.from({ length: to - from + 1 }, (_, i) => from + i));
+});

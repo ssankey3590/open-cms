@@ -514,6 +514,30 @@ takes both (README, "Backups and restore"):
 Backups are an operator's job on the server, not something done in the app, so there's no
 API for them and no Claude tool.
 
+### Data retention
+
+Some collections grow with every action: finished jobs, webhook deliveries, finished
+scheduled actions, exports with their files, the audit log and entry history. A daily
+`maintenance` job (`server/src/services/retention.ts`) deletes what's past its period:
+
+- **Periods** are per kind, in whole days (1 to 3650) or forever (`packages/shared/src/retention.ts`:
+  `RETENTION_DEFAULTS`, `retentionProblem`). Operational records go by default (jobs 7 days,
+  webhook deliveries 30, scheduled actions 90); exports, the audit log and history stay
+  forever until an org admin sets a period. They're stored in the single `org_settings`
+  document (`_id: 'org'`) as an org admin's changes; `GET`/`PUT /api/settings/retention`
+  (org admins; `PUT` takes any of the kinds, others keep theirs; audited `retention.changed`
+  with `from` / `to`) and the **Data retention** page.
+- **What goes:** only finished records (jobs done or failed, deliveries that succeeded or
+  failed, scheduled actions done, failed or cancelled), never queued or running ones.
+  Exports lose their file (through the `FileStore`) and become `status: 'expired'`; the record
+  stays, so the history drawer shows "Expired — export again". History keeps each entry's
+  latest `HISTORY_KEPT_VERSIONS` (20) versions however old.
+- **How:** in batches (ids first, then `deleteMany` by id), across every project, through
+  indexes from migration `017-data-retention`, which also queues the first run. Each run
+  records its counts in `org_settings.maintenance` (shown as "Last clean-up") and queues the
+  next one a day later, also when it fails for good; startup queues one if none is waiting,
+  so there's always exactly one.
+
 ### Repo shape
 
 ```

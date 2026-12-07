@@ -125,6 +125,11 @@ export function ExportList({ projectId, exports }: { projectId: string; exports:
           )}
           {isPendingExport(e) &&<Typography component="span" variant="body2" color="text.secondary" role="status">Generating…</Typography>}
           {e.status === 'failed' && <Typography component="span" variant="body2" color="error">{e.error}</Typography>}
+          {e.status === 'expired' && (
+            <Typography component="span" variant="body2" color="text.secondary" title="Its file was removed after the period your organization keeps exports">
+              Expired — export again
+            </Typography>
+          )}
         </ListItem>
       ))}
     </List>

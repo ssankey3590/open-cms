@@ -903,6 +903,34 @@ Feature: Claude's command line
     When Claude runs `opencms.py unlock-user nobody@example.com`
     Then the command fails with status 404
 
+  Scenario: Seeing and changing how long records are kept (org admins)
+    When Claude runs `opencms.py retention`
+    Then the command fails with status 403
+    Given an org admin "Ada Admin"
+    And "Ada Admin" has given Claude a personal access token
+    When Claude runs `opencms.py retention`
+    Then the command's output contains:
+      """
+      { "settings": { "jobs": 7, "webhookDeliveries": 30, "exports": null }, "historyKeptVersions": 20, "lastRun": null }
+      """
+    When Claude runs `opencms.py set-retention --exports 30 --jobs 14 --audit-log forever`
+    Then the command's output contains:
+      """
+      { "settings": { "jobs": 14, "exports": 30, "auditLog": null, "entryHistory": null } }
+      """
+    And the data retention settings are:
+      | records                    | kept for |
+      | Finished jobs              | 14 days  |
+      | Webhook deliveries         | 30 days  |
+      | Finished scheduled actions | 90 days  |
+      | Exports                    | 30 days  |
+      | Audit log                  | forever  |
+      | Entry history              | forever  |
+    When Claude runs `opencms.py set-retention --jobs 0`
+    Then the command fails with status 400
+    When Claude runs `opencms.py set-retention`
+    Then the command fails with status 400
+
   Scenario: Seeing where you're signed in and signing out of other devices
     Given "Olive Owner" has signed in on the phone
     When Claude runs `opencms.py sessions`

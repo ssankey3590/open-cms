@@ -9,6 +9,8 @@ import { resetApiRateLimits } from '../src/http/rateLimit';
 beforeAll(async () => {
   const db = await connectDb(inject('mongoUri'), `test_${randomUUID().slice(0, 8)}`);
   await runMigrations(db, () => {});
+  // The daily clean-up the migrations queue; tests start it themselves when they need it.
+  await db.collection('jobs').deleteMany({});
 });
 
 afterEach(async () => {

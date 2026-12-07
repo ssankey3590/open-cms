@@ -329,7 +329,7 @@ export interface InvalidTemplateDetails { code: 'invalid_template'; errors: Temp
 export interface DocumentExport {
   id: string;
   format: OutputFormat;
-  status: 'queued' | 'running' | 'done' | 'failed';
+  status: 'queued' | 'running' | 'done' | 'failed' | 'expired';   // expired: the clean-up removed its file
   templateName: string;
   entryTitle: string;
   entryVersion?: number;
@@ -339,6 +339,7 @@ export interface DocumentExport {
   createdBy: Person;
   createdAt: string;
   completedAt?: string;
+  expiredAt?: string;
 }
 
 export interface BlueprintSummary {

@@ -4,11 +4,14 @@ import { closeDb, connectDb } from './db/mongo';
 import { startWorker } from './services/jobs';
 import { closeBrowser } from './services/render/pdf';
 import './services/documents';   // registers the export job
+import { scheduleMaintenance } from './services/retention';
 
 const PORT = process.env.PORT || 3001;
 
 async function main() {
   await connectDb();
+  // Migration 017 queues the first daily clean-up; this keeps one queued from then on.
+  await scheduleMaintenance();
   const server = createApp().listen(PORT, () => {
     console.log(`Server running on port ${PORT} (version ${process.env.APP_VERSION || 'dev'})`);
   });

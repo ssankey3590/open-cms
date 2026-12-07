@@ -117,6 +117,8 @@ python3 scripts/opencms.py unlock-user pat@example.com                     # org
 python3 scripts/opencms.py sign-out-user pat@example.com                   # org admins: end every browser session (tokens keep working)
 python3 scripts/opencms.py reset-password pat@example.com 'Temp0rary-Pass!'  # org admins: a temporary password they must change at next sign-in
 python3 scripts/opencms.py sessions                                        # where you're signed in; end-session <id|device>, end-other-sessions
+python3 scripts/opencms.py retention                                       # org admins: how long the daily clean-up keeps each kind of record
+python3 scripts/opencms.py set-retention --audit-log 365 --exports forever  # org admins: days or forever; --jobs, --webhook-deliveries, --scheduled-actions, --entry-history
 python3 scripts/opencms.py delete-project "Old Project"              # what deleting it would delete (nothing deleted)
 python3 scripts/opencms.py delete-project "Old Project" --confirm old-project   # deletes it and all it holds (owners)
 python3 scripts/opencms.py delete-team "Old Team"                    # what deleting it would delete (nothing deleted)
@@ -157,6 +159,9 @@ The `api` command reaches every endpoint the app uses (see `reference/api.md`). 
 - **Signing out is only when asked.** `end-other-sessions` signs the user out of every browser,
   including the one they're using (Claude's token isn't a session, so none is "this one");
   `sign-out-user` does the same to someone else. Say so first. Tokens keep working either way.
+- **Shortening a retention period deletes records for good** at the next daily clean-up (the
+  audit log, entry history, export files): `set-retention` only when asked, and say what the
+  new period removes first. History always keeps each entry's latest 20 versions.
 - **Resetting a password is only when asked.** `reset-password` signs the person out everywhere
   and gives them a temporary password (it must meet the password rules: 10+ characters with
   upper and lower case, a number and a symbol) that they must replace when they next sign in;

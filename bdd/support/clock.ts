@@ -28,4 +28,21 @@ export async function passTime(ms: number): Promise<void> {
   for (const s of await scheduledActions.find({ status: 'scheduled' }).toArray()) {
     await scheduledActions.updateOne({ _id: s._id }, { $set: { at: new Date(s.at.getTime() - ms) } });
   }
+  await ageRecords(ms);
+}
+
+// What the daily clean-up looks at (services/retention.ts) happened `ms` earlier: finished
+// jobs, webhook deliveries, finished scheduled actions, exports, audit records and history.
+async function ageRecords(ms: number): Promise<void> {
+  const c = collections();
+  const age = async (coll: { updateMany: (f: object, u: object[]) => Promise<unknown> }, field: string, filter: object = {}) => {
+    await coll.updateMany({ ...filter, [field]: { $exists: true } }, [{ $set: { [field]: { $subtract: [`$${field}`, ms] } } }]);
+  };
+  await age(c.jobs, 'updatedAt', { status: { $in: ['done', 'failed'] } });
+  await age(c.webhookDeliveries, 'createdAt');
+  await age(c.scheduledActions, 'finishedAt');
+  await age(c.exports, 'createdAt');
+  await age(c.auditLog, 'createdAt');
+  await age(c.entryVersions, 'createdAt');
+  await age(c.entryVersions, 'updatedAt');
 }

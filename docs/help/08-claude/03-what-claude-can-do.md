@@ -94,7 +94,8 @@ administrators can have it create teams and accounts, change people's organizati
 deactivate or reactivate accounts, unlock the sign-in of someone paused after [too many
 wrong passwords](../01-getting-started/01-signing-in.md), sign someone out of every browser, and
 reset someone's password: Claude sets a temporary password for you to pass on, and they pick
-their own when they next sign in.
+their own when they next sign in. They can also have it show or change [how long records are
+kept](../07-administration/10-data-retention.md) before the daily clean-up deletes them.
 
 If an administrator has reset *your* password, Claude can't do anything for you until you've
 signed in and chosen a new one: your token waits for it too.

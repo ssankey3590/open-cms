@@ -2,7 +2,7 @@
 // Zod at the route edge, so these types describe what is already in the database.
 import type { ObjectId } from 'mongodb';
 import type {
-  AssetKind, CustomRole, DocxTag, FieldDef, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RoleOverrides, TeamRole, TemplateBlock,
+  AssetKind, CustomRole, DocxTag, FieldDef, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, TeamRole, TemplateBlock,
   TemplateTheme, Translations, UserPreferences, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
@@ -206,14 +206,16 @@ export interface ExportDoc {
   environment?: string;
   tokenId?: ObjectId;
   locale?: string;              // render the entry in this locale (default: the project's default)
-  status: 'queued' | 'running' | 'done' | 'failed';
+  // expired: the daily clean-up removed its file (services/retention.ts); export again
+  status: 'queued' | 'running' | 'done' | 'failed' | 'expired';
   error?: string;
-  objectKey?: string;           // in the file store, once done
+  objectKey?: string;           // in the file store, once done; gone once expired
   filename?: string;
   size?: number;
   createdBy: ObjectId;
   createdAt: Date;
   completedAt?: Date;
+  expiredAt?: Date;
 }
 
 // System: background work (exports now, webhooks later). See services/jobs.ts.
@@ -446,6 +448,16 @@ export interface SessionDoc {
   expiresAt: Date;
   userAgent: string;            // as the browser sent it at sign-in
   ip: string;                   // req.ip (see TRUST_PROXY)
+}
+
+// Org-level, a single document (_id 'org'): settings for the whole organization.
+export interface OrgSettingsDoc {
+  _id: 'org';
+  retention?: Partial<RetentionSettings>;   // missing ones are RETENTION_DEFAULTS
+  retentionUpdatedAt?: Date;
+  retentionUpdatedBy?: ObjectId;
+  // The daily clean-up's last run, and how many records of each kind it removed.
+  maintenance?: { lastRunAt: Date; removed: Record<RetentionKind, number> };
 }
 
 export interface MigrationDoc {

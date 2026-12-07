@@ -119,6 +119,31 @@ def bulk_summary(results: list, verb: str) -> str:
     return f"{done} {verb}, {skipped} skipped" if skipped else f"{done} {verb}"
 
 
+# Data retention: the command's option → the API's kind and the settings page's label. Kept
+# alike with RETENTION_KINDS / RETENTION_LABELS in packages/shared/src/retention.ts.
+RETENTION_OPTIONS = (
+    ("jobs", "jobs", "finished jobs"), ("webhook-deliveries", "webhookDeliveries", "webhook deliveries"),
+    ("scheduled-actions", "scheduledActions", "finished scheduled actions"), ("exports", "exports", "exports and their files"),
+    ("audit-log", "auditLog", "audit log"), ("entry-history", "entryHistory", "entry history (each entry keeps its latest 20 versions)"),
+)
+
+
+def retention_changes(args: argparse.Namespace) -> dict:
+    """set-retention's options as the API's settings: whole days, or None for "forever"."""
+    changes = {}
+    for flag, kind, _ in RETENTION_OPTIONS:
+        value = getattr(args, flag.replace("-", "_"))
+        if value is None:
+            continue
+        if value.strip().lower() == "forever":
+            changes[kind] = None
+        elif value.strip().isdigit():
+            changes[kind] = int(value)
+        else:
+            raise OpenCMSError(400, f'--{flag}: give a number of days or "forever", not "{value}"')
+    return changes
+
+
 class OpenCMS:
     """A client for one OpenCMS, acting as the token's owner."""
 
@@ -448,6 +473,22 @@ class OpenCMS:
         everywhere, lets them sign in at once if wrong passwords had paused it, and is audited. Returns the person with
         mustChangePassword true and endedSessions."""
         return self.post(f"/users/{self._user(person)['id']}/password", {"password": password})
+
+    # ── Data retention (org admins) ───────────────────────────────────────────
+
+    def retention(self) -> dict:
+        """How long the daily clean-up keeps each kind of record (org admins): {settings, defaults} map jobs (finished),
+        webhookDeliveries, scheduledActions (finished), exports (their files), auditLog and entryHistory to days, null =
+        forever; historyKeptVersions (each entry always keeps its latest versions); lastRun {at, removed: counts} or null."""
+        return self.get("/settings/retention")
+
+    def set_retention(self, settings: dict) -> dict:
+        """Changes some periods (org admins; audited): settings maps kinds (see retention) to whole days from 1 to 3650,
+        or None to keep forever; kinds left out keep theirs. An export past its period loses its file and shows as expired.
+        Returns what retention returns."""
+        if not settings:
+            raise OpenCMSError(400, "Give at least one period to change")
+        return self.put("/settings/retention", settings)
 
     # ── Your sessions (where you're signed in) ────────────────────────────────
 
@@ -1863,6 +1904,9 @@ def main(argv: list[str] | None = None) -> int:
     cmd("sign-out-user", "sign someone out of every browser; their tokens keep working (org admins)", (("person",), {"help": "email, name or id"}))
     cmd("reset-password", "give someone a temporary password they must change when they next sign in (org admins)",
         (("person",), {"help": "email, name or id"}), (("password",), {"help": "the temporary password; the password rules apply"}))
+    cmd("retention", "how long the daily clean-up keeps each kind of record (org admins)")
+    cmd("set-retention", "change how long some records are kept: days, or forever (org admins; audited)",
+        *[((f"--{flag}",), {"metavar": "DAYS|forever", "help": label}) for flag, _, label in RETENTION_OPTIONS])
     cmd("sessions", "where you're signed in (browsers), newest first")
     cmd("end-session", "sign out of one browser", (("session",), {"help": "its id, or its device (e.g. \"Chrome on Windows\") when only one has it"}))
     cmd("end-other-sessions", "sign out of every browser (tokens keep working)")
@@ -2082,6 +2126,8 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "unlock-user": result = g.unlock_user(args.person)
             elif c == "sign-out-user": result = g.sign_out_user(args.person)
             elif c == "reset-password": result = g.reset_password(args.person, args.password)
+            elif c == "retention": result = g.retention()
+            elif c == "set-retention": result = g.set_retention(retention_changes(args))
             elif c == "sessions": result = g.sessions()
             elif c == "end-session": result = g.end_session(args.session)
             elif c == "end-other-sessions": result = g.end_other_sessions()
