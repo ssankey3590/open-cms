@@ -72,7 +72,7 @@ Organization (OpenCMS, one document; kept as a model so a second org isn't a rew
 ### Notifications
 
 - **In the app only** (the top bar's bell); email would need an SMTP server and is left for later. `notifications` is an org-level collection (`{ userId, type, projectId | teamId, entryIds, count, title, actorId?, action?, detail?, createdAt, readAt? }`, indexes `{ userId, createdAt }` and `{ userId, readAt }` from migration `018-notifications`).
-- **Kinds** (`NOTIFICATION_TYPES` in `packages/shared/src/notifications.ts`, which also makes the text, so the app, the API and Claude say the same): `review_requested` to every project member whose role may approve that entry (`entries.approve` after role and content type restrictions), `approved` and `returned_to_draft` to the entry's author, `schedule_failed` to the scheduler with the reason, `added_to_project` / `added_to_team` to the person added. Never to the person who did it, nor to deactivated accounts.
+- **Kinds** (`NOTIFICATION_TYPES` in `packages/shared/src/notifications.ts`, which also makes the text, so the app, the API and Claude say the same): `review_requested` to every project member whose role may approve that entry (`entries.approve` after role and content type restrictions), `approved` and `returned_to_draft` to the entry's author, `schedule_failed` to the scheduler with the reason, `added_to_project` / `added_to_team` to the person added, `mentioned` to each project member a comment mentions (§4 "Comments"). Never to the person who did it, nor to deactivated accounts.
 - **Made after the change commits**, in the services, so the API, the app and bulk actions behave alike: `moveEntry` (`services/workflow.ts`), the scheduled action job's `finish`, and the member routes. A `Notifier` collects them: one action sends at once; a bulk action passes one `Notifier` to every entry and sends at the end, so each person gets one notification per kind counting the entries. A failure to notify is logged and never fails the change.
 - **Reading re-checks access**: `GET /notifications[?unread=true]` (newest 50) and `GET /notifications/count` leave out notifications about a project the reader can no longer open, or whose entries they can no longer read, and teams they've left, so titles never leak. `POST /notifications/read { ids | all: true }` marks the caller's own.
 - **Opt-outs** per kind in `user.preferences.notifications` (`PATCH /account/preferences { notifications: { approved: false } }`; missing kinds are on), applied when notifications are made. The client asks for the count every minute (`NOTIFICATION_POLL_MS`).
@@ -241,6 +241,36 @@ fields and takes the rest as **pages** the writer adds, each one of the team's s
 - Every save sends the version being edited; a stale one gets a 409.
 - **Finding entries.** The list's search (`q`) matches the title or the text of any text field (single-line and multi-line text, rich text, tables; through groups, global fields and blocks; translations too). Every save stores those texts on the entry as `search: [{ field, text }]` (`searchParts` in shared `search.ts`: a part per value, labelled with the field's name, "Group › Field", "Summary (fr-fr)"; at most `SEARCH_LIMITS.maxChars`), so the search is one query: a case-insensitive match of the escaped text against `title` or `search.text` (never a pattern from the user). Numbers, choices, dates, references, assets and diagrams aren't searched. Content type, global field and section saves rebuild the parts of every entry of the content types they change when `searchSignature` (the text fields' uids, types and names) changes or fields move, and removing a language rebuilds them for the project, so a search never finds a removed field or misses a renamed one; migration 019 built them for existing entries. An item found in a field rather than its title carries `match: { field, text }` (`searchExcerpt`: the first matching part, shortened to the words around the text), which the list shows under the title. No text index: substring matches over one project's entries, like the title search before it.
 
+### Comments
+
+People discuss an entry in comment threads beside it (`services/comments.ts`, `routes/comments.ts`,
+`packages/shared/src/comments.ts`).
+
+- **Who.** Everyone with `entries.read` on the entry reads its comments, writes new ones, replies
+  and resolves or reopens threads (`/entries/:id/comments`, so a trashed entry's are a 404 like
+  the entry). Only a comment's author edits or deletes it (403 `not_your_comment`).
+- **Stored** project-scoped in `entry_comments` (`forProject(...).comments`, index
+  `{ projectId, entryId, createdAt }` from migration `021-entry-comments`): `{ entryId, threadId,
+  field?, body, mentions, createdBy, createdAt, editedAt?, deletedAt?, resolvedAt?, resolvedBy? }`.
+  A thread's first comment has `threadId` = its own id and holds the thread's `field` (a
+  top-level field uid, checked against the current schema: 400 `unknown_field`) and resolved
+  state; replies point at it (a reply to a reply joins the same thread). Text is plain, 1–5000
+  characters (`commentProblem`; 400 `invalid_comment`), at most 1000 comments an entry.
+- **Deleting** a first comment that has replies blanks it (`deletedAt`, shown as "Comment
+  deleted"); otherwise the comment goes, and a blanked first comment goes with its last reply.
+- **Mentions** are found by the server in the text (`findMentions`: `@` + a project member's name
+  or email at the start of a word, longest name first, not running on into another word), so the
+  app, the API and Claude only send text. The writer and people outside the project are never
+  mentioned. Each mentioned person gets a `mentioned` notification (opt-outs and read-time access
+  checks as §2); an edit notifies only people it mentions for the first time.
+- **Deleted with the entry**: deleting it forever and the Trash's purge delete its comments in
+  the same transaction (`deleteForever`); deleting the project removes them with everything in
+  `forProject`. They aren't a separate retention kind: they live as long as their entry.
+- The editor's **Comments** drawer (`pages/entries/EntryComments.tsx`, open threads counted on the
+  button, `?comments=open` opens it, as a mention's notification link does); `opencms.py comments`
+  / `comment` / `edit-comment` / `delete-comment` / `resolve-comment` / `mentionable`, MCP
+  `opencms_comments`.
+
 ### The Trash
 
 Deleting an entry moves it to the project's Trash instead of deleting it, so a misclick loses
@@ -260,7 +290,7 @@ nothing (`services/trash.ts`, `packages/shared/src/trash.ts`).
   published again on its own.
 - **Deleting forever** (`DELETE /trash/:id`), **emptying** (`DELETE /trash`, only the entries
   whose content type the caller has `entries.delete.any` for) and the **purge** delete the entry,
-  its history and its purge job in one transaction (audited `entry.deleted` with `forever`, or
+  its history, its comments and its purge job in one transaction (audited `entry.deleted` with `forever`, or
   `entry.purged`; webhooks `entry.deleted`). They need `entries.delete.any`, even for your own
   entries: they can't be undone, and contributors only have `.own`. A purge that runs early (a job
   run ahead of time) queues itself again for the entry's date.
@@ -337,7 +367,7 @@ fallback, then the default. Delivery `where` filters match default-locale values
 |---|---|
 | Org | `users`, `teams`, `team_members`, `sessions`, `personal_tokens`, `login_failures` (a single org is implicit for now; add `organizations` and `orgId` when a second org is needed) |
 | Team | `team_blueprints` (the team library), `team_sections` (the pages of flexible documents) |
-| Project | `projects` (includes `roleOverrides` and `customRoles`), `project_members`, `content_types`, `content_type_versions`, `global_fields`, `entries`, `entry_versions`, `document_templates`, `assets`, `exports`, `environments`, `published_entries`, `delivery_tokens`, `webhooks`, `webhook_deliveries`, `audit_log` |
+| Project | `projects` (includes `roleOverrides` and `customRoles`), `project_members`, `content_types`, `content_type_versions`, `global_fields`, `entries`, `entry_versions`, `entry_comments`, `document_templates`, `assets`, `exports`, `environments`, `published_entries`, `delivery_tokens`, `webhooks`, `webhook_deliveries`, `audit_log` |
 | System | `jobs`, `migrations` |
 
 Assets, export files and uploaded Word templates are stored in Garage (S3). Mongo holds only

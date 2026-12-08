@@ -27,6 +27,7 @@ import { createEntryAs, entryAudit, saveEntryAs, type Actor } from '../services/
 import { planDto, planImport, runImport, spreadsheetTable } from '../services/entryImport';
 import { SPREADSHEET_LIMITS } from '../services/spreadsheets';
 import { moveEntry } from '../services/workflow';
+import commentsRouter from './comments';
 import {
   entryActions,
   entryDto,
@@ -50,6 +51,8 @@ import {
 const router = Router({ mergeParams: true });
 
 const canRead = requirePermission('entries.read');
+
+router.use('/:entryId/comments', commentsRouter);   // comments and mentions
 
 async function contextFor(req: Request, uid: string): Promise<ContentTypeContext> {
   const ctx = await loadContentTypeContext(forProject(req.project!._id), uid);

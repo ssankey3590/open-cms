@@ -33,6 +33,9 @@ Once set up, ask Claude in your own words. Some examples:
   compares it with the entry as it is now and shows you what restoring would change.
 - Claude [finds entries](../02-entries/11-finding-entries.md) by the text in their titles and
   text fields, as the list's search does, and tells you which field each was found in.
+- Claude reads and writes [comments](../02-entries/13-comments-and-mentions.md) on entries: it
+  starts threads (on a field too), replies, resolves and reopens them, and mentions people with
+  @ and their name, who are notified. It edits or deletes only your own comments.
 - Claude can do one thing to many entries at once, as [bulk actions](../02-entries/10-bulk-actions.md)
   do: it tells you which entries it means first, then how many were done and why any were skipped.
 - Everything Claude does appears in the project's [audit log](../07-administration/06-audit-log.md)

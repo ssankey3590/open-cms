@@ -12,6 +12,7 @@ notifications you haven't read yet; it updates every minute.
 | Your entry is **returned to draft** | The person who created the entry |
 | **Scheduled publishing** you set up **fails** | The person who scheduled it, with the reason |
 | You're **added to a project** or a **team** | The person added |
+| Someone **mentions you** in a [comment](../02-entries/13-comments-and-mentions.md) | The person mentioned |
 
 You're never told about something you did yourself. When someone acts on many entries at once
 (see [bulk actions](../02-entries/10-bulk-actions.md)), you get one notification that counts

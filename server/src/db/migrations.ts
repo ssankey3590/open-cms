@@ -240,6 +240,14 @@ const MIGRATIONS: Migration[] = [
       await c.assets.createIndex({ projectId: 1, folderId: 1, createdAt: -1 });
     },
   },
+  {
+    id: '021-entry-comments',
+    async up(db) {
+      const c = collections(db);
+      // An entry's comments in order (services/comments.ts), and deleting them with it.
+      await c.entryComments.createIndex({ projectId: 1, entryId: 1, createdAt: 1 });
+    },
+  },
 ];
 
 // Not safe to run from two processes at once; the stack runs a single app container.

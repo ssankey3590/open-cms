@@ -83,6 +83,7 @@ Feature: Claude Desktop's connector
       | opencms_sessions        |
       | opencms_retention       |
       | opencms_notifications   |
+      | opencms_comments        |
       | opencms_delete_project  |
       | opencms_api             |
     And every tool says what it does and which arguments it needs
@@ -651,6 +652,65 @@ Feature: Claude Desktop's connector
     Then the tool's result contains:
       """
       { "unfiled": 0, "items": [{ "name": "Harbor", "assets": 1 }] }
+      """
+
+  Scenario: Discussing an entry in comments with a tool
+    Given "Eddie Editor" is an editor of the project
+    And "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    When Claude Desktop calls the tool "opencms_comments" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "action": "add", "text": "@Eddie Editor please check the contacts", "field": "contacts" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "field": "contacts", "fieldName": "Contacts", "comments": [{ "mentions": [{ "name": "Eddie Editor" }] }] }
+      """
+    And the tool's result "comments.0.id" is remembered as "question"
+    And the first notification of "Eddie Editor" says "Olive Owner mentioned you in a comment on “Harbor opens”"
+    When Claude Desktop calls the tool "opencms_comments" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "action": "reply", "comment": "{var:question}", "text": "Done." }
+      """
+    And Claude Desktop calls the tool "opencms_comments" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "action": "resolve", "comment": "{var:question}" }
+      """
+    Then the tool's result contains:
+      """
+      { "resolved": true, "comments": [{ "body": "@Eddie Editor please check the contacts" }, { "body": "Done." }] }
+      """
+    When Claude Desktop calls the tool "opencms_comments" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}" }
+      """
+    Then the tool's result contains:
+      """
+      { "open": 0, "threads": [{ "resolved": true }] }
+      """
+    When Claude Desktop calls the tool "opencms_comments" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "action": "edit", "comment": "{var:question}", "text": "Please check the contacts" }
+      """
+    Then the tool's result contains:
+      """
+      { "comments": [{ "body": "Please check the contacts" }, { "body": "Done." }] }
+      """
+    When Claude Desktop calls the tool "opencms_comments" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "action": "delete", "comment": "{var:question}" }
+      """
+    Then the tool's result contains:
+      """
+      { "deleted": true }
+      """
+    When Claude Desktop calls the tool "opencms_comments" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "action": "people" }
+      """
+    Then the tool's result contains:
+      """
+      [{ "name": "Eddie Editor" }, { "name": "Olive Owner" }]
       """
 
   Scenario: Doing one thing to many entries at once with a tool

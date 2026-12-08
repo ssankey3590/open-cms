@@ -484,3 +484,31 @@ export interface AppNotification {
   entryId: string | null;   // one entry; null for a bulk action's
   entryIds: string[];
 }
+
+// GET /api/projects/:id/entries/:entryId/comments (server/src/services/comments.ts)
+export interface EntryComment {
+  id: string;
+  body: string;
+  author: { id: string; name: string | null };
+  createdAt: string;
+  editedAt: string | null;
+  deleted: boolean;
+  mentions: { id: string; name: string | null }[];
+  mine: boolean;
+}
+
+export interface CommentThread {
+  id: string;
+  field: string | null;
+  fieldName: string | null;
+  resolved: boolean;
+  resolvedAt: string | null;
+  resolvedBy: { id: string; name: string | null } | null;
+  comments: EntryComment[];
+}
+
+export interface CommentList {
+  threads: CommentThread[];
+  open: number;
+  total: number;
+}

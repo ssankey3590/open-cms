@@ -284,6 +284,25 @@ export interface ScheduledActionDoc {
   cancelledBy?: ObjectId;
 }
 
+// Project-scoped. A comment on an entry (docs/design.md §4 "Comments"). A thread's first
+// comment has threadId = its own _id and carries the thread's field and resolved state;
+// replies point at it. Deleted with their entry when it's deleted for good.
+export interface EntryCommentDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  entryId: ObjectId;
+  threadId: ObjectId;
+  field?: string;               // first comment: the top-level field uid it's about
+  body: string;                 // '' once deleted
+  mentions: ObjectId[];         // project members mentioned in body
+  createdBy: ObjectId;
+  createdAt: Date;
+  editedAt?: Date;
+  deletedAt?: Date;             // a first comment deleted while its thread had replies
+  resolvedAt?: Date;            // first comment: the thread is resolved
+  resolvedBy?: ObjectId;
+}
+
 // Project-scoped. Read access to one environment's published content. Only a hash of
 // the token is stored; the token itself is shown once, when created.
 export interface DeliveryTokenDoc {

@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   BLOCK_KEY,
   STAGE_LABELS,
@@ -67,6 +67,7 @@ import { useEntryExports } from './useEntryExports';
 import { NewSectionDialog, type NewSection } from './NewSectionDialog';
 import { FixedContentTypeDialog, type FixedContentTypeRequest } from './FixedContentTypeDialog';
 import { PublishDialog } from './PublishDialog';
+import { EntryComments } from './EntryComments';
 import { formatWhen, scheduledActionLabel } from '../../utils/scheduleTime';
 import { TranslationEditor } from './TranslationEditor';
 import { VersionChanges } from './VersionChanges';
@@ -140,6 +141,7 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
   const [actionError, setActionError] = useState('');
   const [pendingTransition, setPendingTransition] = useState<{ to: WorkflowStage; label: string } | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const [searchParams] = useSearchParams();
   // The steps drawer: beside the content on wide screens, open at first; over it on narrow
   // ones (no room beside), closed at first and closed again once a step is picked.
   const wide = useMediaQuery((theme: Theme) => theme.breakpoints.up('lg'), { noSsr: true });
@@ -537,6 +539,7 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
               )}
               {view === 'form' && <Button variant="outlined" onClick={() => setShowDocument(d => !d)}>{showDocument ? 'Hide document' : 'Preview'}</Button>}
               <Button variant="outlined" aria-haspopup="dialog" onClick={() => setShowHistory(true)}>History</Button>
+              <EntryComments projectId={projectId} entryId={saved.id} fields={schema} initiallyOpen={searchParams.get('comments') === 'open'} />
               {library && meta.actions.canManageContentTypes && (
                 <Button variant="outlined" disabled={status === 'conflict'} onClick={() => setMakingType(true)}>Make content type…</Button>
               )}

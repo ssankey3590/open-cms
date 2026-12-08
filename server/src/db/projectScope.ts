@@ -15,7 +15,7 @@ import { collections, getDb } from './mongo';
 import type {
   AssetDoc, AssetFolderDoc,
   DiagramRenderDoc,
-  AuditDoc, ContentTypeDoc, ContentTypeVersionDoc, DeliveryTokenDoc, DocumentTemplateDoc, EntryDoc, EntryVersionDoc, EnvironmentDoc, ExportDoc,
+  AuditDoc, ContentTypeDoc, EntryCommentDoc, ContentTypeVersionDoc, DeliveryTokenDoc, DocumentTemplateDoc, EntryDoc, EntryVersionDoc, EnvironmentDoc, ExportDoc,
   GlobalFieldDoc, ProjectMemberDoc, PublishedEntryDoc, ScheduledActionDoc, WebhookDeliveryDoc, WebhookDoc,
 } from './schema';
 
@@ -57,6 +57,7 @@ export function forProject(projectId: ObjectId) {
     contentTypeVersions: scopedCollection<ContentTypeVersionDoc>(c.contentTypeVersions, projectId),
     entries: scopedCollection<EntryDoc>(c.entries, projectId),
     entryVersions: scopedCollection<EntryVersionDoc>(c.entryVersions, projectId),
+    comments: scopedCollection<EntryCommentDoc>(c.entryComments, projectId),
     templates: scopedCollection<DocumentTemplateDoc>(c.documentTemplates, projectId),
     exports: scopedCollection<ExportDoc>(c.exports, projectId),
     environments: scopedCollection<EnvironmentDoc>(c.environments, projectId),

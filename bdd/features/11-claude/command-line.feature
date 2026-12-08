@@ -1072,6 +1072,58 @@ Feature: Claude's command line
     When Claude runs `opencms.py read-notifications`
     Then the command fails with status 400
 
+  Scenario: Discussing an entry in comments and mentioning someone
+    Given "Eddie Editor" is an editor of the project
+    And "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    When Claude runs `opencms.py comment "Harbor Site" {entry:Harbor opens} "@Eddie Editor is the summary right?" --field summary`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "field": "summary", "fieldName": "Summary", "resolved": false,
+        "comments": [{ "body": "@Eddie Editor is the summary right?", "author": { "name": "Olive Owner" }, "mentions": [{ "name": "Eddie Editor" }] }] }
+      """
+    And the command's output "comments.0.id" is remembered as "question"
+    And the first notification of "Eddie Editor" says "Olive Owner mentioned you in a comment on “Harbor opens”"
+    When Claude runs `opencms.py comment "Harbor Site" {entry:Harbor opens} "Checked, it is." --reply-to {var:question}`
+    Then the command's output contains:
+      """
+      { "comments": [{ "body": "@Eddie Editor is the summary right?" }, { "body": "Checked, it is." }] }
+      """
+    When Claude runs `opencms.py edit-comment "Harbor Site" {entry:Harbor opens} {var:question} "Is the summary right?"`
+    Then the command's output contains:
+      """
+      { "comments": [{ "body": "Is the summary right?", "mentions": [] }, { "body": "Checked, it is." }] }
+      """
+    When Claude runs `opencms.py resolve-comment "Harbor Site" {entry:Harbor opens} {var:question}`
+    Then the command's output contains:
+      """
+      { "resolved": true, "resolvedBy": { "name": "Olive Owner" } }
+      """
+    When Claude runs `opencms.py comments "Harbor Site" {entry:Harbor opens} --open`
+    Then the command's output contains:
+      """
+      { "open": 0, "threads": [] }
+      """
+    When Claude runs `opencms.py resolve-comment "Harbor Site" {entry:Harbor opens} {var:question} --reopen`
+    And Claude runs `opencms.py delete-comment "Harbor Site" {entry:Harbor opens} {var:question}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "deleted": true }
+      """
+    When Claude runs `opencms.py comments "Harbor Site" {entry:Harbor opens}`
+    Then the command's output contains:
+      """
+      { "open": 1, "threads": [{ "comments": [{ "deleted": true }, { "body": "Checked, it is." }] }] }
+      """
+    When Claude runs `opencms.py mentionable "Harbor Site" {entry:Harbor opens}`
+    Then the command's output contains:
+      """
+      [{ "name": "Eddie Editor", "email": "eddie.editor@example.com" }, { "name": "Olive Owner" }]
+      """
+    When Claude runs `opencms.py comment "Harbor Site" {entry:Harbor opens} "Hi" --field budget`
+    Then the command fails with status 400 and code "unknown_field"
+
   Scenario: Seeing where you're signed in and signing out of other devices
     Given "Olive Owner" has signed in on the phone
     When Claude runs `opencms.py sessions`

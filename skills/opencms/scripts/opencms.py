@@ -496,7 +496,7 @@ class OpenCMS:
 
     def notifications(self, unread: bool = False) -> list:
         """Your newest notifications (at most 50), newest first: [{id, type (review_requested, approved, returned_to_draft,
-        schedule_failed, added_to_project, added_to_team), text, title, count (entries, more than 1 for a bulk action), read,
+        schedule_failed, added_to_project, added_to_team, mentioned), text, title, count (entries, more than 1 for a bulk action), read,
         createdAt, actor {id, name} or null, projectId, teamId, entryId (one entry) or null, entryIds}]. unread: only unread
         ones. Ones about projects you can no longer see are left out."""
         return self.get("/notifications", unread="true") if unread else self.get("/notifications")
@@ -1035,6 +1035,39 @@ class OpenCMS:
         note?}]}. Values are text: linked entries by title, files by name, list items numbered from 1."""
         return self.request("GET", f"/projects/{pid}/entries/{eid}/versions/compare",
                             query={"from": version, **({"to": to} if to is not None else {})})
+
+    # ── Comments on entries ──────────────────────────────────────────────────
+
+    def comments(self, pid: str, eid: str, open_only: bool = False) -> dict:
+        """An entry's comment threads, oldest first: {threads: [{id, field (top-level field uid) or null, fieldName, resolved,
+        resolvedBy, comments: [{id, body, author {id, name}, createdAt, editedAt, deleted, mentions [{id, name}], mine}]}],
+        open, total}. open_only: only threads that aren't resolved."""
+        return self.request("GET", f"/projects/{pid}/entries/{eid}/comments", query={"open": "true"} if open_only else None)
+
+    def mentionable(self, pid: str, eid: str) -> list:
+        """The people a comment can mention: [{id, name, email}]. Write "@" and their name (or email) in the text."""
+        return self.get(f"/projects/{pid}/entries/{eid}/comments/people")
+
+    def comment(self, pid: str, eid: str, text: str, field: str | None = None, reply_to: str | None = None) -> dict:
+        """Starts a thread (on one top-level field: its uid) or replies in the thread of reply_to (any comment id in it).
+        "@Name" or "@email" of a project member mentions them: they get a notification. Returns the thread."""
+        body: dict = {"body": text}
+        if field: body["field"] = field
+        if reply_to: body["replyTo"] = reply_to
+        return self.post(f"/projects/{pid}/entries/{eid}/comments", body)
+
+    def edit_comment(self, pid: str, eid: str, comment_id: str, text: str) -> dict:
+        """Changes one of your own comments (people newly mentioned are told). Returns the thread."""
+        return self.patch(f"/projects/{pid}/entries/{eid}/comments/{comment_id}", {"body": text})
+
+    def delete_comment(self, pid: str, eid: str, comment_id: str) -> dict:
+        """Deletes one of your own comments (a thread's first comment shows as deleted while it has replies)."""
+        self.delete(f"/projects/{pid}/entries/{eid}/comments/{comment_id}")
+        return {"deleted": True}
+
+    def resolve_comment(self, pid: str, eid: str, comment_id: str, reopen: bool = False) -> dict:
+        """Resolves (or reopens) the thread of a comment. Returns the thread."""
+        return self.post(f"/projects/{pid}/entries/{eid}/comments/{comment_id}/{'reopen' if reopen else 'resolve'}", {})
 
     def restore_entry(self, pid: str, eid: str, version: int) -> dict:
         """Restores an earlier version: its field values are saved as a new version (as the history panel does), so
@@ -2073,6 +2106,16 @@ def main(argv: list[str] | None = None) -> int:
     cmd("entry-version", "one saved version of an entry, with its values", pid, (("entry",), {}), (("version",), {"type": int}))
     cmd("compare-versions", "what changed from a saved version to now (or to another version)", pid, (("entry",), {}),
         (("version",), {"type": int}), (("--to",), {"type": int, "help": "compare with this version instead of the entry as it is now"}))
+    cmd("comments", "an entry's comment threads, oldest first", pid, (("entry",), {}),
+        (("--open",), {"action": "store_true", "help": "only threads that aren't resolved"}))
+    cmd("mentionable", "the people a comment on the entry can mention with @name", pid, (("entry",), {}))
+    cmd("comment", "comment on an entry (\"@Name\" mentions a project member), or reply in a thread", pid, (("entry",), {}),
+        (("text",), {}), (("--field",), {"help": "the top-level field uid the comment is about"}),
+        (("--reply-to",), {"help": "a comment id: reply in its thread"}))
+    cmd("edit-comment", "change one of your comments", pid, (("entry",), {}), (("comment",), {"help": "comment id"}), (("text",), {}))
+    cmd("delete-comment", "delete one of your comments", pid, (("entry",), {}), (("comment",), {"help": "comment id"}))
+    cmd("resolve-comment", "resolve a comment's thread", pid, (("entry",), {}), (("comment",), {"help": "comment id"}),
+        (("--reopen",), {"action": "store_true", "help": "reopen it instead"}))
     cmd("restore", "save an earlier version's values as the entry's newest version", pid, (("entry",), {}), (("version",), {"type": int}))
     cmd("exports", "an entry's recent exports", pid, (("entry",), {}))
     cmd("download-export", "save a finished export's file", pid, (("export",), {"help": "export id"}), (("--out",), {"help": "file or folder"}))
@@ -2299,6 +2342,12 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "empty-trash": result = g.empty_trash(project())
             elif c == "history": result = g.entry_history(project(), args.entry)
             elif c == "entry-version": result = g.entry_version(project(), args.entry, args.version)
+            elif c == "comments": result = g.comments(project(), args.entry, args.open)
+            elif c == "mentionable": result = g.mentionable(project(), args.entry)
+            elif c == "comment": result = g.comment(project(), args.entry, args.text, args.field, args.reply_to)
+            elif c == "edit-comment": result = g.edit_comment(project(), args.entry, args.comment, args.text)
+            elif c == "delete-comment": result = g.delete_comment(project(), args.entry, args.comment)
+            elif c == "resolve-comment": result = g.resolve_comment(project(), args.entry, args.comment, args.reopen)
             elif c == "compare-versions": result = g.compare_versions(project(), args.entry, args.version, args.to)
             elif c == "restore": result = g.restore_entry(project(), args.entry, args.version)
             elif c == "exports": result = g.entry_exports(project(), args.entry)

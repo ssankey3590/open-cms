@@ -547,13 +547,26 @@ TOOLS: list[dict] = [
                      "settings": {"type": "object", "description": "set: kinds → days, or null for forever"}}}},
     {"name": "opencms_notifications",
      "description": "The user's in-app notifications (the bell): the newest 50, newest first, each with type (review_requested, "
-                    "approved, returned_to_draft, schedule_failed, added_to_project, added_to_team), text, count (entries; more "
+                    "approved, returned_to_draft, schedule_failed, added_to_project, added_to_team, mentioned), text, count (entries; more "
                     "than 1 for a bulk action), read, projectId, entryId (one entry) and entryIds. action list (default; unread: "
                     "only unread ones) or read (ids, or all: true) marks them as read and returns {marked}.",
      "inputSchema": {"type": "object", "properties": {"action": S("default list", enum=["list", "read"]),
                      "unread": {"type": "boolean", "description": "list: only unread ones"},
                      "ids": {"type": "array", "items": {"type": "string"}, "description": "read: notification ids"},
                      "all": {"type": "boolean", "description": "read: every one"}}}},
+    {"name": "opencms_comments",
+     "description": "Comments on an entry: threads on the entry or one of its top-level fields, with replies. action list (default; "
+                    "open: only unresolved threads) returns {threads: [{id, field, fieldName, resolved, comments: [{id, body, author, "
+                    "mentions, deleted, mine}]}], open, total}; add (text, field?) starts a thread; reply (comment, text) answers in "
+                    "that comment's thread; edit / delete (comment) change only the user's own; resolve / reopen (comment) a thread; "
+                    "people lists who can be mentioned. \"@Name\" or \"@email\" of a project member in the text mentions them and "
+                    "notifies them. add, reply, edit, resolve and reopen return the thread.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
+                     "action": S("default list", enum=["list", "add", "reply", "edit", "delete", "resolve", "reopen", "people"]),
+                     "text": S("add, reply, edit: the comment"), "field": S("add: the top-level field uid it's about"),
+                     "comment": S("reply, edit, delete, resolve, reopen: a comment id"),
+                     "open": {"type": "boolean", "description": "list: only unresolved threads"}},
+                     "required": ["project", "entry_id"]}},
     {"name": "opencms_sessions",
      "description": "Where the user is signed in (browsers), newest first: device (e.g. \"Chrome on Windows\"), ip, current, createdAt, "
                     "lastSeenAt. action end (session: its id, or its device when only one has it) signs out of that browser; end_others "
@@ -807,6 +820,15 @@ def call_tool(name: str, a: dict):
         if (a.get("action") or "list") == "read":
             return g.read_notifications(a.get("ids"), bool(a.get("all")))
         return g.notifications(bool(a.get("unread")))
+    if name == "opencms_comments":
+        p, e, action = pid(), a["entry_id"], a.get("action") or "list"
+        if action == "add": return g.comment(p, e, a["text"], a.get("field"))
+        if action == "reply": return g.comment(p, e, a["text"], reply_to=a["comment"])
+        if action == "edit": return g.edit_comment(p, e, a["comment"], a["text"])
+        if action == "delete": return g.delete_comment(p, e, a["comment"])
+        if action in ("resolve", "reopen"): return g.resolve_comment(p, e, a["comment"], reopen=action == "reopen")
+        if action == "people": return g.mentionable(p, e)
+        return g.comments(p, e, bool(a.get("open")))
     if name == "opencms_sessions":
         action = a.get("action") or "list"
         if action == "end": return g.end_session(a["session"])
