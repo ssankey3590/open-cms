@@ -90,6 +90,26 @@ describe('color scheme setting', () => {
   });
 });
 
+describe('requests from other websites', () => {
+  it('the app sends its security token with changes; a request without it changes nothing', async () => {
+    // Pages can read the token's cookie, never the sign-in cookie (HttpOnly).
+    const cookies = await page.evaluate(() => document.cookie);
+    expect(cookies).toMatch(/(^|; )csrf_token=[\w-]+/);
+    expect(cookies).not.toMatch(/(^|; )token=/);
+
+    // What a page on another website can make the browser send: the cookies, but no token.
+    const refused = await page.evaluate(async () => {
+      const res = await fetch('/api/account/preferences', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ colorScheme: 'dark' }),
+      });
+      return { status: res.status, body: await res.json() };
+    });
+    expect(refused).toMatchObject({ status: 403, body: { details: { code: 'csrf_failed' } } });
+    const me = await ui.api<{ user: { preferences: { colorScheme: string } } }>('/auth/me');
+    expect(me.user.preferences.colorScheme).toBe('system');
+  });
+});
+
 describe("where you're signed in", () => {
   it('lists this browser and the others, and signs out of the others, then this one', async () => {
     // The browser of the test above is still signed in as the same person.

@@ -15,7 +15,7 @@ import { collections } from '../../server/src/db/mongo';
 import { runDueJobs } from '../../server/src/services/jobs';
 import { renderers } from '../support/env';
 import { assert } from '../support/expect';
-import { app, type OpenCMSWorld } from '../support/world';
+import { app, withCsrfToken, type OpenCMSWorld } from '../support/world';
 
 const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
@@ -556,7 +556,7 @@ Given('a file {string} of {int} MB', function (this: OpenCMSWorld, name: string,
 
 async function uploadWordTemplate(world: OpenCMSWorld, actor: string, name: string, contentType: string, file: string) {
   const res = await request(app).post(world.projectPath(`/templates/docx?contentType=${toUid(contentType)}&name=${encodeURIComponent(name)}`))
-    .set('Cookie', await world.cookie(actor)).set('Content-Type', DOCX_TYPE).set('X-Filename', encodeURIComponent(file))
+    .set('Cookie', await world.cookie(actor)).use(withCsrfToken).set('Content-Type', DOCX_TYPE).set('X-Filename', encodeURIComponent(file))
     .send(namedFile(world, file));
   world.response = res;
   remember(world, res);
@@ -575,7 +575,7 @@ Given('the project has the Word template {string} for {string} from {string}', a
 When('{string} replaces the file of the template {string} with {string}', async function (this: OpenCMSWorld, actor: string, name: string, file: string) {
   const { version } = await templateNow(this, name);
   this.response = await request(app).put(this.projectPath(`/templates/${templateId(this, name)}/file?version=${String(version)}`))
-    .set('Cookie', await this.cookie(actor)).set('Content-Type', DOCX_TYPE).set('X-Filename', encodeURIComponent(file))
+    .set('Cookie', await this.cookie(actor)).use(withCsrfToken).set('Content-Type', DOCX_TYPE).set('X-Filename', encodeURIComponent(file))
     .send(namedFile(this, file));
 });
 
@@ -620,7 +620,7 @@ Given('a file {string} that isn\'t text', function (this: OpenCMSWorld, name: st
 
 async function uploadMarkdownTemplate(world: OpenCMSWorld, actor: string, name: string, contentType: string, file: string) {
   const res = await request(app).post(world.projectPath(`/templates/markdown?contentType=${toUid(contentType)}&name=${encodeURIComponent(name)}`))
-    .set('Cookie', await world.cookie(actor)).set('Content-Type', 'text/markdown').set('X-Filename', encodeURIComponent(file))
+    .set('Cookie', await world.cookie(actor)).use(withCsrfToken).set('Content-Type', 'text/markdown').set('X-Filename', encodeURIComponent(file))
     .send(namedFile(world, file));
   world.response = res;
   remember(world, res);
@@ -695,7 +695,7 @@ Given('the project has an image asset {string} of {int} by {int} pixels', async 
   const jpeg = /\.jpe?g$/i.test(name);
   const img = sharp({ create: { width, height, channels: 3, background: '#1a5276' } });
   const data = await (jpeg ? img.jpeg() : img.png()).toBuffer();
-  const res = await request(app).post(this.projectPath('/assets')).set('Cookie', await this.cookie(await this.ownerOf()))
+  const res = await request(app).post(this.projectPath('/assets')).set('Cookie', await this.cookie(await this.ownerOf())).use(withCsrfToken)
     .set('Content-Type', jpeg ? 'image/jpeg' : 'image/png').set('X-Filename', encodeURIComponent(name)).send(data);
   assert.equal(res.status, 201, JSON.stringify(res.body));
   this.vars.set(name, res.body.id);

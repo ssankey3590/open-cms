@@ -2,6 +2,7 @@
 // access tokens.
 import { createHmac } from 'node:crypto';
 import { Given, Then, When, type DataTable } from '@cucumber/cucumber';
+import { CSRF_COOKIE, csrfTokenIn } from '@opencms/shared';
 import { ObjectId } from 'mongodb';
 import request, { type Response } from 'supertest';
 import { collections } from '../../server/src/db/mongo';
@@ -86,6 +87,24 @@ Then('the session cookie is cleared', function (this: OpenCMSWorld) {
   const cookie = setCookies(this.lastResponse()).find(c => c.startsWith('token='));
   assert.ok(cookie, 'The token cookie wasn\'t touched');
   assert.match(cookie, /Expires=Thu, 01 Jan 1970/);
+});
+
+// ── Requests from other websites (CSRF) ─────────────────────────────────────────────
+
+Then('a security token cookie that OpenCMS\'s pages can read is set', function (this: OpenCMSWorld) {
+  const cookie = setCookies(this.lastResponse()).find(c => c.startsWith(`${CSRF_COOKIE}=`));
+  assert.ok(cookie, 'No security token cookie was set');
+  assert.doesNotMatch(cookie, /HttpOnly/i);
+  assert.ok(csrfTokenIn(cookie), 'The security token cookie is empty');
+});
+
+// The browser sends the person's cookies, but the page can't read the token to send it too.
+When('a page on another website makes the browser of {string} send {word} {string}', async function (this: OpenCMSWorld, name: string, method: Method, path: string) {
+  await this.send(name, method, path, undefined, { fromAnotherSite: true });
+});
+
+When('a page on another website makes the browser of {string} send {word} {string} with:', async function (this: OpenCMSWorld, name: string, method: Method, path: string, body: string) {
+  await this.send(name, method, path, this.json(body), { fromAnotherSite: true });
 });
 
 // ── Protection against password guessing ────────────────────────────────────────────
@@ -415,7 +434,8 @@ async function deviceCookie(world: OpenCMSWorld, name: string, device: string): 
 
 // The session id inside the cookie's token (its payload's sid).
 function sessionId(cookie: string): string {
-  const payload = JSON.parse(Buffer.from(cookie.slice('token='.length).split('.')[1]!, 'base64url').toString()) as { sid?: string };
+  const token = /(?:^|; )token=([^;]+)/.exec(cookie)?.[1] ?? '';
+  const payload = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString()) as { sid?: string };
   if (!payload.sid) throw new Error('The cookie names no session');
   return payload.sid;
 }
@@ -430,14 +450,41 @@ async function signedIn(world: OpenCMSWorld, name: string, device: string): Prom
   return res.status === 200 && res.body.user.email === world.user(name).email;
 }
 
-Given('{string} has signed in on the {word}', async function (this: OpenCMSWorld, name: string, device: string) {
+// The cookies a browser keeps from a response, on top of those it had: name=value pairs.
+function keepCookies(res: Response, had = ''): string {
+  const jar = new Map(had.split('; ').filter(Boolean).map(c => [c.split('=')[0]!, c]));
+  for (const c of setCookies(res)) {
+    const pair = c.split(';')[0]!;
+    jar.set(pair.split('=')[0]!, pair);
+  }
+  return [...jar.values()].join('; ');
+}
+
+async function signInOn(world: OpenCMSWorld, name: string, device: string): Promise<Response> {
   const userAgent = DEVICES[device];
   if (!userAgent) throw new Error(`Unknown device "${device}" (${Object.keys(DEVICES).join(', ')})`);
-  const res = await this.send(null, 'POST', '/api/auth/login', { email: this.user(name).email, password: PASSWORD }, { headers: { 'User-Agent': userAgent } });
+  const res = await world.send(null, 'POST', '/api/auth/login', { email: world.user(name).email, password: PASSWORD }, { headers: { 'User-Agent': userAgent } });
   assert.equal(res.status, 200, JSON.stringify(res.body));
-  const cookie = setCookies(res).find(c => c.startsWith('token='));
-  assert.ok(cookie, 'No token cookie was set');
+  assert.ok(setCookies(res).some(c => c.startsWith('token=')), 'No token cookie was set');
+  return res;
+}
+
+Given('{string} has signed in on the {word}', async function (this: OpenCMSWorld, name: string, device: string) {
+  this.vars.set(deviceKey(name, device), keepCookies(await signInOn(this, name, device)));
+});
+
+// Signed in before OpenCMS had security tokens: the browser has the sign-in cookie only.
+Given('{string} signed in on the {word} before security tokens', async function (this: OpenCMSWorld, name: string, device: string) {
+  const cookie = setCookies(await signInOn(this, name, device)).find(c => c.startsWith('token='))!;
   this.vars.set(deviceKey(name, device), cookie.split(';')[0]!);
+});
+
+// The app asks who is signed in whenever it loads (GET /api/auth/me).
+When('{string} opens OpenCMS on the {word}', async function (this: OpenCMSWorld, name: string, device: string) {
+  const had = await deviceCookie(this, name, device);
+  const res = await sendOn(this, name, device, 'GET', '/api/auth/me');
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  this.vars.set(deviceKey(name, device), keepCookies(res, had));
 });
 
 When('{string} lists their sessions on the {word}', async function (this: OpenCMSWorld, name: string, device: string) {

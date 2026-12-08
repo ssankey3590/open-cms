@@ -33,7 +33,7 @@ import { documentViewPage } from '../../client/src/utils/documentView';
 import { stepOfPath, stepPaths, type StepFields } from '../../client/src/utils/entrySteps';
 import { passTime } from '../support/clock';
 import { assert, expectSubset } from '../support/expect';
-import { app, type OpenCMSWorld } from '../support/world';
+import { app, withCsrfToken, type OpenCMSWorld } from '../support/world';
 
 const yes = (v: string | undefined) => /^(yes|true|y|x)$/i.test(v?.trim() ?? '');
 
@@ -488,7 +488,7 @@ Then('the entry {string} has no translations', async function (this: OpenCMSWorl
 
 // The file as bytes (JSON errors as JSON), kept as the last response.
 async function exportEntries(world: OpenCMSWorld, actor: string, body: Record<string, unknown>) {
-  const res = await request(app).post(world.projectPath('/entries/spreadsheet')).set('Cookie', await world.cookie(actor)).send(body)
+  const res = await request(app).post(world.projectPath('/entries/spreadsheet')).set('Cookie', await world.cookie(actor)).use(withCsrfToken).send(body)
     .buffer(true).parse((r, cb) => {
       const chunks: Buffer[] = [];
       r.on('data', (c: Buffer) => chunks.push(c));

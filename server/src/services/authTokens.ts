@@ -5,7 +5,8 @@ import { SESSION_TTL_MS } from './sessions';
 
 export const TOKEN_COOKIE = 'token';
 
-function jwtSecret(): string {
+// Also keys the CSRF tokens (http/csrf.ts).
+export function jwtSecret(): string {
   const secret = process.env.JWT_SECRET;
   if (!secret) throw new Error('JWT_SECRET is not set');
   return secret;

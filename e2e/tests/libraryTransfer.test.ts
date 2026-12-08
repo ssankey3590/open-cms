@@ -65,7 +65,7 @@ describe('moving a team library between installations', () => {
   it('imports it after a preview', async () => {
     // As if on another installation: the item isn't in this library any more.
     const item = (await ui.api<{ id: string; uid: string }[]>(`/teams/${teamId}/library`)).find(i => i.uid === 'meeting_notes')!;
-    expect(await page.evaluate(async u => (await fetch(u, { method: 'DELETE' })).status, `/api/teams/${teamId}/library/${item.id}`)).toBe(204);
+    expect(await ui.api(`/teams/${teamId}/library/${item.id}`, 'DELETE')).toBeNull();
     await ui.goto(`/teams/${teamId}`);
     await ui.clickTab('Library');
 

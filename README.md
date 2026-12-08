@@ -406,6 +406,11 @@ through, which it does by default.
   notifications (entries submitted for review, approved or returned to draft, failed scheduled
   actions, being added to a team or project). The migration adds the `notifications` indexes.
   They're kept 90 days, a new kind on the **Data retention** page. There's no email yet.
+- **Protection against requests from other websites (CSRF).** Changes made with the sign-in
+  cookie now also need the session's security token, which the app's pages send for you. No
+  one has to sign in again (the app picks the token up when it loads), but a browser tab left
+  open from before the upgrade gets "Reload the page and try again" on its next change, until
+  it's reloaded. Scripts and Claude, which use personal access tokens, aren't affected.
 
 ---
 

@@ -4,8 +4,10 @@ import type { Server } from 'node:http';
 import { World, setWorldConstructor, type IWorldOptions } from '@cucumber/cucumber';
 import request, { type Response } from 'supertest';
 import { ObjectId } from 'mongodb';
+import { CSRF_COOKIE, CSRF_HEADER, csrfTokenIn, needsCsrfToken } from '@opencms/shared';
 import { createApp } from '../../server/src/app';
 import { collections } from '../../server/src/db/mongo';
+import { csrfToken } from '../../server/src/http/csrf';
 import { signToken } from '../../server/src/services/authTokens';
 import { createSession } from '../../server/src/services/sessions';
 import type { memoryStore } from '../../server/src/services/storage';
@@ -17,10 +19,21 @@ export const BROWSER_USER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gec
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
+// As OpenCMS's pages send a request (client/src/utils/api.ts): a change carries the security
+// token of the cookies it sends (server/src/http/csrf.ts). A superagent plugin, so
+// `.set('Cookie', …).use(withCsrfToken)`: set the cookies first.
+export function withCsrfToken(req: request.Request): void {
+  const token = needsCsrfToken(req.method) ? csrfTokenIn(String(req.get('Cookie') ?? '')) : undefined;
+  if (token) req.set(CSRF_HEADER, token);
+}
+
 export interface SendOptions {
   headers?: Record<string, string>;
   // A raw body (uploads), sent as is instead of JSON.
   raw?: Buffer | string;
+  // Sent by a page on another website: the browser's cookies go along, but the page can't
+  // read the security token to send it too (server/src/http/csrf.ts).
+  fromAnotherSite?: boolean;
 }
 
 export class OpenCMSWorld extends World {
@@ -75,15 +88,16 @@ export class OpenCMSWorld extends World {
     return name;
   }
 
-  // The person's sign-in cookie, for a real session (services/sessions.ts) made the first
-  // time it's needed in a scenario, in "the browser" (Firefox on Linux; steps that sign in on
-  // other devices make their own).
+  // The person's cookies for a real session (services/sessions.ts) made the first time it's
+  // needed in a scenario, in "the browser" (Firefox on Linux; steps that sign in on other
+  // devices make their own): the sign-in cookie and the security token cookie, as signing in
+  // sets them (server/src/http/csrf.ts).
   async cookie(name: string): Promise<string> {
     let cookie = this.sessionCookies.get(name);
     if (!cookie) {
       const { _id } = this.user(name);
       const session = await createSession(_id, { userAgent: BROWSER_USER_AGENT, ip: '127.0.0.1' });
-      cookie = `token=${signToken(_id, session._id)}`;
+      cookie = `token=${signToken(_id, session._id)}; ${CSRF_COOKIE}=${csrfToken(session._id)}`;
       this.sessionCookies.set(name, cookie);
     }
     return cookie;
@@ -117,6 +131,7 @@ export class OpenCMSWorld extends World {
     let req = request(app)[method.toLowerCase() as 'get'](this.interpolate(path));
     if (actor) req = req.set('Cookie', await this.cookie(actor));
     for (const [k, v] of Object.entries(opts.headers ?? {})) req = req.set(k, v);
+    if (!opts.fromAnotherSite) req = req.use(withCsrfToken);
     const res = opts.raw !== undefined ? await req.send(opts.raw) : body === undefined ? await req : await req.send(body as object);
     this.response = res;
     return res;

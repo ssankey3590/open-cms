@@ -9,7 +9,7 @@ import { collections } from '../../server/src/db/mongo';
 import { readSpreadsheet } from '../../server/src/services/spreadsheets';
 import { renderers } from '../support/env';
 import { assert, valueAt } from '../support/expect';
-import { app, type OpenCMSWorld } from '../support/world';
+import { app, withCsrfToken, type OpenCMSWorld } from '../support/world';
 
 // ── Entries' stored values ──────────────────────────────────────────────────────────
 
@@ -278,7 +278,7 @@ Then('nothing of the spreadsheet was kept', async function (this: OpenCMSWorld) 
 
 async function writeSpreadsheet(world: OpenCMSWorld, actor: string, format: string, name: string, body: string) {
   const res = await request(app).post(world.projectPath(`/spreadsheets/write`))
-    .query({ format, name }).set('Cookie', await world.cookie(actor)).set('Content-Type', 'text/plain').send(body)
+    .query({ format, name }).set('Cookie', await world.cookie(actor)).use(withCsrfToken).set('Content-Type', 'text/plain').send(body)
     .buffer(true).parse((r, cb) => {
       const chunks: Buffer[] = [];
       r.on('data', (c: Buffer) => chunks.push(c));

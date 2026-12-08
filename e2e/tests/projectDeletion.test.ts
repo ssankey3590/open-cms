@@ -69,9 +69,7 @@ describe('deleting a project', () => {
     expect(await page.evaluate(() => document.body.innerText.includes('Doomed Project'))).toBe(false);
     const projects = await ui.api<{ id: string }[]>(`/teams/${teamId}/projects`);
     expect(projects.some(p => p.id === projectId)).toBe(false);
-    // Tidy up (the API answers 204, which ui.api can't read).
-    expect(await page.evaluate(async id => (await fetch(`/api/teams/${id}`, {
-      method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: 'project-deletion-team' }),
-    })).status, teamId)).toBe(204);
+    // Tidy up (the API answers 204: null).
+    expect(await ui.api(`/teams/${teamId}`, 'DELETE', { confirm: 'project-deletion-team' })).toBeNull();
   });
 });

@@ -245,10 +245,13 @@ export function browserHelpers(page: Page, baseUrl: string) {
       await page.waitForFunction(() => location.pathname === '/login');
     },
 
-    // Calls the API from the page, with the signed-in user's cookie (null for a 204).
+    // Calls the API from the page, with the signed-in user's cookie and, as the app does, its
+    // security token for a change (null for a 204).
     api: <T = unknown>(path: string, method = 'GET', body?: unknown) =>
       page.evaluate(async (p, m, b) => {
-        const res = await fetch(`/api${p}`, { method: m, headers: b ? { 'Content-Type': 'application/json' } : {}, body: b ? JSON.stringify(b) : undefined });
+        const token = m === 'GET' ? undefined : /(?:^|; )csrf_token=([^;]+)/.exec(document.cookie)?.[1];
+        const headers = { ...(b ? { 'Content-Type': 'application/json' } : {}), ...(token ? { 'X-CSRF-Token': token } : {}) };
+        const res = await fetch(`/api${p}`, { method: m, headers, body: b ? JSON.stringify(b) : undefined });
         if (!res.ok) throw new Error(`${m} ${p}: ${res.status} ${await res.text()}`);
         return res.status === 204 ? null : res.json();
       }, path, method, body) as Promise<T>,

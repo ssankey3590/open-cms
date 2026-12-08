@@ -46,7 +46,8 @@ let inlineId: string;
 
 const upload = (name: keyof typeof PNGS) => page.evaluate(async (pid, data, filename) => {
   const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
-  const res = await fetch(`/api/projects/${pid}/assets`, { method: 'POST', headers: { 'Content-Type': 'image/png', 'X-Filename': filename }, body: bytes });
+  const token = /(?:^|; )csrf_token=([^;]+)/.exec(document.cookie)?.[1] ?? '';
+  const res = await fetch(`/api/projects/${pid}/assets`, { method: 'POST', headers: { 'Content-Type': 'image/png', 'X-Filename': filename, 'X-CSRF-Token': token }, body: bytes });
   return (await res.json()).id as string;
 }, projectId, PNGS[name], name);
 

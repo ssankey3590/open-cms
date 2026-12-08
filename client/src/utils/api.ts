@@ -1,5 +1,13 @@
 // Thin wrapper over fetch for the JSON API: same-origin cookies, JSON bodies,
 // and non-2xx responses thrown as ApiError with the server's error message.
+import { CSRF_HEADER, csrfTokenIn, needsCsrfToken } from '@opencms/shared';
+
+// A request that changes something carries the sign-in's CSRF token, from the cookie the
+// server sets for the app's pages (server/src/http/csrf.ts).
+function csrfHeaders(method: string): Record<string, string> {
+  const token = needsCsrfToken(method) ? csrfTokenIn(document.cookie) : undefined;
+  return token ? { [CSRF_HEADER]: token } : {};
+}
 
 export class ApiError extends Error {
   status: number;
@@ -24,7 +32,7 @@ export async function api<T = unknown>(path: string, method: Method = 'GET', bod
   const res = await fetch(`/api${path}`, {
     method,
     credentials: 'include',
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...csrfHeaders(method) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
@@ -44,7 +52,7 @@ export async function uploadFile<T = unknown>(path: string, file: File, method: 
   const res = await fetch(`/api${path}`, {
     method,
     credentials: 'include',
-    headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name) },
+    headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name), ...csrfHeaders(method) },
     body: file,
   });
   const data = await res.json().catch(() => null);
@@ -61,7 +69,7 @@ export async function apiFile(path: string, body: unknown, fallback: string): Pr
   const res = await fetch(`/api${path}`, {
     method: 'POST',
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...csrfHeaders('POST') },
     body: JSON.stringify(body),
   });
   if (!res.ok) {

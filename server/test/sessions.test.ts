@@ -10,16 +10,16 @@ const SAFARI_IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Ap
 
 const sessions = () => collections().sessions;
 
-// Signs in through the API, as a browser would, and returns the session cookie.
+// Signs in through the API, as a browser would, and returns the cookies it keeps (the
+// session's and its CSRF token).
 async function signIn(user: { email: string }, userAgent = CHROME_WINDOWS, address = '198.51.100.20'): Promise<string> {
   const res = await api().post('/api/auth/login').set('User-Agent', userAgent).set('X-Forwarded-For', address)
     .send({ email: user.email, password: PASSWORD });
   expect(res.status).toBe(200);
-  const cookie = ([] as string[]).concat(res.headers['set-cookie'] ?? []).find(c => c.startsWith('token='));
-  return cookie!.split(';')[0]!;
+  return ([] as string[]).concat(res.headers['set-cookie'] ?? []).map(c => c.split(';')[0]!).join('; ');
 }
 
-const claims = (cookie: string) => jwt.decode(cookie.slice('token='.length)) as { sub: string; sid?: string };
+const claims = (cookie: string) => jwt.decode(/(?:^|; )token=([^;]+)/.exec(cookie)![1]!) as { sub: string; sid?: string };
 const me = (cookie: string) => api().get('/api/auth/me').set('Cookie', cookie);
 const forged = (payload: object, subject: string) => `token=${jwt.sign(payload, process.env.JWT_SECRET!, { subject, expiresIn: '7d' })}`;
 

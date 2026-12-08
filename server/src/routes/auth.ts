@@ -2,8 +2,9 @@ import { Router, type Request, type Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
-import { PASSWORD_RULES, isStrongPassword } from '@opencms/shared';
+import { CSRF_COOKIE, PASSWORD_RULES, isStrongPassword } from '@opencms/shared';
 import { collections } from '../db/mongo';
+import { checkCsrfToken, setCsrfCookie } from '../http/csrf';
 import { HttpError, badRequest } from '../http/errors';
 import { parseBody } from '../http/validate';
 import { requireAuthAllowingPasswordChange } from '../middleware/auth';
@@ -45,21 +46,27 @@ router.post('/login', async (req: Request, res: Response) => {
   await clearSignInFailures(email, ip);
   const session = await createSession(user._id, { userAgent: req.get('user-agent'), ip });
   res.cookie(TOKEN_COOKIE, signToken(user._id, session._id), cookieOptions());
+  setCsrfCookie(res, session._id);
   res.json({ user: currentUserDto(user) });
 });
 
-// POST /api/auth/logout — ends this session (services/sessions.ts) and clears the cookie
+// POST /api/auth/logout — ends this session (services/sessions.ts) and clears the cookies.
+// Needs the session's CSRF token, so another site can't sign you out (http/csrf.ts).
 router.post('/logout', async (req: Request, res: Response) => {
   const claims = verifyToken(req.cookies?.[TOKEN_COOKIE] ?? '');
   if (claims && ObjectId.isValid(claims.sessionId) && ObjectId.isValid(claims.userId)) {
+    checkCsrfToken(req, claims.sessionId);
     await collections().sessions.deleteOne({ _id: new ObjectId(claims.sessionId), userId: new ObjectId(claims.userId) });
   }
   res.clearCookie(TOKEN_COOKIE);
+  res.clearCookie(CSRF_COOKIE);
   res.json({ message: 'Logged out' });
 });
 
-// GET /api/auth/me
+// GET /api/auth/me — the app asks on every load, which also (re)sets the CSRF cookie of a
+// session signed in before there was one.
 router.get('/me', requireAuthAllowingPasswordChange, (req: Request, res: Response) => {
+  if (req.sessionId) setCsrfCookie(res, req.sessionId);
   const u = req.user!;
   res.json({ user: currentUserDto({ _id: u.id, email: u.email, name: u.name, orgRole: u.orgRole, mustChangePassword: u.mustChangePassword, preferences: u.preferences }) });
 });
