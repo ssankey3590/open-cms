@@ -9,7 +9,9 @@ import path from 'path';
 import type { RequestHandler } from 'express';
 import { secureCookies } from '../services/authTokens';
 
-const INLINE_SCRIPT = /<script(\s[^>]*)?>([\s\S]*?)<\/script>/gi;
+// A browser ends a script at "</script" followed by whitespace, "/" or ">", so "</script >"
+// and "</script foo>" count too, and "</scripts>" doesn't.
+const INLINE_SCRIPT = /<script(\s[^>]*)?>([\s\S]*?)<\/script(?:[\s/][^>]*)?>/gi;
 
 // CSP hashes of the inline scripts in an HTML page (index.html's color-scheme script), so
 // they run without allowing inline scripts in general. A script with a src isn't inline.

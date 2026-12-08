@@ -55,6 +55,12 @@ describe('inlineScriptHashes', () => {
     expect(inlineScriptHashes(INDEX)).toEqual([sha256(THEME_SCRIPT)]);
     expect(inlineScriptHashes('<script src="/a.js"></script>')).toEqual([]);
   });
+
+  it('ends a script at every end tag a browser accepts, and only there', () => {
+    expect(inlineScriptHashes('<script>a()</script >')).toEqual([sha256('a()')]);
+    expect(inlineScriptHashes('<SCRIPT>b()</Script\n data-x="1">')).toEqual([sha256('b()')]);
+    expect(inlineScriptHashes('<script>c("</scripts>")</script/>')).toEqual([sha256('c("</scripts>")')]);
+  });
 });
 
 describe('security headers', () => {
