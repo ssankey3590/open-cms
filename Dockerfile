@@ -7,7 +7,7 @@ ARG NODE_IMAGE=docker.io/library/node:22-bookworm-slim
 # pinned by digest. The only pin: CI's e2e job (drawio-files) and scripts/drawio.sh (for
 # host-based dev) read it from here. .build/drawio-update.sh moves it to a new release; a
 # scheduled workflow (.github/workflows/drawio-update.yml) runs it and opens a pull request.
-ARG DRAWIO_IMAGE=docker.io/jgraph/drawio:32.6.9@sha256:77bf6d04657320efc972575327461b5e3acc04a123182faf907f13fc7d75200b
+ARG DRAWIO_IMAGE=docker.io/jgraph/drawio:32.8.2@sha256:dfa207a30dfa4a2e664bc4571691c674324d97bd0c46edf7cbb7a151fa433076
 
 # ── draw.io's webapp, without the Java servlet parts (WEB-INF, META-INF) ─────
 FROM ${DRAWIO_IMAGE} AS drawio-image
