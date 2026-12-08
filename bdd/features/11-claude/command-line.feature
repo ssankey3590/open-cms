@@ -100,6 +100,19 @@ Feature: Claude's command line
       { "total": 2 }
       """
 
+  Scenario: Searching entries by the text in their fields
+    Given "Olive Owner" has created a "Press release" entry with:
+      """
+      { "title": "Harbor opens", "summary": "The new ferry pier welcomes its first boats." }
+      """
+    And "Olive Owner" has created a "Press release" entry titled "Ferry timetable"
+    When Claude runs `opencms.py entries "Harbor Site" --search pier`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "total": 1, "items": [{ "title": "Harbor opens", "match": { "field": "Summary", "text": "The new ferry pier welcomes its first boats." } }] }
+      """
+
   Scenario: Reviewing and publishing an entry, which the website then shows
     Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
     And a delivery token for the "production" environment

@@ -74,6 +74,7 @@ python3 scripts/opencms.py upload-markdown-template "Demo Project" brief "Brief 
 python3 scripts/opencms.py import-table "Demo Project" <entry id> budget ./costs.xlsx   # spreadsheet → table field
 python3 scripts/opencms.py export-table "Demo Project" <entry id> budget --out ./      # table field → .xlsx (or --format csv)
 python3 scripts/opencms.py entry-columns "Demo Project" product                 # what entries can be exported with
+python3 scripts/opencms.py entries "Demo Project" --search "north pier"   # titles and text fields; match: {field, text} says where
 python3 scripts/opencms.py export-entries "Demo Project" product --columns title,price --out ./   # entries → .xlsx, a row each
 python3 scripts/opencms.py export-entries "Demo Project" product --stage approved --format csv     # only approved ones (also --mine, --search)
 python3 scripts/opencms.py render-diagram "Demo Project" ./flow.drawio --out flow.png   # check a draw.io diagram

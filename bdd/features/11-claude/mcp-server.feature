@@ -119,6 +119,21 @@ Feature: Claude Desktop's connector
       { "total": 1, "items": [{ "title": "Ferry timetable" }] }
       """
 
+  Scenario: Searching entries by the text in their fields with a tool
+    Given "Olive Owner" has created a "Press release" entry with:
+      """
+      { "title": "Harbor opens", "contacts": [{ "name": "Ada Lovelace" }] }
+      """
+    When Claude Desktop calls the tool "opencms_list_entries" with:
+      """
+      { "project": "harbor-site", "query": "lovelace" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "total": 1, "items": [{ "title": "Harbor opens", "match": { "field": "Contacts › Name", "text": "Ada Lovelace" } }] }
+      """
+
   Scenario: Exporting entries to a spreadsheet on this computer
     Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
     When Claude Desktop calls the tool "opencms_export_entries" with:

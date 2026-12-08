@@ -64,7 +64,7 @@ type invalid (e.g. over the field limit) is a 400 `invalid_sections`.
 
 | | |
 |---|---|
-| `GET P/entries?contentType=&stage=&q=&mine=&limit=&offset=` | `{items, total}` (`limit` 1–1000, default 25) |
+| `GET P/entries?contentType=&stage=&q=&mine=&limit=&offset=` | `{items, total}` (`limit` 1–1000, default 25); `q` finds text in titles and text fields (text, multiline, rich text, tables, also in groups, pages and translations); an item found in a field has `match: {field, text}` |
 | `POST P/entries {contentType, fields}` | a draft |
 | `GET P/entries/:id` | the entry: `fields`, `version`, `workflowStage`, `actions`, `contentType` (schema) |
 | `PUT P/entries/:id {fields, version}` · `DELETE` | save / move to the Trash (leaves every environment; 204) |

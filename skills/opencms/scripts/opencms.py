@@ -972,6 +972,8 @@ class OpenCMS:
     # ── Entries ───────────────────────────────────────────────────────────────
 
     def entries(self, pid: str, content_type: str | None = None, q: str | None = None, limit: int = 100, offset: int = 0) -> dict:
+        """{items, total}: q finds words in titles and text fields; an entry found in a field has
+        match = {field, text} (the field's name and the words around them)."""
         return self.get(f"/projects/{pid}/entries", contentType=content_type, q=q, limit=limit, offset=offset)
 
     def entry(self, pid: str, eid: str) -> dict:
@@ -1405,7 +1407,7 @@ class OpenCMS:
         """Saves entries of one content type as an .xlsx or .csv file, a row per entry (newest change first), written
         by the server exactly as the entries list's "Export…" / "Export all…" make it. entry_ids: these entries (default:
         all of the content type, up to 1000, or only those matching stage (draft, in_review, approved), mine (created by
-        you) and search (in titles), the entries list's filters); columns: keys or labels from entry_columns (default:
+        you) and search (in titles and text fields), the entries list's filters); columns: keys or labels from entry_columns (default:
         every field's); locale: the language to export (default: the project's default). out: a file or a folder
         (default: "<content type>.<fmt>" in the current folder). Returns {path, filename, size, entries, columns}."""
         if fmt not in ("xlsx", "csv"):
@@ -2001,7 +2003,9 @@ def main(argv: list[str] | None = None) -> int:
         (("--only",), {"help": "items to import, comma-separated kind:uid (e.g. section:risks)"}), ack)
     cmd("add-page", "add a page (a section) to a flexible document's entry", pid, (("entry",), {}), (("section",), {"help": "section uid"}),
         (("--values",), {"help": "JSON of the page's field values, @file or -"}), (("--position",), {"type": int, "help": "where to put it (0 = first; default last)"}))
-    cmd("entries", "a project's entries", pid, (("--content-type",), {}), (("--q",), {}), (("--limit",), {"type": int, "default": 100}))
+    cmd("entries", "a project's entries, newest first", pid, (("--content-type",), {}),
+        (("--search", "--q"), {"dest": "q", "help": "words in the title or any text field (each found entry's match says where)"}),
+        (("--limit",), {"type": int, "default": 100}))
     cmd("entry", "one entry", pid, (("entry",), {}))
     cmd("create-entry", "a new draft entry", pid, (("content_type",), {}), (("fields",), {"help": "JSON object of field values, @file or -"}))
     cmd("update-entry", "save field values (merged into the current ones unless --replace)", pid, (("entry",), {}),
@@ -2083,7 +2087,7 @@ def main(argv: list[str] | None = None) -> int:
         (("--format",), {"choices": ["xlsx", "csv"], "default": "xlsx"}), (("--locale",), {}), (("--out",), {"help": "file or folder"}),
         (("--stage",), {"choices": ["draft", "in_review", "approved"], "help": "without --ids: only entries at this stage"}),
         (("--mine",), {"action": "store_true", "help": "without --ids: only entries you created"}),
-        (("--search",), {"help": "without --ids: only entries with this in their title"}))
+        (("--search",), {"help": "without --ids: only entries with this in their title or text fields"}))
     cmd("render-diagram", "draw a .drawio file as OpenCMS prints it (checks it; --out saves the PNG)", pid, (("file",), {}),
         (("--out",), {"help": "save the rendered PNG here"}))
     cmd("import-diagram", "put a .drawio file in an entry's diagram field, or add it to a rich text field, and save it", pid, (("entry",), {}),

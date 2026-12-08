@@ -256,11 +256,15 @@ When('{string} lists the entries with the filters:', async function (this: OpenC
   await this.send(actor, 'GET', `${this.projectPath('/entries')}?${query.toString()}`);
 });
 
-// | title | content type | stage | created by | can edit |   (title and any of the others)
+// | title | content type | stage | created by | can edit | found in | excerpt |   (title and any of the others;
+// "found in" and "excerpt" say where a search found the entry when not in its title)
 Then('the entries listed are:', function (this: OpenCMSWorld, table: DataTable) {
   const res = this.lastResponse();
   assert.equal(res.status, 200, describeResponse(res));
-  type Item = { title: string; contentType: { title: string }; workflowStage: string; createdBy: { name: string }; canEdit: boolean };
+  type Item = {
+    title: string; contentType: { title: string }; workflowStage: string; createdBy: { name: string }; canEdit: boolean;
+    match?: { field: string; text: string };
+  };
   const rows = table.hashes();
   const actual = (res.body.items as Item[]).map((item, i) => {
     const columns: Record<string, string> = {
@@ -269,6 +273,8 @@ Then('the entries listed are:', function (this: OpenCMSWorld, table: DataTable) 
       stage: STAGE_NAME[item.workflowStage] ?? item.workflowStage,
       'created by': item.createdBy.name,
       'can edit': item.canEdit ? 'yes' : 'no',
+      'found in': item.match?.field ?? '',
+      excerpt: item.match?.text ?? '',
     };
     return Object.fromEntries(Object.keys(rows[i] ?? rows[0] ?? { title: '' }).map(k => [k, columns[k]]));
   });

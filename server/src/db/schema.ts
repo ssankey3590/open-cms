@@ -2,7 +2,7 @@
 // Zod at the route edge, so these types describe what is already in the database.
 import type { ObjectId } from 'mongodb';
 import type {
-  AssetKind, CustomRole, NotificationSettings, NotificationType, DocxTag, FieldDef, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, TeamRole, TemplateBlock,
+  AssetKind, CustomRole, NotificationSettings, NotificationType, DocxTag, FieldDef, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, TeamRole, TemplateBlock,
   TemplateTheme, Translations, UserPreferences, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
@@ -144,6 +144,9 @@ export interface EntryDoc {
   // the Trash they move to trashedUniqueKeys, so they're free until it's restored.
   uniqueKeys?: string[];
   trashedUniqueKeys?: string[];
+  // The texts of its text fields and translations, a part per value (shared/search.ts): what
+  // the entries list's search looks in besides the title. Absent when there are none.
+  search?: SearchPart[];
 }
 
 // History. Autosaves by the same person in quick succession are merged into one

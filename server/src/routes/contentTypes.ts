@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { CUSTOMIZABLE_ROLES, MAX_FIELD_MOVES, UID_PATTERN, checkMoves, moveChanges, resolveSchema, toUid, uniqueSignature, withMovesMade, type FieldDef } from '@opencms/shared';
+import { CUSTOMIZABLE_ROLES, MAX_FIELD_MOVES, UID_PATTERN, checkMoves, moveChanges, resolveSchema, toUid, searchSignature, uniqueSignature, withMovesMade, type FieldDef } from '@opencms/shared';
 import { collections, withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import { HttpError, badRequest, conflict, notFound, stale } from '../http/errors';
@@ -22,6 +22,7 @@ import { teamSectionBlocks } from '../services/sections';
 import { moveEntryValues } from '../services/fieldMoves';
 import { notTrashed } from '../services/entries';
 import { recomputeUniqueKeys } from '../services/uniqueValues';
+import { rebuildSearch } from '../services/search';
 
 // Mounted at /api/projects/:projectId/content-types (after loadProject).
 const router = Router({ mergeParams: true });
@@ -154,6 +155,8 @@ router.put('/:uid', canManage, async (req: Request<{ uid: string }>, res: Respon
     const entriesMoved = await moveEntryValues(repos, uid, body.version + 1, body.moves, before, after, req.user!.id, session);
     // The keys entries' unique values reserve (409 duplicate_values while entries share one).
     if (body.moves.length || uniqueSignature(before) !== uniqueSignature(after)) await recomputeUniqueKeys(repos, uid, after, session);
+    // What the search looks in (text fields added, removed, renamed or moved).
+    if (body.moves.length || searchSignature(before) !== searchSignature(after)) await rebuildSearch(repos, uid, after, session);
     await recordAudit({
       projectId: req.project!._id, actorId: req.user!.id, action: 'content_type.updated', target: target('content_type', uid),
       details: { version: body.version + 1, changes: changes.map(c => `${c.path}: ${c.message}`), ...(body.moves.length && { moves: body.moves, entriesMoved }) },

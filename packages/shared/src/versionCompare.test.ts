@@ -38,7 +38,7 @@ const doc = (text: string, mark?: string) => ({
 describe('comparing two versions of an entry', () => {
   it('finds nothing when the values are the same', () => {
     const values = { title: 'Kickoff', tags: ['a'], contact: { name: 'Ann' } };
-    expect(compareValues(schema, values, structuredClone(values))).toEqual([]);
+    expect(compareValues(schema, values, JSON.parse(JSON.stringify(values)))).toEqual([]);
   });
 
   it('treats every kind of empty value as the same', () => {

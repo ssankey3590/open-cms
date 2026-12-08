@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { ObjectId, type Filter } from 'mongodb';
 import { z } from 'zod';
-import { BULK_ACTIONS, BULK_LIMIT, ENTRY_ID_PATTERN, ENTRY_LIST_MAX, ENTRY_SPREADSHEET_LIMITS, SCHEDULE_ACTIONS, SPREADSHEET_TYPES, UID_PATTERN, WORKFLOW_STAGES, bulkActionProblem, fixedShapeOf, keepTranslated, libraryField, resolveSchema, spreadsheetColumns, stageAfterEdit, toUid, translatableFields, type WorkflowStage } from '@opencms/shared';
+import { BULK_ACTIONS, BULK_LIMIT, ENTRY_ID_PATTERN, ENTRY_LIST_MAX, ENTRY_SPREADSHEET_LIMITS, SCHEDULE_ACTIONS, SPREADSHEET_TYPES, UID_PATTERN, WORKFLOW_STAGES, bulkActionProblem, fixedShapeOf, keepTranslated, libraryField, resolveSchema, searchExcerpt, spreadsheetColumns, stageAfterEdit, toUid, translatableFields, type WorkflowStage } from '@opencms/shared';
 import { withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import type { ContentTypeDoc, EntryDoc } from '../db/schema';
@@ -21,6 +21,7 @@ import { teamSectionBlocks } from '../services/sections';
 import { oneScheduledDto, scheduleAction } from '../services/scheduling';
 import { loadTrashedEntry, restoreAs, trashAs } from '../services/trash';
 import { savingUniqueKeys, setUniqueKeys, uniqueKeysOf } from '../services/uniqueValues';
+import { searchFilter, searchOf, setSearch } from '../services/search';
 import { compareVersions } from '../services/versionCompare';
 import { moveEntry } from '../services/workflow';
 import {
@@ -75,7 +76,8 @@ const listQuery = z.object({
   offset: z.coerce.number().int().min(0).max(100_000).default(0),
 });
 
-const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Whether `q` is in the title (the list then needs no excerpt to show why the entry is there).
+const foundIn = (title: string, q: string) => searchExcerpt([{ field: '', text: title }], q) !== null;
 
 // The entries list's filters other than content type and ids (also used by "Export all…").
 function listFilter(req: Request, q: { stage?: WorkflowStage | undefined; mine?: 'true' | 'false' | undefined; q?: string | undefined }): Filter<EntryDoc> {
@@ -83,7 +85,7 @@ function listFilter(req: Request, q: { stage?: WorkflowStage | undefined; mine?:
     ...notTrashed,
     ...(q.stage && { workflowStage: q.stage }),
     ...(q.mine === 'true' && { createdBy: req.user!.id }),
-    ...(q.q && { title: { $regex: escapeRegex(q.q), $options: 'i' } }),
+    ...(q.q && searchFilter(q.q)),
   };
 }
 
@@ -98,7 +100,7 @@ router.get('/', canRead, async (req: Request, res: Response) => {
   };
 
   const [entries, total, contentTypes] = await Promise.all([
-    repos.entries.find(filter, { projection: { fields: 0 } }).sort({ updatedAt: -1, _id: -1 }).skip(query.offset).limit(query.limit).toArray(),
+    repos.entries.find(filter, { projection: { fields: 0, translations: 0 } }).sort({ updatedAt: -1, _id: -1 }).skip(query.offset).limit(query.limit).toArray(),
     repos.entries.countDocuments(filter),
     repos.contentTypes.find({}, { projection: { uid: 1, title: 1 } }).toArray(),
   ]);
@@ -121,6 +123,8 @@ router.get('/', canRead, async (req: Request, res: Response) => {
       updatedAt: e.updatedAt,
       canEdit: entryActions(e, req.access!, req.user!.id).canEdit,
       publishedIn: (published.get(e._id.toHexString()) ?? []).map(p => p.environment),
+      // Where the search found it, when not in its title.
+      ...(query.q && !foundIn(e.title, query.q) && { match: searchExcerpt(e.search, query.q) ?? undefined }),
     })),
   });
 });
@@ -141,6 +145,7 @@ router.post('/', requirePermission('entries.create'), async (req: Request, res: 
   await attachDiagrams(repos, ctx.resolved, fields);
   const assetIds = await checkAssets(repos, ctx, fields);
   const uniqueKeys = uniqueKeysOf(ctx, fields);
+  const search = searchOf(ctx.resolved, { fields });
 
   const now = new Date();
   const entry: EntryDoc = {
@@ -152,6 +157,7 @@ router.post('/', requirePermission('entries.create'), async (req: Request, res: 
     fields,
     assetIds,
     ...(uniqueKeys.length && { uniqueKeys }),
+    ...(search.length && { search }),
     version: 1,
     workflowStage: 'draft',
     createdBy: req.user!.id,
@@ -291,9 +297,14 @@ router.put('/:entryId', canRead, async (req: Request<{ entryId: string }>, res: 
   await savingUniqueKeys(repos, ctx, uniqueKeys, current._id, () => withTransaction(async session => {
     const { title, contentTypeVersion, workflowStage, updatedBy, updatedAt } = next;
     const keys = setUniqueKeys(uniqueKeys);
+    const search = setSearch(searchOf(ctx.resolved, { fields, translations: current.translations }));
+    const unset = { ...keys.$unset, ...search.$unset };
     const result = await repos.entries.updateOne(
       { _id: current._id, version: body.version },
-      { $set: { fields, assetIds, title, contentTypeVersion, workflowStage, updatedBy, updatedAt, ...keys.$set }, ...(keys.$unset && { $unset: keys.$unset }), $inc: { version: 1 } },
+      {
+        $set: { fields, assetIds, title, contentTypeVersion, workflowStage, updatedBy, updatedAt, ...keys.$set, ...search.$set },
+        ...(Object.keys(unset).length && { $unset: unset }), $inc: { version: 1 },
+      },
       { session },
     );
     if (result.matchedCount === 0) throw staleEntry();
@@ -356,10 +367,12 @@ router.post('/:entryId/content-type', canRead, requirePermission('content_types.
       .map(([locale, t]) => [locale, Object.fromEntries(Object.entries(t).filter(([k]) => fixed.has(k)))])
       .filter(([, t]) => Object.keys(t as object).length > 0));
     const uniqueKeys = uniqueKeysOf(ctx, fields);   // a new content type: nothing to clash with
+    const search = searchOf(ctx.resolved, { fields, translations });
     entry = {
       _id: new ObjectId(), projectId: req.project!._id, contentTypeUid: uid, contentTypeVersion: 1, title: entryTitle(fields, ctx), fields,
       ...(uniqueKeys.length && { uniqueKeys }),
       ...(Object.keys(translations).length && { translations }), assetIds: assetIdsOf(ctx, fields, translations),
+      ...(search.length && { search }),
       version: 1, workflowStage: 'draft', createdBy: req.user!.id, updatedBy: req.user!.id, createdAt: now, updatedAt: now,
     };
   }
@@ -452,10 +465,14 @@ async function saveTranslation(req: Request<{ entryId: string; locale: string }>
     ...current, translations, assetIds: assetIdsOf(ctx, current.fields, translations),
     workflowStage: stageAfterEdit(current.workflowStage), version: current.version + 1, updatedBy: req.user!.id, updatedAt: new Date(),
   };
+  const search = setSearch(searchOf(ctx.resolved, next));
   await withTransaction(async session => {
     const result = await repos.entries.updateOne(
       { _id: current._id, version },
-      { $set: { translations, assetIds: next.assetIds, workflowStage: next.workflowStage, updatedBy: next.updatedBy, updatedAt: next.updatedAt }, $inc: { version: 1 } },
+      {
+        $set: { translations, assetIds: next.assetIds, workflowStage: next.workflowStage, updatedBy: next.updatedBy, updatedAt: next.updatedAt, ...search.$set },
+        ...(search.$unset && { $unset: search.$unset }), $inc: { version: 1 },
+      },
       { session },
     );
     if (result.matchedCount === 0) throw staleEntry();

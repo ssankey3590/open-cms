@@ -31,6 +31,7 @@ export * from './docxTemplates';
 export * from './tableExport';
 export * from './entrySpreadsheet';
 export * from './versionCompare';
+export * from './search';
 export * from './markdown';
 export * from './markdownText';
 export * from './userAgent';

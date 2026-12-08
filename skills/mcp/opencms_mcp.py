@@ -177,8 +177,9 @@ TOOLS: list[dict] = [
                     "form doesn't change. A list of groups prints a row per item and a column per field; a single group, its fields' names and values.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "field": S("group uid (group.uid inside a group)"),
                      "table": {"type": "boolean", "description": "default true"}}, "required": ["project", "content_type", "field"]}},
-    {"name": "opencms_list_entries", "description": "Entries of a project, optionally of one content type or matching words in the title.",
-     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "query": S("words in the title")}, "required": ["project"]}},
+    {"name": "opencms_list_entries", "description": "Entries of a project, newest first, optionally of one content type or containing some words in "
+                                             "their title or any text field (an entry found in a field has match: {field, text}, where and the words around them).",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "query": S("words in the title or text fields")}, "required": ["project"]}},
     {"name": "opencms_get_entry", "description": "One entry with its field values, version, stage and the content type's schema.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id")}, "required": ["project", "entry_id"]}},
     {"name": "opencms_create_entry", "description": "Create a draft entry: fields = {field uid: value} (shapes in the 'content-model' reference).",
@@ -255,7 +256,7 @@ TOOLS: list[dict] = [
                      "out_dir": S("folder (default ~/opencms-exports)"),
                      "stage": S("without entry_ids: only entries at this stage", enum=["draft", "in_review", "approved"]),
                      "mine": {"type": "boolean", "description": "without entry_ids: only entries you created"},
-                     "search": S("without entry_ids: only entries with this in their title")},
+                     "search": S("without entry_ids: only entries with this in their title or text fields")},
                      "required": ["project", "content_type"]}},
     {"name": "opencms_render_diagram",
      "description": "Draw a draw.io diagram as OpenCMS will print it, to check it before using it: give the XML (or a .drawio file's path). "

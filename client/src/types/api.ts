@@ -2,7 +2,7 @@
 import type {
   AssetKind, NotificationType,
   DocumentTemplateDef, EntryValues, FieldDef, FormLayout, LayoutIssue, MemberRole, OrgRole, OutputFormat, Permission, SchemaChange, SchemaIssue, TemplateKind,
-  Locale, ScheduleAction, ScheduledStatus, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
+  Locale, ScheduleAction, ScheduledStatus, SearchPart, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
 export interface User {
@@ -254,6 +254,7 @@ export interface EntrySummary {
   updatedAt: string;
   canEdit: boolean;
   publishedIn: string[];
+  match?: SearchPart;           // with a search: the field it was found in (not the title) and the words around it
 }
 
 export interface EntryList { items: EntrySummary[]; total: number }

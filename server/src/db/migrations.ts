@@ -1,6 +1,8 @@
 import { ObjectId, type Db } from 'mongodb';
 import { BUILT_IN_SECTIONS, DEFAULT_ENVIRONMENTS, DEFAULT_LOCALE } from '@opencms/shared';
 import { collections } from './mongo';
+import { forProject } from './projectScope';
+import { rebuildProjectSearch } from '../services/search';
 
 // Mongo has no schema migrations, but indexes (and later collection validators)
 // still need to be versioned. Append new migrations; never edit an applied one.
@@ -216,6 +218,16 @@ const MIGRATIONS: Migration[] = [
       await c.notifications.createIndex({ userId: 1, createdAt: -1 });
       await c.notifications.createIndex({ userId: 1, readAt: 1 });
       await c.notifications.createIndex({ createdAt: 1 });
+    },
+  },
+  {
+    id: '019-entry-search',
+    async up(db) {
+      // Full-text search (services/search.ts): the texts of existing entries' text fields,
+      // which saves store from now on.
+      for (const { _id } of await collections(db).projects.find({}, { projection: { _id: 1 } }).toArray()) {
+        await rebuildProjectSearch(forProject(_id));
+      }
     },
   },
 ];

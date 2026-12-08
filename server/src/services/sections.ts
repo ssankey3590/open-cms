@@ -10,6 +10,7 @@ import {
   moveChanges,
   resolveSchema,
   sectionBlock,
+  searchSignature,
   validateSchema,
   validateTitleField,
   withLibrarySections,
@@ -24,6 +25,7 @@ import type { TeamSectionDoc } from '../db/schema';
 import { HttpError } from '../http/errors';
 import { recordAudit, target } from './audit';
 import { moveEntryValues } from './fieldMoves';
+import { rebuildSearch } from './search';
 import { diffContentType, loadContentTypeUids, loadGlobalFieldMap, requireAcknowledgement, snapshotContentType } from './schemas';
 
 // Creation order: the built-in ones first, as they're listed.
@@ -127,6 +129,7 @@ export async function syncTeamSections(
     await repos.contentTypes.updateOne({ uid: ct.uid }, { $set: { schema, updatedBy: actorId, updatedAt: now }, $inc: { version: 1 } }, { session });
     await snapshotContentType(repos, { ...ct, schema, version: ct.version + 1 }, globalFields, 'sections_updated', actorId, session);
     const entriesMoved = await moveEntryValues(repos, ct.uid, ct.version + 1, moves, before, after, actorId, session);
+    if (moves.length || searchSignature(before) !== searchSignature(after)) await rebuildSearch(repos, ct.uid, after, session);
     await recordAudit({
       projectId: repos.projectId, actorId, action: 'content_type.sections_updated', target: target('content_type', a.uid),
       details: { version: ct.version + 1, ...(moves.length && { moves, entriesMoved }) },

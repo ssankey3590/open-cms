@@ -145,7 +145,7 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
           <MenuItem value="">All</MenuItem>
           {WORKFLOW_STAGES.map(s => <MenuItem key={s} value={s}>{STAGE_LABELS[s]}</MenuItem>)}
         </TextField>
-        <TextField type="search" label="Search titles" value={search} onChange={e => filter(setSearch)(e.target.value)} />
+        <TextField type="search" label="Search" placeholder="Titles and text fields" value={search} onChange={e => filter(setSearch)(e.target.value)} />
         <CheckboxField label="Only mine" checked={mine} onChange={e => filter(setMine)(e.target.checked)} />
         {total > 0 && (
           <Button
@@ -243,6 +243,11 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
                   </TableCell>
                   <TableCell>
                     <Link component={RouterLink} to={`/projects/${projectId}/entries/${e.id}`} underline="hover" sx={{ fontWeight: 500 }}>{e.title || 'Untitled'}</Link>
+                    {e.match && (
+                      <Typography variant="body2" sx={{ color: 'text.secondary', maxWidth: 560 }}>
+                        <Typography component="span" variant="body2" sx={{ fontWeight: 500 }}>{e.match.field}:</Typography> {e.match.text}
+                      </Typography>
+                    )}
                   </TableCell>
                   <TableCell sx={{ color: 'text.secondary' }}>{e.contentType.title}</TableCell>
                   <TableCell><Chip size="small" color={STAGE_COLOR[e.workflowStage]} label={STAGE_LABELS[e.workflowStage]} /></TableCell>

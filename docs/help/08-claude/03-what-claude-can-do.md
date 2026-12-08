@@ -30,6 +30,8 @@ Once set up, ask Claude in your own words. Some examples:
   unpublishing for a time you give, list what's scheduled and cancel it.
 - Before bringing back an earlier [version](../02-entries/03-history.md) of an entry, Claude
   compares it with the entry as it is now and shows you what restoring would change.
+- Claude [finds entries](../02-entries/11-finding-entries.md) by the text in their titles and
+  text fields, as the list's search does, and tells you which field each was found in.
 - Claude can do one thing to many entries at once, as [bulk actions](../02-entries/10-bulk-actions.md)
   do: it tells you which entries it means first, then how many were done and why any were skipped.
 - Everything Claude does appears in the project's [audit log](../07-administration/06-audit-log.md)

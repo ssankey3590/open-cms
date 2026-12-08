@@ -35,6 +35,7 @@ import { canManageOwners } from '../services/access';
 import { deleteProject, projectDeletionSummary } from '../services/deletion';
 import { recordAudit, target } from '../services/audit';
 import { loadContentTypeUids } from '../services/schemas';
+import { rebuildProjectSearch } from '../services/search';
 import { teamSectionBlocks } from '../services/sections';
 import { blueprintsFor, findBlueprint, installBlueprint, libraryDto, saveToLibrary } from '../services/blueprints';
 import { projectDto, teamDto, userDto } from '../services/dto';
@@ -448,6 +449,7 @@ project.put('/locales', requirePermission('settings.manage'), async (req: Reques
       const unset = Object.fromEntries(removed.map(code => [`translations.${code}`, '' as const]));
       await repos.entries.updateMany({}, { $unset: unset }, { session });
       await repos.published.updateMany({}, { $unset: unset }, { session });
+      await rebuildProjectSearch(repos, session);   // without those translations' texts
     }
     await recordAudit({ projectId: req.project!._id, actorId: req.user!.id, action: 'locales.updated', details: { locales: locales.map(l => l.code), removed } }, session);
   });
