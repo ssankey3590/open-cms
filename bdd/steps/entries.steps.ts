@@ -1,10 +1,12 @@
 // Entries: creating, editing, finding, review and approval, history, translations and the
-// project's languages, spreadsheets, and (through the code the browser runs) autosave and
+// project's languages, spreadsheets, bulk actions, and (through the code the browser runs) autosave and
 // the document view.
 import { Given, Then, When, type DataTable } from '@cucumber/cucumber';
 import request, { type Response } from 'supertest';
 import { ObjectId } from 'mongodb';
 import {
+  bulkSummary,
+  bulkVerb,
   DEFAULT_PAGE,
   DEFAULT_THEME,
   defaultTemplate,
@@ -14,6 +16,7 @@ import {
   targetAt,
   toUid,
   valueAt as entryValueAt,
+  type BulkAction,
   type DocumentIR,
   type EntryValues,
   type FieldDef,
@@ -21,6 +24,7 @@ import {
   type PathCrumb,
   type PageSettings,
   type TemplateBlock,
+  type WorkflowStage,
 } from '@opencms/shared';
 import { collections } from '../../server/src/db/mongo';
 import { readSpreadsheet } from '../../server/src/services/spreadsheets';
@@ -29,7 +33,7 @@ import { documentViewPage } from '../../client/src/utils/documentView';
 import { stepOfPath, stepPaths, type StepFields } from '../../client/src/utils/entrySteps';
 import { passTime } from '../support/clock';
 import { assert, expectSubset } from '../support/expect';
-import { app, type OpenCMSWorld } from '../support/world';
+import { app, withCsrfToken, type OpenCMSWorld } from '../support/world';
 
 const yes = (v: string | undefined) => /^(yes|true|y|x)$/i.test(v?.trim() ?? '');
 
@@ -484,7 +488,7 @@ Then('the entry {string} has no translations', async function (this: OpenCMSWorl
 
 // The file as bytes (JSON errors as JSON), kept as the last response.
 async function exportEntries(world: OpenCMSWorld, actor: string, body: Record<string, unknown>) {
-  const res = await request(app).post(world.projectPath('/entries/spreadsheet')).set('Cookie', await world.cookie(actor)).send(body)
+  const res = await request(app).post(world.projectPath('/entries/spreadsheet')).set('Cookie', await world.cookie(actor)).use(withCsrfToken).send(body)
     .buffer(true).parse((r, cb) => {
       const chunks: Buffer[] = [];
       r.on('data', (c: Buffer) => chunks.push(c));
@@ -921,4 +925,108 @@ Then('going to {string} jumps to {string}', function (this: OpenCMSWorld, name: 
   const index = kind === 'page' ? steps.length + Number(n) - 1 : Number(n) - 1;
   const actual = stepPaths(index, steps, view.pagesField);
   assert.deepStrictEqual(actual, paths === 'nothing' ? [] : paths.split(',').map(p => p.trim()));
+});
+
+// ── Bulk actions ────────────────────────────────────────────────────────────────────
+
+interface BulkResult { id: string; title: string; ok: boolean; error?: { code: string; message: string } }
+
+// The entries are named by title, separated by commas: "Alpha, Beta".
+async function bulkAction(world: OpenCMSWorld, actor: string, titles: string, body: { action: BulkAction; environments?: string[]; at?: string; to?: string }) {
+  const entryIds = titles.split(',').map(t => world.entryId(t.trim()));
+  await world.send(actor, 'POST', world.projectPath('/entries/bulk'), { ...body, entryIds });
+  world.vars.set('bulk verb', bulkVerb(body.action, { to: body.to as WorkflowStage | undefined, scheduled: !!body.at }));
+}
+
+const environmentList = (s: string) => s.split(',').map(e => e.trim());
+
+When('{string} selects the entries {string} and publishes them to {string}', async function (this: OpenCMSWorld, actor: string, titles: string, environments: string) {
+  await bulkAction(this, actor, titles, { action: 'publish', environments: environmentList(environments) });
+});
+
+When('{string} selects the entries {string} and unpublishes them from {string}', async function (this: OpenCMSWorld, actor: string, titles: string, environments: string) {
+  await bulkAction(this, actor, titles, { action: 'unpublish', environments: environmentList(environments) });
+});
+
+When('{string} selects the entries {string} and schedules publishing them to {string} in {int} hour(s)', async function (this: OpenCMSWorld, actor: string, titles: string, environments: string, hours: number) {
+  const at = new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
+  await bulkAction(this, actor, titles, { action: 'publish', environments: environmentList(environments), at });
+});
+
+When('{string} selects the entries {string} and submits them for review', async function (this: OpenCMSWorld, actor: string, titles: string) {
+  await bulkAction(this, actor, titles, { action: 'workflow', to: 'in_review' });
+});
+
+When('{string} selects the entries {string} and approves them', async function (this: OpenCMSWorld, actor: string, titles: string) {
+  await bulkAction(this, actor, titles, { action: 'workflow', to: 'approved' });
+});
+
+When('{string} selects the entries {string} and returns them to draft', async function (this: OpenCMSWorld, actor: string, titles: string) {
+  await bulkAction(this, actor, titles, { action: 'workflow', to: 'draft' });
+});
+
+When('{string} selects the entries {string} and moves them to the Trash', async function (this: OpenCMSWorld, actor: string, titles: string) {
+  await bulkAction(this, actor, titles, { action: 'trash' });
+});
+
+When('{string} selects the entries {string} in the Trash and restores them', async function (this: OpenCMSWorld, actor: string, titles: string) {
+  await bulkAction(this, actor, titles, { action: 'restore' });
+});
+
+When('{string} selects the entries {string} in the Trash and deletes them forever', async function (this: OpenCMSWorld, actor: string, titles: string) {
+  await bulkAction(this, actor, titles, { action: 'delete_forever' });
+});
+
+When('{string} moves {int} entries to the Trash at once', async function (this: OpenCMSWorld, actor: string, n: number) {
+  const entryIds = Array.from({ length: n }, () => new ObjectId().toHexString());
+  await this.send(actor, 'POST', this.projectPath('/entries/bulk'), { action: 'trash', entryIds });
+});
+
+function bulkResults(world: OpenCMSWorld): BulkResult[] {
+  const res = world.lastResponse();
+  assert.equal(res.status, 200, describeResponse(res));
+  return res.body.results as BulkResult[];
+}
+
+// The line the results dialog shows: "12 published, 2 skipped".
+Then('the bulk results say {string}', function (this: OpenCMSWorld, expected: string) {
+  assert.equal(bulkSummary(bulkResults(this), String(this.vars.get('bulk verb'))), expected);
+});
+
+// | entry | done | reason |   in the order the entries were picked
+Then('the bulk results are:', function (this: OpenCMSWorld, table: DataTable) {
+  const titles = new Map([...this.entries].map(([title, id]) => [id, title]));
+  assert.deepStrictEqual(
+    bulkResults(this).map(r => ({ entry: titles.get(r.id) ?? r.title, done: r.ok ? 'yes' : 'no', reason: r.error?.message ?? '' })),
+    table.hashes(),
+  );
+});
+
+Then('the bulk result for {string} has the code {string}', function (this: OpenCMSWorld, title: string, code: string) {
+  const result = bulkResults(this).find(r => r.id === this.entryId(title));
+  assert.ok(result, `No result for "${title}"`);
+  assert.equal(result.error?.code, code);
+});
+
+Then('the audit records {string} of the entries {string} say they were done in bulk', async function (this: OpenCMSWorld, action: string, titles: string) {
+  for (const title of titles.split(',').map(t => t.trim())) {
+    const records = (await auditOfEntry(this, title)).filter(r => r.action === action);
+    assert.equal(records.length, 1, `"${title}" has ${records.length} "${action}" records`);
+    assert.equal(records[0]!.details.bulk, true, `"${title}"'s "${action}" record doesn't say bulk`);
+  }
+});
+
+// Each save a day after the one before, so none merges into the last version of the history.
+Given('{string} has saved the entry {string} {int} times, a day apart', async function (this: OpenCMSWorld, actor: string, title: string, times: number) {
+  for (let i = 1; i <= times; i++) {
+    await passTime(DAY);
+    const { body } = await this.must(actor, 'GET', this.projectPath(`/entries/${this.entryId(title)}`));
+    await this.must(actor, 'PUT', this.projectPath(`/entries/${this.entryId(title)}`), { fields: { ...body.fields, title }, version: body.version });
+  }
+});
+
+Then('the history of the entry {string} holds versions {int} to {int}', async function (this: OpenCMSWorld, title: string, from: number, to: number) {
+  const res = await this.must(await this.ownerOf(), 'GET', entryPath(this, title, '/versions'));
+  const versions = (res.body as { version: number }[]).map(v => v.version).sort((a, b) => a - b);
+  assert.deepStrictEqual(versions, Array.from({ length: to - from + 1 }, (_, i) => from + i));
 });

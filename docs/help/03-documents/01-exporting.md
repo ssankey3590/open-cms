@@ -20,7 +20,9 @@ first.
 
 Earlier exports stay available: select **History** at the top of the entry, and they're listed
 under **Exports**, newest first, each with its **Download** link (see
-[Version history](../02-entries/03-history.md)).
+[Version history](../02-entries/03-history.md)). If your organization keeps exports for a set time
+([Data retention](../07-administration/10-data-retention.md)), older ones show **Expired — export
+again** instead: export the entry again for a new file.
 
 ## The preview
 

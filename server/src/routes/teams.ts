@@ -16,6 +16,7 @@ import { seedTeamSections } from '../services/sections';
 import { deleteTeam, teamDeletionSummary } from '../services/deletion';
 import teamSectionsRouter from './teamSections';
 import { projectDto, teamDto, userDto } from '../services/dto';
+import { notify } from '../services/notifications';
 
 const router = Router();
 
@@ -176,6 +177,7 @@ team.post('/members', requireTeamAdmin, async (req: Request, res: Response) => {
     teamId: req.team!._id, actorId: req.user!.id, action: 'team_member.added',
     target: target('user', userId), details: { teamRole },
   });
+  await notify({ userId, type: 'added_to_team', teamId: req.team!._id, entryIds: [], title: req.team!.name, actorId: req.user!.id });
   res.status(201).json({ userId: userId.toHexString(), teamRole });
 });
 

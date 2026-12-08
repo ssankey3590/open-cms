@@ -177,6 +177,47 @@ const MIGRATIONS: Migration[] = [
       await scheduledActions.createIndex({ projectId: 1, entryId: 1, status: 1 });
     },
   },
+  {
+    id: '016-unique-fields',
+    async up(db) {
+      const { entries } = collections(db);
+      // Unique fields (shared/uniqueFields.ts): no two live entries of a content type reserve the
+      // same key. Only entries with keys are indexed: an empty list would clash with every other.
+      await entries.createIndex(
+        { projectId: 1, contentTypeUid: 1, uniqueKeys: 1 },
+        { unique: true, partialFilterExpression: { uniqueKeys: { $exists: true } }, name: 'unique_fields' },
+      );
+    },
+  },
+  {
+    id: '017-data-retention',
+    async up(db) {
+      const c = collections(db);
+      // What the daily clean-up looks for (services/retention.ts): old finished records.
+      await c.jobs.createIndex({ status: 1, updatedAt: 1 });
+      await c.webhookDeliveries.createIndex({ createdAt: 1 });
+      await c.scheduledActions.createIndex({ finishedAt: 1 }, { partialFilterExpression: { finishedAt: { $exists: true } } });
+      await c.exports.createIndex({ createdAt: 1 }, { partialFilterExpression: { objectKey: { $exists: true } } });
+      await c.auditLog.createIndex({ createdAt: 1 });
+      await c.entryVersions.createIndex({ updatedAt: 1 });
+      // The first clean-up, now; each run queues the next (MAINTENANCE_JOB).
+      const now = new Date();
+      if (!(await c.jobs.countDocuments({ type: 'maintenance', status: 'queued' }))) {
+        await c.jobs.insertOne({ _id: new ObjectId(), type: 'maintenance', payload: {}, status: 'queued', attempts: 0, maxAttempts: 3, runAt: now, createdAt: now, updatedAt: now });
+      }
+    },
+  },
+  {
+    id: '018-notifications',
+    async up(db) {
+      const c = collections(db);
+      // The bell's list (newest first) and unread count (services/notifications.ts), and
+      // the daily clean-up of old ones.
+      await c.notifications.createIndex({ userId: 1, createdAt: -1 });
+      await c.notifications.createIndex({ userId: 1, readAt: 1 });
+      await c.notifications.createIndex({ createdAt: 1 });
+    },
+  },
 ];
 
 // Not safe to run from two processes at once; the stack runs a single app container.

@@ -199,6 +199,31 @@ Feature: Claude's command line
     When Claude runs `opencms.py markdown-field "Harbor Site" press_release contacts.email`
     Then the command fails with status 400 and code "invalid_schema"
 
+  Scenario: Making a field unique, and not unique again
+    When Claude runs `opencms.py unique-field "Harbor Site" press_release title`
+    Then the command succeeds
+    When "Olive Owner" sends GET "/api/projects/{project}/content-types/press_release"
+    Then the response contains:
+      """
+      { "schema": [{ "uid": "title", "unique": true }, { "uid": "summary" }, { "uid": "contacts" }] }
+      """
+    When Claude runs `opencms.py unique-field "Harbor Site" press_release title --off`
+    Then the command succeeds
+    When "Olive Owner" sends GET "/api/projects/{project}/content-types/press_release"
+    Then the response's "schema.0" has no "unique"
+
+  Scenario: Only a top-level text or number field can be unique, and only while no entries share its value
+    When Claude runs `opencms.py unique-field "Harbor Site" press_release contacts`
+    Then the command fails with status 400
+    And the command's error contains:
+      """
+      { "error": "\"contacts\" isn't a top-level single-line text or number field of content type \"press_release\"" }
+      """
+    Given "Olive Owner" has created a "Press release" entry titled "Launch"
+    And "Olive Owner" has created a "Press release" entry titled "launch"
+    When Claude runs `opencms.py unique-field "Harbor Site" press_release title`
+    Then the command fails with status 409 and code "duplicate_values"
+
   Scenario: Reading a spreadsheet into a table field, and exporting it again
     Given the project has a content type "Budget plan" with fields:
       | uid    | name   | type  | required |
@@ -498,6 +523,55 @@ Feature: Claude's command line
       { "deleted": 1 }
       """
     And the entry "Old news" is gone for good
+
+  Scenario: Doing one thing to many entries at once, picked by id or by filters
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And "Olive Owner" has created a "Press release" entry titled "Old news"
+    When Claude runs `opencms.py bulk "Harbor Site" submit --ids {entry:Harbor opens},{entry:Old news}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "summary": "2 submitted for review", "results": [{ "title": "Harbor opens", "ok": true }, { "title": "Old news", "ok": true }] }
+      """
+    And the entry "Harbor opens" has the stage "in review"
+    When Claude runs `opencms.py bulk "Harbor Site" publish --content-type press_release --stage in_review --env production,staging`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "summary": "2 published" }
+      """
+    And the entry "Old news" is live in "production, staging"
+    When Claude runs `opencms.py bulk "Harbor Site" approve --ids {entry:Harbor opens} --mine`
+    Then the command fails with status 400
+    When Claude runs `opencms.py bulk "Harbor Site" trash --content-type press_release --mine`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "summary": "2 moved to the Trash" }
+      """
+    When Claude runs `opencms.py bulk "Harbor Site" restore --content-type press_release`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "summary": "2 restored" }
+      """
+    And the entry "Old news" has the stage "draft"
+
+  Scenario: A bulk action reports the entries it skipped, and why
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And "Olive Owner" has created a "Press release" entry titled "Old news"
+    When Claude runs `opencms.py bulk "Harbor Site" return-to-draft --ids {entry:Harbor opens},{entry:Old news}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      {
+        "summary": "0 returned to draft, 2 skipped",
+        "results": [
+          { "title": "Harbor opens", "ok": false, "error": { "code": "invalid_move", "message": "An entry can't move from draft to draft" } },
+          { "title": "Old news", "ok": false, "error": { "code": "invalid_move" } }
+        ]
+      }
+      """
 
   Scenario: Deleting content types and global fields that nothing needs any more
     Given the project has a content type "Notice" with fields:
@@ -828,6 +902,54 @@ Feature: Claude's command line
     And "Mo Member" can sign in again
     When Claude runs `opencms.py unlock-user nobody@example.com`
     Then the command fails with status 404
+
+  Scenario: Seeing and changing how long records are kept (org admins)
+    When Claude runs `opencms.py retention`
+    Then the command fails with status 403
+    Given an org admin "Ada Admin"
+    And "Ada Admin" has given Claude a personal access token
+    When Claude runs `opencms.py retention`
+    Then the command's output contains:
+      """
+      { "settings": { "jobs": 7, "webhookDeliveries": 30, "exports": null }, "historyKeptVersions": 20, "lastRun": null }
+      """
+    When Claude runs `opencms.py set-retention --exports 30 --jobs 14 --audit-log forever`
+    Then the command's output contains:
+      """
+      { "settings": { "jobs": 14, "exports": 30, "auditLog": null, "entryHistory": null } }
+      """
+    And the data retention settings are:
+      | records                    | kept for |
+      | Finished jobs              | 14 days  |
+      | Webhook deliveries         | 30 days  |
+      | Finished scheduled actions | 90 days  |
+      | Exports                    | 30 days  |
+      | Audit log                  | forever  |
+      | Entry history              | forever  |
+      | Notifications              | 90 days  |
+    When Claude runs `opencms.py set-retention --jobs 0`
+    Then the command fails with status 400
+    When Claude runs `opencms.py set-retention`
+    Then the command fails with status 400
+
+  Scenario: Reading notifications and marking them as read
+    Given "Ava Author" is an author of the project
+    And "Ava Author" has created a "Press release" entry titled "Harbor opens"
+    And "Ava Author" has moved the entry "Harbor opens" to "in review"
+    When Claude runs `opencms.py notifications --unread`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      [{ "type": "review_requested", "text": "Ava Author submitted “Harbor opens” for review", "read": false, "entryId": "{entry:Harbor opens}" }]
+      """
+    When Claude runs `opencms.py read-notifications --all`
+    Then the command's output contains:
+      """
+      { "marked": 1 }
+      """
+    And "Olive Owner" has 0 unread notifications
+    When Claude runs `opencms.py read-notifications`
+    Then the command fails with status 400
 
   Scenario: Seeing where you're signed in and signing out of other devices
     Given "Olive Owner" has signed in on the phone

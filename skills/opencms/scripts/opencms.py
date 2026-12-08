@@ -95,6 +95,56 @@ def utc_time(value: str) -> str:
         when = when.astimezone()
     return when.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
+# Bulk actions: the command's name → the API's action and, for the workflow, the stage. Kept
+# alike with BULK_ACTIONS / bulkVerb / bulkSummary in packages/shared/src/bulk.ts.
+BULK_LIMIT = 100
+BULK_ACTIONS = {
+    "publish": ("publish", None), "unpublish": ("unpublish", None), "submit": ("workflow", "in_review"),
+    "approve": ("workflow", "approved"), "return-to-draft": ("workflow", "draft"), "trash": ("trash", None),
+    "restore": ("restore", None), "delete-forever": ("delete_forever", None),
+}
+STAGE_VERBS = {"in_review": "submitted for review", "approved": "approved", "draft": "returned to draft"}
+
+
+def bulk_verb(action: str, to: str | None = None, scheduled: bool = False) -> str:
+    if action in ("publish", "unpublish"):
+        return f"scheduled to {action}" if scheduled else f"{action}ed"
+    return STAGE_VERBS[to or "draft"] if action == "workflow" else {
+        "trash": "moved to the Trash", "restore": "restored", "delete_forever": "deleted forever"}[action]
+
+
+def bulk_summary(results: list, verb: str) -> str:
+    done = sum(1 for r in results if r["ok"])
+    skipped = len(results) - done
+    return f"{done} {verb}, {skipped} skipped" if skipped else f"{done} {verb}"
+
+
+# Data retention: the command's option → the API's kind and the settings page's label. Kept
+# alike with RETENTION_KINDS / RETENTION_LABELS in packages/shared/src/retention.ts.
+RETENTION_OPTIONS = (
+    ("jobs", "jobs", "finished jobs"), ("webhook-deliveries", "webhookDeliveries", "webhook deliveries"),
+    ("scheduled-actions", "scheduledActions", "finished scheduled actions"), ("exports", "exports", "exports and their files"),
+    ("audit-log", "auditLog", "audit log"), ("entry-history", "entryHistory", "entry history (each entry keeps its latest 20 versions)"),
+    ("notifications", "notifications", "notifications"),
+)
+
+
+def retention_changes(args: argparse.Namespace) -> dict:
+    """set-retention's options as the API's settings: whole days, or None for "forever"."""
+    changes = {}
+    for flag, kind, _ in RETENTION_OPTIONS:
+        value = getattr(args, flag.replace("-", "_"))
+        if value is None:
+            continue
+        if value.strip().lower() == "forever":
+            changes[kind] = None
+        elif value.strip().isdigit():
+            changes[kind] = int(value)
+        else:
+            raise OpenCMSError(400, f'--{flag}: give a number of days or "forever", not "{value}"')
+    return changes
+
+
 class OpenCMS:
     """A client for one OpenCMS, acting as the token's owner."""
 
@@ -424,6 +474,43 @@ class OpenCMS:
         everywhere, lets them sign in at once if wrong passwords had paused it, and is audited. Returns the person with
         mustChangePassword true and endedSessions."""
         return self.post(f"/users/{self._user(person)['id']}/password", {"password": password})
+
+    # ── Data retention (org admins) ───────────────────────────────────────────
+
+    def retention(self) -> dict:
+        """How long the daily clean-up keeps each kind of record (org admins): {settings, defaults} map jobs (finished),
+        webhookDeliveries, scheduledActions (finished), exports (their files), auditLog, entryHistory and notifications to days, null =
+        forever; historyKeptVersions (each entry always keeps its latest versions); lastRun {at, removed: counts} or null."""
+        return self.get("/settings/retention")
+
+    def set_retention(self, settings: dict) -> dict:
+        """Changes some periods (org admins; audited): settings maps kinds (see retention) to whole days from 1 to 3650,
+        or None to keep forever; kinds left out keep theirs. An export past its period loses its file and shows as expired.
+        Returns what retention returns."""
+        if not settings:
+            raise OpenCMSError(400, "Give at least one period to change")
+        return self.put("/settings/retention", settings)
+
+    # ── Your notifications ────────────────────────────────────────────────────
+
+    def notifications(self, unread: bool = False) -> list:
+        """Your newest notifications (at most 50), newest first: [{id, type (review_requested, approved, returned_to_draft,
+        schedule_failed, added_to_project, added_to_team), text, title, count (entries, more than 1 for a bulk action), read,
+        createdAt, actor {id, name} or null, projectId, teamId, entryId (one entry) or null, entryIds}]. unread: only unread
+        ones. Ones about projects you can no longer see are left out."""
+        return self.get("/notifications", unread="true") if unread else self.get("/notifications")
+
+    def unread_notifications(self) -> int:
+        """How many of your notifications are unread."""
+        return self.get("/notifications/count")["unread"]
+
+    def read_notifications(self, ids: list | None = None, every: bool = False) -> dict:
+        """Marks some of your notifications (their ids) or all of them as read. Returns {marked}."""
+        if every:
+            return self.post("/notifications/read", {"all": True})
+        if not ids:
+            raise OpenCMSError(400, "Give the ids of the notifications to mark as read, or --all")
+        return self.post("/notifications/read", {"ids": list(ids)})
 
     # ── Your sessions (where you're signed in) ────────────────────────────────
 
@@ -852,6 +939,22 @@ class OpenCMS:
         return {"kind": "content-type", "name": f'content type "{uid}"', "doc": doc, "schema": doc["schema"], "key": "schema",
                 "save": lambda changes, ack: self.update_content_type(pid, uid, changes, ack)}
 
+    def unique_field(self, pid: str, content_type: str, field: str, unique: bool = True) -> dict:
+        """Makes a top-level single-line text or number field of a content type unique (unique=False: not any more): no two
+        entries may then hold the same value (text compared without case or surrounding spaces; empty values don't count;
+        entries in the Trash don't hold theirs). Refused while entries share a value (409, duplicate_values, listing them:
+        change those first), and for lists, translatable or Markdown text (400, invalid_schema)."""
+        cur = self.content_type(pid, content_type)
+        schema = copy.deepcopy(cur["schema"])
+        f = next((x for x in schema if x.get("uid") == field), None)
+        if f is None or f.get("type") not in ("text", "number"):
+            raise OpenCMSError(400, f'"{field}" isn\'t a top-level single-line text or number field of content type "{content_type}"')
+        if unique:
+            f["unique"] = True
+        else:
+            f.pop("unique", None)
+        return self.update_content_type(pid, content_type, {"schema": schema})
+
     def print_as_table(self, pid: str, content_type: str, field: str, table: bool = True) -> dict:
         """Shows a group field (uid, or group.uid inside a group) as a table in generated Word and PDF
         documents (table=False: as headings and values again). The entry form doesn't change."""
@@ -984,6 +1087,50 @@ class OpenCMS:
     def cancel_scheduled(self, pid: str, scheduled_id: str) -> dict:
         """Cancels a scheduled action that hasn't run (yours, or anyone's if you may publish or unpublish any entry)."""
         return self.delete(f"/projects/{pid}/scheduled/{scheduled_id}")
+
+    def bulk(self, pid: str, action: str, ids: list[str] | None = None, content_type: str | None = None, stage: str | None = None,
+             mine: bool = False, environments: list[str] | None = None, at: str | None = None) -> dict:
+        """Does one thing to many entries at once (at most 100), as the app's selection toolbar does: action publish,
+        unpublish (environments, default production; at: later, as for schedule), submit, approve, return-to-draft, trash,
+        or, for entries in the Trash, restore and delete-forever (can't be undone: ask the user first). Pick the entries by
+        id, or with filters: content_type, plus stage and mine (entries you created; in the Trash, ones you deleted). Each
+        entry is checked like doing it alone, so the ones that can't be done are skipped with the reason:
+        {summary: "2 published, 1 skipped", results: [{id, title, ok, error?: {code, message}}]}."""
+        name = action.replace("_", "-")
+        if name not in BULK_ACTIONS:
+            raise OpenCMSError(400, f"Unknown bulk action {action!r}: one of {', '.join(BULK_ACTIONS)}")
+        api_action, to = BULK_ACTIONS[name]
+        if ids and (content_type or stage or mine):
+            raise OpenCMSError(400, "Pick the entries either by id or with filters (content type, stage, mine), not both")
+        if not ids:
+            if not content_type:
+                raise OpenCMSError(400, "Give the entries' ids, or a content type to pick them")
+            ids = self._bulk_pick(pid, api_action in ("restore", "delete_forever"), content_type, stage, mine)
+            if not ids:
+                return {"summary": "No entries match", "results": []}
+        body: dict = {"action": api_action, "entryIds": list(ids)}
+        if to:
+            body["to"] = to
+        if api_action in ("publish", "unpublish"):
+            body["environments"] = environments or ["production"]
+        if at:
+            body["at"] = utc_time(at)
+        results = self.post(f"/projects/{pid}/entries/bulk", body)["results"]
+        return {"summary": bulk_summary(results, bulk_verb(api_action, to, bool(at))), "results": results}
+
+    def _bulk_pick(self, pid: str, in_trash: bool, content_type: str, stage: str | None, mine: bool) -> list[str]:
+        if in_trash:
+            me = self.me()["id"] if mine else None
+            items = [t for t in self.trash(pid)["items"] if t["contentType"]["uid"] == content_type
+                     and (not stage or t["workflowStage"] == stage) and (not me or t["deletedBy"]["id"] == me)]
+        else:
+            listed = self.get(f"/projects/{pid}/entries", contentType=content_type, stage=stage, mine="true" if mine else None, limit=BULK_LIMIT + 1)
+            items = listed["items"]
+            if listed["total"] > BULK_LIMIT:
+                raise OpenCMSError(400, f"{listed['total']} entries match: at most {BULK_LIMIT} at a time. Narrow the filters, or give their ids")
+        if len(items) > BULK_LIMIT:
+            raise OpenCMSError(400, f"{len(items)} entries match: at most {BULK_LIMIT} at a time. Narrow the filters, or give their ids")
+        return [t["id"] for t in items]
 
     # ── Assets ────────────────────────────────────────────────────────────────
 
@@ -1603,14 +1750,17 @@ def unique_uid(base: str, taken: list[str]) -> str:
 def pasted_field(siblings: list, field: dict, nested: bool, kind: str, into_blocks: bool) -> dict:
     """The copy of `field` that goes among `siblings`, as the client's pasteField makes it: a block type in a blocks
     field (no required, multiple, printAs), a group elsewhere (no titleField), translatable only at the top level of a
-    content type or global field; a taken uid gets a new one, a taken name " (copy)"."""
+    content type or global field, unique only at a content type's top level; a taken uid gets a new one, a taken name
+    " (copy)"."""
     f = copy.deepcopy(field)
-    kept = {k: f.pop(k) for k in ("titleField", "required", "multiple", "printAs", "localized") if k in f}
+    kept = {k: f.pop(k) for k in ("titleField", "required", "multiple", "printAs", "localized", "unique") if k in f}
     for k in (("titleField",) if into_blocks else ("required", "multiple", "printAs")):
         if k in kept:
             f[k] = kept[k]
     if "localized" in kept and not into_blocks and not nested and kind != "section":
         f["localized"] = kept["localized"]
+    if "unique" in kept and not nested and kind == "content-type":
+        f["unique"] = kept["unique"]
     taken = [x.get("uid") for x in siblings]
     name_taken = any(x.get("displayName") == f.get("displayName") for x in siblings)
     if f["uid"] in taken or name_taken:
@@ -1720,6 +1870,9 @@ def main(argv: list[str] | None = None) -> int:
         (("schema",), {"help": "a content type's uid, global:<uid> or section:<uid>"}),
         (("field",), {"help": "its uid path, e.g. summary or contacts.note"}),
         (("--off",), {"action": "store_true", "help": "back to plain text"}))
+    cmd("unique-field", "make a top-level text or number field unique: no two entries may share a value", pid,
+        (("content_type",), {}), (("field",), {"help": "the field's uid"}),
+        (("--off",), {"action": "store_true", "help": "values may repeat again"}))
     cmd("print-as-table", "show a group field as a table in Word and PDF documents (the form stays the same)", pid,
         (("content_type",), {}), (("field",), {"help": "the group's uid (group.uid inside a group)"}),
         (("--off",), {"action": "store_true", "help": "back to headings and values"}))
@@ -1773,6 +1926,12 @@ def main(argv: list[str] | None = None) -> int:
     cmd("sign-out-user", "sign someone out of every browser; their tokens keep working (org admins)", (("person",), {"help": "email, name or id"}))
     cmd("reset-password", "give someone a temporary password they must change when they next sign in (org admins)",
         (("person",), {"help": "email, name or id"}), (("password",), {"help": "the temporary password; the password rules apply"}))
+    cmd("retention", "how long the daily clean-up keeps each kind of record (org admins)")
+    cmd("set-retention", "change how long some records are kept: days, or forever (org admins; audited)",
+        *[((f"--{flag}",), {"metavar": "DAYS|forever", "help": label}) for flag, _, label in RETENTION_OPTIONS])
+    cmd("notifications", "your newest notifications, newest first", (("--unread",), {"action": "store_true", "help": "only unread ones"}))
+    cmd("read-notifications", "mark some or all of your notifications as read", (("ids",), {"nargs": "*", "help": "notification ids"}),
+        (("--all",), {"action": "store_true", "help": "every one"}))
     cmd("sessions", "where you're signed in (browsers), newest first")
     cmd("end-session", "sign out of one browser", (("session",), {"help": "its id, or its device (e.g. \"Chrome on Windows\") when only one has it"}))
     cmd("end-other-sessions", "sign out of every browser (tokens keep working)")
@@ -1860,6 +2019,13 @@ def main(argv: list[str] | None = None) -> int:
     cmd("schedule-unpublish", "take the entry off environments later", pid, (("entry",), {}), at, (("--env",), {"default": "production", "help": "comma-separated environment uids"}))
     cmd("scheduled", "scheduled publishing: upcoming and recent", pid, (("--entry",), {"help": "only this entry's"}))
     cmd("cancel-scheduled", "cancel a scheduled publish or unpublish", pid, (("scheduled",), {"help": "scheduled action id"}))
+    cmd("bulk", "do one thing to many entries at once (at most 100); skipped ones say why", pid,
+        (("action",), {"choices": list(BULK_ACTIONS)}),
+        (("--ids",), {"help": "comma-separated entry ids"}), (("--content-type",), {"help": "or pick every entry of this content type..."}),
+        (("--stage",), {"choices": ["draft", "in_review", "approved"], "help": "...in this stage"}),
+        (("--mine",), {"action": "store_true", "help": "...that you created (in the Trash: that you deleted)"}),
+        (("--env",), {"default": "production", "help": "publish / unpublish: comma-separated environment uids"}),
+        (("--at",), {"help": "publish / unpublish later: ISO 8601, e.g. 2026-12-24T09:00 (local time)"}))
     cmd("upload", "upload a file to the asset library", pid, (("file",), {}))
     cmd("assets", "a project's files, newest first", pid, (("--search",), {}), (("--kind",), {"choices": ["image", "document"]}),
         (("--limit",), {"type": int, "default": 48}))
@@ -1948,6 +2114,7 @@ def main(argv: list[str] | None = None) -> int:
                 to_pid = g.find_project(args.to_project)["id"] if args.to_project else None
                 result = g.copy_field(project(), args.source, args.field, args.to, to_pid, args.into, args.after, args.acknowledge)
             elif c == "markdown-field": result = g.markdown_field(project(), args.schema, args.field, not args.off)
+            elif c == "unique-field": result = g.unique_field(project(), args.content_type, args.field, not args.off)
             elif c == "print-as-table": result = g.print_as_table(project(), args.content_type, args.field, not args.off)
             elif c == "global-fields": result = g.global_fields(project())
             elif c == "create-global-field": result = g.create_global_field(project(), read_json(args.definition))
@@ -1984,6 +2151,10 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "unlock-user": result = g.unlock_user(args.person)
             elif c == "sign-out-user": result = g.sign_out_user(args.person)
             elif c == "reset-password": result = g.reset_password(args.person, args.password)
+            elif c == "retention": result = g.retention()
+            elif c == "set-retention": result = g.set_retention(retention_changes(args))
+            elif c == "notifications": result = g.notifications(args.unread)
+            elif c == "read-notifications": result = g.read_notifications(args.ids, args.all)
             elif c == "sessions": result = g.sessions()
             elif c == "end-session": result = g.end_session(args.session)
             elif c == "end-other-sessions": result = g.end_other_sessions()
@@ -2064,6 +2235,9 @@ def main(argv: list[str] | None = None) -> int:
                 result = g.schedule(project(), args.entry, c.removeprefix("schedule-"), args.env.split(","), args.at)
             elif c == "scheduled": result = g.scheduled(project(), args.entry)
             elif c == "cancel-scheduled": result = g.cancel_scheduled(project(), args.scheduled)
+            elif c == "bulk":
+                result = g.bulk(project(), args.action, args.ids.split(",") if args.ids else None, args.content_type, args.stage,
+                                args.mine, args.env.split(","), args.at)
             elif c == "upload": result = g.upload_asset(project(), args.file)
             elif c == "templates": result = g.templates(project(), args.content_type)
             elif c == "template": result = g.template(project(), args.template)

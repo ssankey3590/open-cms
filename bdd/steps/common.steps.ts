@@ -101,7 +101,7 @@ Given('the project {string} is the current project', function (this: OpenCMSWorl
 
 const yes = (v: string | undefined) => /^(yes|true|y|x)$/i.test(v?.trim() ?? '');
 
-// | uid | name | type | required | multiple | localized | options |   (options: JSON)
+// | uid | name | type | required | multiple | localized | unique | options |   (options: JSON)
 // Only uid, name and type are needed. Created through the API by one of the project's owners.
 Given('the project has a content type {string} with fields:', async function (this: OpenCMSWorld, title: string, table: DataTable) {
   const schema = table.hashes().map(row => {
@@ -109,6 +109,7 @@ Given('the project has a content type {string} with fields:', async function (th
     if (yes(row.required)) field.required = true;
     if (yes(row.multiple)) field.multiple = true;
     if (yes(row.localized)) field.localized = true;
+    if (yes(row.unique)) field.unique = true;
     if (row.options?.trim()) field.options = this.json(row.options);
     return field;
   });
@@ -161,6 +162,11 @@ function stage(name: string): string {
 When('{string} moves the entry {string} to {string}', async function (this: OpenCMSWorld, actor: string, title: string, to: string) {
   const version = await entryVersion(this, title);
   await this.send(actor, 'POST', this.projectPath(`/entries/${this.entryId(title)}/workflow`), { to: stage(to), version });
+});
+
+Given('{string} has moved the entry {string} to {string}', async function (this: OpenCMSWorld, actor: string, title: string, to: string) {
+  const version = await entryVersion(this, title);
+  await this.must(actor, 'POST', this.projectPath(`/entries/${this.entryId(title)}/workflow`), { to: stage(to), version });
 });
 
 // Submitted and approved by one of the project's owners.

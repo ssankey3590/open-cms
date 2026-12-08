@@ -5,7 +5,8 @@ import { SESSION_TTL_MS } from './sessions';
 
 export const TOKEN_COOKIE = 'token';
 
-function jwtSecret(): string {
+// Also keys the CSRF tokens (http/csrf.ts).
+export function jwtSecret(): string {
   const secret = process.env.JWT_SECRET;
   if (!secret) throw new Error('JWT_SECRET is not set');
   return secret;
@@ -30,12 +31,17 @@ export function verifyToken(token: string): { userId: string; sessionId: string 
   }
 }
 
+// Secure cookies require HTTPS; set COOKIE_SECURE=false for a plain-HTTP deployment. HSTS
+// follows the same setting (http/securityHeaders.ts).
+export function secureCookies(): boolean {
+  return process.env.COOKIE_SECURE ? process.env.COOKIE_SECURE === 'true' : process.env.NODE_ENV === 'production';
+}
+
 export function cookieOptions(): CookieOptions {
   const isProd = process.env.NODE_ENV === 'production';
   return {
     httpOnly: true,
-    // Secure cookies require HTTPS; set COOKIE_SECURE=false for a plain-HTTP deployment.
-    secure: process.env.COOKIE_SECURE ? process.env.COOKIE_SECURE === 'true' : isProd,
+    secure: secureCookies(),
     sameSite: isProd ? 'strict' : 'lax',
     maxAge: SESSION_TTL_MS,
   };

@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { ObjectId } from 'mongodb';
 import { collections } from '../db/mongo';
+import { checkCsrfToken } from '../http/csrf';
 import { HttpError, forbidden } from '../http/errors';
 import { TOKEN_COOKIE, verifyToken } from '../services/authTokens';
 import { isPersonalToken, personalTokenOwner } from '../services/personalTokens';
@@ -13,6 +14,8 @@ import { activeSession } from '../services/sessions';
 // (Authorization: Bearer gpat_…); it acts as its owner, checked the same way.
 // Someone holding a temporary password from an org admin is refused everything until
 // they choose their own (403 password_change_required), through a token too.
+// With the cookie, a request that changes something also needs the session's CSRF token
+// (403 csrf_failed, http/csrf.ts), so pages of other sites can't make changes in your name.
 export async function requireAuth(req: Request, _res: Response, next: NextFunction) {
   await authenticate(req);
   if (req.user!.mustChangePassword) {
@@ -56,6 +59,7 @@ async function authenticate(req: Request) {
     id: user._id, email: user.email, name: user.name, orgRole: user.orgRole,
     mustChangePassword: user.mustChangePassword === true, preferences: user.preferences,
   };
+  if (req.sessionId) checkCsrfToken(req, req.sessionId);
 }
 
 export function requireOrgAdmin(req: Request, _res: Response, next: NextFunction) {

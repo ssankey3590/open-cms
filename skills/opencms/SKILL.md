@@ -58,6 +58,9 @@ python3 scripts/opencms.py schedule-publish "Demo Project" <entry id> --at 2026-
 python3 scripts/opencms.py schedule-unpublish "Demo Project" <entry id> --at 2027-01-01T00:00Z   # --at: no zone = this computer's
 python3 scripts/opencms.py scheduled "Demo Project"                        # upcoming and recent (--entry <id>); failed ones say why
 python3 scripts/opencms.py cancel-scheduled "Demo Project" <scheduled id>
+python3 scripts/opencms.py bulk "Demo Project" approve --ids <id>,<id>    # many at once (≤ 100): publish, unpublish (--env, --at),
+                                                                          # submit, approve, return-to-draft, trash, restore, delete-forever
+python3 scripts/opencms.py bulk "Demo Project" publish --content-type product --stage approved   # or picked by filters (--mine)
 python3 scripts/opencms.py upload "Demo Project" ./photo.png               # → asset id for file fields
 python3 scripts/opencms.py assets "Demo Project" --search harbor           # files; asset <id|title|name> for one (and its uses)
 python3 scripts/opencms.py update-asset "Demo Project" photo.png --title "Harbor" --alt "Boats at the quay"
@@ -78,6 +81,7 @@ python3 scripts/opencms.py import-diagram "Demo Project" <entry id> body ./flow.
 python3 scripts/opencms.py export-diagram "Demo Project" <entry id> process_flow --out ./   # diagram field → .drawio
 python3 scripts/opencms.py print-as-table "Demo Project" sdp revision_history   # a group list → a table in Word / PDF
 python3 scripts/opencms.py markdown-field "Demo Project" sdp summary   # text holds Markdown: previewed, printed formatted (--off)
+python3 scripts/opencms.py unique-field "Demo Project" product sku    # no two entries may share a value (--off)
 python3 scripts/opencms.py move-field "Demo Project" sdp phase --into details   # entries' values move with it
 python3 scripts/opencms.py copy-field "Demo Project" sdp contacts --to press_release --after title   # a field (and all in it) into another schema
 python3 scripts/opencms.py sections "Demo Team"                                  # page types of flexible documents
@@ -113,6 +117,9 @@ python3 scripts/opencms.py unlock-user pat@example.com                     # org
 python3 scripts/opencms.py sign-out-user pat@example.com                   # org admins: end every browser session (tokens keep working)
 python3 scripts/opencms.py reset-password pat@example.com 'Temp0rary-Pass!'  # org admins: a temporary password they must change at next sign-in
 python3 scripts/opencms.py sessions                                        # where you're signed in; end-session <id|device>, end-other-sessions
+python3 scripts/opencms.py retention                                       # org admins: how long the daily clean-up keeps each kind of record
+python3 scripts/opencms.py set-retention --audit-log 365 --exports forever  # org admins: days or forever; --jobs, --webhook-deliveries, --scheduled-actions, --entry-history, --notifications
+python3 scripts/opencms.py notifications --unread                          # your notifications (the bell), newest first; read-notifications <id…> | --all
 python3 scripts/opencms.py delete-project "Old Project"              # what deleting it would delete (nothing deleted)
 python3 scripts/opencms.py delete-project "Old Project" --confirm old-project   # deletes it and all it holds (owners)
 python3 scripts/opencms.py delete-team "Old Team"                    # what deleting it would delete (nothing deleted)
@@ -143,7 +150,9 @@ The `api` command reaches every endpoint the app uses (see `reference/api.md`). 
   `empty-trash` can't be undone, so ask for those separately. A content type whose entries are in
   the Trash still can't be deleted (409 `has_entries`, `trashedCount`). Scheduling a publish
   (`schedule-publish`) counts as publishing: confirm the time and the environments with the user,
-  saying which time zone the time is in.
+  saying which time zone the time is in. A `bulk` action is the same as doing it to each entry:
+  confirm which entries (list their titles) before publishing, trashing or deleting forever, and
+  show the user its `summary` and the reason each skipped entry gives.
 - **Deleting a team or a project deletes everything in it**: a project's entries, content types,
   templates, assets and files (a team: every project, plus its library and sections), and can't
   be undone. Run `delete-project` / `delete-team` without `--confirm` first, show the user the
@@ -151,6 +160,9 @@ The `api` command reaches every endpoint the app uses (see `reference/api.md`). 
 - **Signing out is only when asked.** `end-other-sessions` signs the user out of every browser,
   including the one they're using (Claude's token isn't a session, so none is "this one");
   `sign-out-user` does the same to someone else. Say so first. Tokens keep working either way.
+- **Shortening a retention period deletes records for good** at the next daily clean-up (the
+  audit log, entry history, export files): `set-retention` only when asked, and say what the
+  new period removes first. History always keeps each entry's latest 20 versions.
 - **Resetting a password is only when asked.** `reset-password` signs the person out everywhere
   and gives them a temporary password (it must meet the password rules: 10+ characters with
   upper and lower case, a number and a symbol) that they must replace when they next sign in;

@@ -11,3 +11,4 @@ For the people who run projects and teams:
 - [Teams and users](07-teams-and-users.md): the organization's people, teams and projects
 - [Deleting a project](08-deleting-a-project.md): removing a project and everything in it
 - [Backups and restore](09-backups-and-restore.md): what the server's backups cover, and restoring one
+- [Data retention](10-data-retention.md): how long records are kept before the daily clean-up deletes them

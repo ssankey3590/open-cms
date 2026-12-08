@@ -9,12 +9,15 @@ import usersRouter from './routes/users';
 import teamsRouter from './routes/teams';
 import projectsRouter from './routes/projects';
 import deliveryRouter from './routes/delivery';
+import settingsRouter from './routes/settings';
+import notificationsRouter from './routes/notifications';
 import { publicAssets } from './routes/assets';
 import { drawioFiles, publicDiagrams } from './routes/diagrams';
 import { drawioDir } from './services/render/diagram';
 import { errorHandler } from './http/errors';
 import { apiRateLimit } from './http/rateLimit';
 import { trustProxySetting } from './http/trustProxy';
+import { securityHeaders } from './http/securityHeaders';
 
 // Builds the Express app without starting a listener, so tests can drive it directly.
 // The database must already be connected (connectDb) before requests arrive.
@@ -33,6 +36,11 @@ export function createApp() {
   }
   app.use(cookieParser());
 
+  // CSP, frame and referrer rules for the app's pages and API (http/securityHeaders.ts).
+  const clientDist = process.env.CLIENT_DIST_DIR ? path.resolve(process.env.CLIENT_DIST_DIR) : undefined;
+  const appHeaders = securityHeaders(clientDist);
+  app.use('/api', appHeaders);
+
   // APP_VERSION is baked into the image at build time (see Dockerfile / .build/package.sh).
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', version: process.env.APP_VERSION || 'dev' });
@@ -48,6 +56,8 @@ export function createApp() {
   app.use('/api/users', usersRouter);
   app.use('/api/teams', teamsRouter);
   app.use('/api/projects', projectsRouter);
+  app.use('/api/settings', settingsRouter);
+  app.use('/api/notifications', notificationsRouter);
 
   // Unknown API routes get a JSON 404 rather than falling through to the client.
   app.use('/api', (_req, res) => {
@@ -68,8 +78,8 @@ export function createApp() {
 
   // Serve the built React client (set in the Docker image). Any non-API route
   // falls through to index.html so client-side routing works on refresh.
-  if (process.env.CLIENT_DIST_DIR) {
-    const clientDist = path.resolve(process.env.CLIENT_DIST_DIR);
+  if (clientDist) {
+    app.use(appHeaders);
     app.use(express.static(clientDist));
     app.get(/^(?!\/(api|v1|drawio)\/).*/, (_req, res) => {
       res.sendFile(path.join(clientDist, 'index.html'));

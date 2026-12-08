@@ -25,6 +25,7 @@
 
 Every field has `uid`, `displayName` and `type`; optional on all: `helpText` (≤ 500),
 `required`, `multiple` (a list of values), `localized` (translatable; top-level fields only).
+`text` and `number` fields also take `unique` (see below).
 
 | type | Extra keys | Entry value | Notes |
 |---|---|---|---|
@@ -55,6 +56,16 @@ HTML in it is shown as text, pictures as their alt text, and links only to `http
 `mailto:`. Not with a `format`, `multiple` or on the title field (400 `invalid_schema`). Set it
 with `markdown-field <project> <schema> <field path>` (`--off` to undo; the schema as for
 `copy-field`). Prefer it over `rich_text` when the text comes as Markdown and needs no pictures.
+
+`"unique": true` on a top-level `text` or `number` field of a content type means no two entries
+of it may hold the same value: a save that repeats one is refused (400 `invalid_entry`, the field's
+error `Already used by "<title>"`), drafts included. Text is compared without case, spaces around
+it or differences in how accents were typed; empty values reserve nothing; entries in the Trash
+don't hold theirs (restoring one whose value was taken meanwhile: 409 `unique_conflict`). Not on
+lists, translatable or Markdown text, inside groups or blocks, in global fields or sections (400
+`invalid_schema`). Making a field unique while entries share a value is refused with 409
+`duplicate_values`, listing them. Set it with `unique-field <project> <content type> <field>`
+(`--off` to undo).
 
 `"printAs": "table"` on a group (or global field) changes only how the generated document shows
 it: a list of groups as a table with a row per item and a column per field (a single group inside

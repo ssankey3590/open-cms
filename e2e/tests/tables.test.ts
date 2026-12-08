@@ -158,7 +158,8 @@ describe('table fields', () => {
     const xlsx = await exportAs('Excel workbook (.xlsx)');
     expect(xlsx.name).toBe('Costs.xlsx');
     const sheets = await page.evaluate(async (p, bytes) => {
-      const res = await fetch(`/api/projects/${p}/spreadsheets/read`, { method: 'POST', headers: { 'X-Filename': 'Costs.xlsx' }, body: new Uint8Array(bytes) });
+      const token = /(?:^|; )csrf_token=([^;]+)/.exec(document.cookie)?.[1] ?? '';
+      const res = await fetch(`/api/projects/${p}/spreadsheets/read`, { method: 'POST', headers: { 'X-Filename': 'Costs.xlsx', 'X-CSRF-Token': token }, body: new Uint8Array(bytes) });
       return (await res.json()).sheets as { name: string; rows: string[][] }[];
     }, projectId, [...xlsx.data]);
     expect(sheets).toEqual([{ name: 'Costs', rows: expected }]);

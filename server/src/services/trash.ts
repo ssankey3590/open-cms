@@ -9,10 +9,11 @@ import { TRASH_RETENTION_DAYS, canDeleteEntryForever, canRestoreEntry, trashPurg
 import { collections, withTransaction } from '../db/mongo';
 import { forProject, type ProjectRepos } from '../db/projectScope';
 import type { EntryDoc } from '../db/schema';
-import { notFound } from '../http/errors';
+import { forbidden, notFound } from '../http/errors';
 import { entryPermissions, type ProjectAccess } from './access';
 import { recordAudit, target } from './audit';
-import { notTrashed, recordEntryVersion, staleEntry, userNames } from './entries';
+import { entryActions, loadContentTypeContext, notTrashed, recordEntryVersion, staleEntry, userNames } from './entries';
+import { restoringUniqueKeys } from './uniqueValues';
 import { enqueueJob, registerJob } from './jobs';
 import { cancelForEntry } from './scheduling';
 import { emitEvent } from './webhooks';
@@ -22,11 +23,33 @@ const inTrash = { deletedAt: { $exists: true } } as const;
 
 const entryRef = (entry: EntryDoc) => ({ id: entry._id.toHexString(), contentType: entry.contentTypeUid, title: entry.title });
 
-async function audit(entry: EntryDoc, actorId: ObjectId, action: string, details: Record<string, unknown>, session: ClientSession) {
+// `bulk`: one of a bulk action (services/bulk.ts), which the audit record says.
+export type TrashOptions = { bulk?: boolean };
+
+async function audit(entry: EntryDoc, actorId: ObjectId, action: string, details: Record<string, unknown>, session: ClientSession, opts: TrashOptions = {}) {
   await recordAudit({
     projectId: entry.projectId, actorId, action, target: target('entry', entry._id),
-    details: { title: entry.title, contentType: entry.contentTypeUid, ...details },
+    details: { title: entry.title, contentType: entry.contentTypeUid, ...details, ...(opts.bulk && { bulk: true }) },
   }, session);
+}
+
+// The rights checks of DELETE /entries/:id, POST /entries/:id/restore and DELETE /trash/:id,
+// which bulk actions share.
+export async function trashAs(entry: EntryDoc, access: ProjectAccess, userId: ObjectId, opts: TrashOptions = {}) {
+  if (!entryActions(entry, access, userId).canDelete) throw forbidden('You can’t delete this entry');
+  return trashEntry(entry, userId, opts);
+}
+
+export async function restoreAs(entry: EntryDoc, access: ProjectAccess, userId: ObjectId, opts: TrashOptions = {}) {
+  if (!canRestoreEntry(entryPermissions(access, entry.contentTypeUid), entry.createdBy.equals(userId))) throw forbidden('You can’t restore this entry');
+  return restoreEntry(entry, userId, opts);
+}
+
+export async function deleteForeverAs(entry: EntryDoc, access: ProjectAccess, userId: ObjectId, opts: TrashOptions = {}) {
+  if (!canDeleteEntryForever(entryPermissions(access, entry.contentTypeUid))) {
+    throw forbidden('Only people who may delete anyone’s entries can delete one forever');
+  }
+  return deleteForever(entry, userId, 'deleted', opts);
 }
 
 // The purge waiting for this entry, if any (restoring or deleting it forever drops it).
@@ -49,21 +72,25 @@ export async function loadTrashedEntry(repos: ProjectRepos, id: ObjectId): Promi
 // Moves a live entry to the Trash and takes it off every environment (webhooks get an
 // `entry.unpublished` per environment, as for unpublishing). Its version goes up, so a save
 // made from what was open before fails as stale instead of writing to a trashed entry.
-export async function trashEntry(entry: EntryDoc, actorId: ObjectId) {
+export async function trashEntry(entry: EntryDoc, actorId: ObjectId, opts: TrashOptions = {}) {
   const repos = forProject(entry.projectId);
   const deletedAt = new Date();
   let environments: string[] = [];
   await withTransaction(async session => {
     const live = await repos.published.find({ entryId: entry._id }, { projection: { environment: 1 }, session }).toArray();
     environments = live.map(p => p.environment);
+    // Its unique values are free while it's in the Trash (services/uniqueValues.ts).
     const result = await repos.entries.updateOne(
       { _id: entry._id, ...notTrashed },
-      { $set: { deletedAt, deletedBy: actorId }, $inc: { version: 1 } },
+      [
+        { $set: { deletedAt, deletedBy: actorId, version: { $add: ['$version', 1] }, trashedUniqueKeys: '$uniqueKeys' } },
+        { $unset: 'uniqueKeys' },
+      ],
       { session },
     );
     if (result.matchedCount === 0) throw notFound('Entry not found');
     await repos.published.deleteMany({ entryId: entry._id }, { session });
-    await audit(entry, actorId, 'entry.trashed', { environments }, session);
+    await audit(entry, actorId, 'entry.trashed', { environments }, session, opts);
     await queuePurge(entry, deletedAt, session);
     await cancelForEntry(entry, actorId, 'The entry was moved to the Trash', session);
   });
@@ -75,28 +102,35 @@ export async function trashEntry(entry: EntryDoc, actorId: ObjectId) {
 
 // Back from the Trash as a draft, with its history and a snapshot saying so; never published
 // again on its own.
-export async function restoreEntry(entry: EntryDoc, actorId: ObjectId): Promise<EntryDoc> {
+export async function restoreEntry(entry: EntryDoc, actorId: ObjectId, opts: TrashOptions = {}): Promise<EntryDoc> {
   const repos = forProject(entry.projectId);
   const next: EntryDoc = { ...entry, workflowStage: 'draft', version: entry.version + 1, updatedBy: actorId, updatedAt: new Date() };
   delete next.deletedAt;
   delete next.deletedBy;
-  await withTransaction(async session => {
+  delete next.trashedUniqueKeys;
+  if (entry.trashedUniqueKeys) next.uniqueKeys = entry.trashedUniqueKeys;
+  const schema = (await loadContentTypeContext(repos, entry.contentTypeUid))?.resolved ?? [];
+  // Its unique values come back with it, unless another entry took one meanwhile (409).
+  await restoringUniqueKeys(repos, entry, schema, () => withTransaction(async session => {
     const result = await repos.entries.updateOne(
       { _id: entry._id, version: entry.version, ...inTrash },
-      { $set: { workflowStage: 'draft', updatedBy: actorId, updatedAt: next.updatedAt }, $unset: { deletedAt: '', deletedBy: '' }, $inc: { version: 1 } },
+      [
+        { $set: { workflowStage: 'draft', updatedBy: actorId, updatedAt: next.updatedAt, version: { $add: ['$version', 1] }, uniqueKeys: '$trashedUniqueKeys' } },
+        { $unset: ['deletedAt', 'deletedBy', 'trashedUniqueKeys'] },
+      ],
       { session },
     );
     if (result.matchedCount === 0) throw staleEntry();
     await recordEntryVersion(repos, next, 'restored_from_trash', actorId, session);
-    await audit(next, actorId, 'entry.restored_from_trash', { from: entry.workflowStage }, session);
+    await audit(next, actorId, 'entry.restored_from_trash', { from: entry.workflowStage }, session, opts);
     await dropPurge(entry, session);
-  });
+  }));
   return next;
 }
 
 // Deletes a trashed entry and its history for good. `purged`: the Trash's own clean-up
 // (audited as `entry.purged`, by the person who trashed it). False if it was no longer there.
-export async function deleteForever(entry: EntryDoc, actorId: ObjectId, how: 'deleted' | 'purged' = 'deleted'): Promise<boolean> {
+export async function deleteForever(entry: EntryDoc, actorId: ObjectId, how: 'deleted' | 'purged' = 'deleted', opts: TrashOptions = {}): Promise<boolean> {
   const repos = forProject(entry.projectId);
   let deleted = false;
   await withTransaction(async session => {
@@ -109,7 +143,7 @@ export async function deleteForever(entry: EntryDoc, actorId: ObjectId, how: 'de
     await repos.scheduled.deleteMany({ entryId: entry._id }, { session });   // all cancelled or past by now
     await dropPurge(entry, session);
     if (how === 'purged') await audit(entry, actorId, 'entry.purged', { deletedAt: entry.deletedAt, days: TRASH_RETENTION_DAYS }, session);
-    else await audit(entry, actorId, 'entry.deleted', { forever: true }, session);
+    else await audit(entry, actorId, 'entry.deleted', { forever: true }, session, opts);
   });
   if (deleted) await emitEvent(entry.projectId, 'entry.deleted', { entry: entryRef(entry), environments: [] });
   return deleted;

@@ -22,6 +22,7 @@ interface Props {
   isTitleField: boolean;
   isBlockType: boolean;                     // a block type of a modular blocks field
   isTopLevel: boolean;                      // only top-level fields can be translatable
+  canBeUnique: boolean;                     // a content type's top-level field (text and number ones offer it)
   issues: SchemaIssue[];                    // issues for this field, paths relative to it
   globalFields: { uid: string; title: string }[];
   contentTypes: { uid: string; title: string }[];   // what a reference may link to
@@ -55,7 +56,7 @@ function withFormat<F extends FieldDef>(f: F, format: TextFormat | undefined): F
   return out;
 }
 
-export function FieldSettings({ field, siblings, placement, uidLocked, isTitleField, isBlockType, isTopLevel, issues, globalFields, contentTypes, canEdit, onChange, librarySections }: Props) {
+export function FieldSettings({ field, siblings, placement, uidLocked, isTitleField, isBlockType, isTopLevel, canBeUnique, issues, globalFields, contentTypes, canEdit, onChange, librarySections }: Props) {
   const disabled = !canEdit;
   const issueFor = (...keys: (string | number)[]) =>
     issues.find(i => keys.every((k, n) => i.path[n] === k))?.message;
@@ -112,7 +113,22 @@ export function FieldSettings({ field, siblings, placement, uidLocked, isTitleFi
           onChange={e => set({ localized: e.target.checked || undefined })}
         />
       )}
-      <ErrorText>{issueFor('required') ?? issueFor('multiple') ?? issueFor('type') ?? issueFor('localized')}</ErrorText>
+      {(field.type === 'text' || field.type === 'number') && (canBeUnique || field.unique) && (
+        <Stack spacing={0.5}>
+          <CheckboxField
+            label="Unique (no two entries may share a value)"
+            checked={!!field.unique}
+            disabled={disabled}
+            onChange={e => set({ unique: e.target.checked || undefined })}
+          />
+          <Muted>
+            {field.type === 'text'
+              ? 'Like a product code or a slug. Case and spaces around the value don’t count; empty values and entries in the Trash don’t either.'
+              : 'Like an item number. Empty values and entries in the Trash don’t count.'}
+          </Muted>
+        </Stack>
+      )}
+      <ErrorText>{issueFor('required') ?? issueFor('multiple') ?? issueFor('type') ?? issueFor('localized') ?? issueFor('unique')}</ErrorText>
       {isTitleField && <Muted>This is the title field: it must stay a required, single-value text field.</Muted>}
 
       {(field.type === 'group' || field.type === 'global_field') && !isBlockType && <PrintAsTable field={field} disabled={disabled} onChange={onChange} />}

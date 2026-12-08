@@ -165,6 +165,13 @@ TOOLS: list[dict] = [
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "schema": S("a content type's uid, global:<uid> or section:<uid>"),
                      "field": S("the field's uid path (contacts.note; through blocks, pages.quote.text)"),
                      "markdown": {"type": "boolean", "description": "default true"}}, "required": ["project", "schema", "field"]}},
+    {"name": "opencms_unique_field",
+     "description": "Make a top-level single-line text or number field of a content type unique (unique false: values may repeat again): no "
+                    "two entries may then share a value (text compared without case or surrounding spaces; empty values and entries in the "
+                    "Trash don't count). Refused while entries share a value (duplicate_values lists them: change those first), and for "
+                    "lists, translatable or Markdown text.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "field": S("the field's uid"),
+                     "unique": {"type": "boolean", "description": "default true"}}, "required": ["project", "content_type", "field"]}},
     {"name": "opencms_print_as_table",
      "description": "Show a group field as a table in generated Word and PDF documents, or (table false) as headings and values again; the entry "
                     "form doesn't change. A list of groups prints a row per item and a column per field; a single group, its fields' names and values.",
@@ -345,6 +352,21 @@ TOOLS: list[dict] = [
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
                      "to": S("the stage", enum=["in_review", "approved", "draft"]), "comment": S("optional")},
                      "required": ["project", "entry_id", "to"]}},
+    {"name": "opencms_bulk",
+     "description": "Do one thing to many entries at once (at most 100), as the app's selection toolbar does: action publish or "
+                    "unpublish (environments, default [production]; at: later, ISO 8601 as for opencms_scheduled), submit (for review), "
+                    "approve, return_to_draft, trash, or for entries in the Trash restore and delete_forever (can't be undone: only after "
+                    "the user has confirmed). Pick the entries with entry_ids, or with content_type plus optional stage and mine (entries "
+                    "you created; in the Trash, ones you deleted). Each entry is checked like doing it alone: the result's summary says "
+                    "how many were done and skipped, and results say why each skipped one was.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("what to do", enum=["publish", "unpublish", "submit", "approve", "return_to_draft", "trash", "restore", "delete_forever"]),
+                     "entry_ids": {"type": "array", "items": {"type": "string"}, "description": "the entries' ids"},
+                     "content_type": S("or: every entry of this content type (uid)"), "stage": S("with content_type", enum=["draft", "in_review", "approved"]),
+                     "mine": {"type": "boolean", "description": "with content_type: only yours"},
+                     "environments": {"type": "array", "items": {"type": "string"}, "description": "publish / unpublish: environment uids"},
+                     "at": S("publish / unpublish later, e.g. 2026-12-24T15:00Z")},
+                     "required": ["project", "action"]}},
     {"name": "opencms_publish_entry",
      "description": "Publish an entry's saved version to environments (it must pass full validation), so websites get it from the "
                     "Delivery API, or with unpublish true take it off them.",
@@ -486,6 +508,25 @@ TOOLS: list[dict] = [
                      "person": S("update, unlock, sign_out, reset_password"), "name": S("create, update"), "email": S("create"),
                      "password": S("create, reset_password"),
                      "org_role": S("create, update", enum=["member", "org_admin"]), "active": {"type": "boolean"}}}},
+    {"name": "opencms_retention",
+     "description": "How long the daily clean-up keeps each kind of record (org admins). Kinds: jobs (finished), webhookDeliveries, "
+                    "scheduledActions (finished), exports (their files; an export past its period shows as expired and the entry "
+                    "can be exported again), auditLog, entryHistory (each entry always keeps its latest 20 versions), "
+                    "notifications. Periods are "
+                    "whole days from 1 to 3650, or null to keep forever. action get (default) returns {settings, defaults, "
+                    "historyKeptVersions, lastRun}; set (settings: some kinds and their periods; others keep theirs) changes them, "
+                    "audited.",
+     "inputSchema": {"type": "object", "properties": {"action": S("default get", enum=["get", "set"]),
+                     "settings": {"type": "object", "description": "set: kinds → days, or null for forever"}}}},
+    {"name": "opencms_notifications",
+     "description": "The user's in-app notifications (the bell): the newest 50, newest first, each with type (review_requested, "
+                    "approved, returned_to_draft, schedule_failed, added_to_project, added_to_team), text, count (entries; more "
+                    "than 1 for a bulk action), read, projectId, entryId (one entry) and entryIds. action list (default; unread: "
+                    "only unread ones) or read (ids, or all: true) marks them as read and returns {marked}.",
+     "inputSchema": {"type": "object", "properties": {"action": S("default list", enum=["list", "read"]),
+                     "unread": {"type": "boolean", "description": "list: only unread ones"},
+                     "ids": {"type": "array", "items": {"type": "string"}, "description": "read: notification ids"},
+                     "all": {"type": "boolean", "description": "read: every one"}}}},
     {"name": "opencms_sessions",
      "description": "Where the user is signed in (browsers), newest first: device (e.g. \"Chrome on Windows\"), ip, current, createdAt, "
                     "lastSeenAt. action end (session: its id, or its device when only one has it) signs out of that browser; end_others "
@@ -586,6 +627,11 @@ def call_tool(name: str, a: dict):
         return g.translate_entry(pid(), a["entry_id"], a["locale"], a["fields"])
     if name == "opencms_move_entry":
         return g.move_entry(pid(), a["entry_id"], a["to"], a.get("comment"))
+    if name == "opencms_bulk":
+        if not a.get("entry_ids") and not a.get("content_type"):
+            raise OpenCMSError(400, "Give entry_ids, or content_type to pick the entries")
+        return g.bulk(pid(), a["action"], a.get("entry_ids"), a.get("content_type"), a.get("stage"), bool(a.get("mine")),
+                      a.get("environments"), a.get("at"))
     if name == "opencms_publish_entry":
         envs = a.get("environments") or ["production"]
         return (g.unpublish if a.get("unpublish") else g.publish)(pid(), a["entry_id"], envs)
@@ -710,6 +756,14 @@ def call_tool(name: str, a: dict):
         if action == "sign_out": return g.sign_out_user(a["person"])
         if action == "reset_password": return g.reset_password(a["person"], a["password"])
         return g.users()
+    if name == "opencms_retention":
+        if (a.get("action") or "get") == "set":
+            return g.set_retention(a.get("settings") or {})
+        return g.retention()
+    if name == "opencms_notifications":
+        if (a.get("action") or "list") == "read":
+            return g.read_notifications(a.get("ids"), bool(a.get("all")))
+        return g.notifications(bool(a.get("unread")))
     if name == "opencms_sessions":
         action = a.get("action") or "list"
         if action == "end": return g.end_session(a["session"])
@@ -743,6 +797,8 @@ def call_tool(name: str, a: dict):
                             bool(a.get("acknowledge_breaking_changes")))
     if name == "opencms_markdown_field":
         return g.markdown_field(pid(), a["schema"], a["field"], a.get("markdown", True) is not False)
+    if name == "opencms_unique_field":
+        return g.unique_field(pid(), a["content_type"], a["field"], a.get("unique", True) is not False)
     if name == "opencms_print_as_table":
         return g.print_as_table(pid(), a["content_type"], a["field"], a.get("table", True) is not False)
     if name == "opencms_list_entries":

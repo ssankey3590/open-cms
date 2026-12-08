@@ -16,6 +16,23 @@ export const conflict = (msg: string) => new HttpError(409, msg);
 // Someone else saved it since the caller loaded it (a stale `version`).
 export const stale = (msg: string) => new HttpError(409, msg, { code: 'stale_version' });
 
+// What went wrong, in a line a person can read: the message plus the fields it names, e.g.
+// "Fill in the required fields and fix the errors first (price: Required)". Scheduled
+// actions and bulk actions report errors this way.
+export function readableReason(err: HttpError): string {
+  const errors = (err.details as { errors?: Record<string, string> } | undefined)?.errors;
+  const fields = errors ? Object.entries(errors).map(([path, message]) => `${path}: ${message}`).join('; ') : '';
+  return fields ? `${err.message} (${fields})` : err.message;
+}
+
+const STATUS_CODES: Record<number, string> = { 400: 'invalid', 403: 'forbidden', 404: 'not_found', 409: 'conflict' };
+
+// The error's `details.code`, or one for its status ("forbidden", "not_found").
+export function errorCode(err: HttpError): string {
+  const code = (err.details as { code?: unknown } | undefined)?.code;
+  return typeof code === 'string' ? code : STATUS_CODES[err.status] ?? 'error';
+}
+
 export function errorHandler(err: unknown, _req: Request, res: Response, next: NextFunction) {
   if (res.headersSent) return next(err);
 

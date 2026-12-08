@@ -62,11 +62,21 @@ Organization (OpenCMS, one document; kept as a model so a second org isn't a rew
 - **Sessions are stored and revocable** (`services/sessions.ts`). Signing in creates a document in `sessions` (`{ userId, createdAt, lastSeenAt, expiresAt, userAgent, ip }`, 7 days, removed by a TTL index on `expiresAt`) and sets an httpOnly cookie holding a JWT with the user id and that session's id (`sid`); never roles or permissions. On every request `requireAuth` checks that the session exists, belongs to that user and hasn't expired, then loads the user and their roles, so deactivation and role changes apply at once and a session can be ended at any time. `lastSeenAt` is written at most about once a minute. Tokens from before sessions carry no `sid` and are refused, so everyone signs in again once after the upgrade.
 - **Ending sessions.** Signing out deletes the current session. People see their own sessions on Settings ("Where you're signed in": `GET /account/sessions`, newest first, `current` marking this one, `device` a readable name from `describeUserAgent` in `packages/shared`) and end one (`DELETE /account/sessions/:id`) or all the others (`DELETE /account/sessions?others=true`). Changing your password ends your other sessions; deactivating an account ends all of its sessions; org admins sign someone out everywhere from the Users page (`DELETE /users/:id/sessions`, audited as `user.signed_out_everywhere` with the number ended). Personal access tokens aren't sessions: none of this affects them (revoke them on the Access tokens page), and through a token no session is current, so "the others" are all of them.
 - **Temporary passwords.** A password an org admin chooses is temporary: adding an account (`POST /users`) and resetting someone's password (`POST /users/:id/password`, org admins, never their own: they change it on Settings) set `mustChangePassword` on the user. A reset also ends all their sessions, clears their sign-in pause (`unlockSignIn`) and is audited as `user.password_reset` with the number of sessions ended (never the password). While the flag is set, `requireAuth` refuses every API call with 403 `password_change_required`, through personal access tokens too, except `GET /auth/me` and `PATCH /auth/password` (which use `requireAuthAllowingPasswordChange`) and signing out; `/auth/me` and login return `mustChangePassword`, and the client shows only "Choose a new password" until it's done. Changing the password clears the flag, and the new one must differ from the temporary one. Seed users and accounts made outside the API don't have the flag.
+- **Requests from other websites (CSRF)** (`http/csrf.ts`, `shared/csrf.ts`). Browsers attach the sign-in cookie to any request to OpenCMS, including those a page on another site makes them send, and `SameSite` (strict in production, lax in development) doesn't cover sibling subdomains or older browsers. So a request signed in with the cookie that changes something (anything but GET, HEAD and OPTIONS) must carry the session's CSRF token in `X-CSRF-Token`, or `requireAuth` refuses it with 403 `csrf_failed` before the handler runs; signing out checks it too. The token is an HMAC of the session id keyed by `JWT_SECRET`: nothing stored, not guessable, gone with the session. Signing in sets it in a second cookie, `csrf_token`, with the sign-in cookie's lifetime, `SameSite` and `Secure` but readable by scripts, and the app's pages copy it into the header (`utils/api.ts`); a page elsewhere can't read it, nor send a custom header without a CORS preflight, which the API only answers for `CORS_ORIGIN`. The cookie must hold the session's token as well (a signed double-submit cookie), so one planted from a sibling subdomain doesn't help. `GET /auth/me`, which the app calls on every load, sets the cookie again, so sessions from before the check got one without signing in again. Reading needs no token, nor do personal access tokens, which browsers never send on their own.
 - Scripts and Claude use personal access tokens instead of the cookie (§8 has delivery tokens, which are separate).
 - **Password guessing is throttled** (`services/loginThrottle.ts`). Every wrong password, or unknown email, is a document in `login_failures` (`{ email, ip, at }`, removed by a TTL index after the window). Over a sliding 15-minute window, sign-in pauses at 5 failures for one account from one address, 20 for one account from any addresses (guessing from many machines), and 50 from one address for any accounts (one machine trying many accounts). A paused sign-in gets 429 `too_many_attempts` with `Retry-After`, without checking the password, so guesses made during a pause tell the guesser nothing; those refused attempts aren't recorded, so hammering doesn't extend a pause. Unknown emails are counted and paused like real ones, so the answer never reveals whether an account exists. A successful sign-in clears that account and address's failures; a deactivated account's refusal isn't a failure.
 - **Stored, not in memory**, so a restart doesn't reset the count and the behavior is the same in tests. The cost is a few indexed queries per sign-in.
 - **Addresses** come from `req.ip`. Behind a reverse proxy that needs Express's `trust proxy` (`TRUST_PROXY`); the default trusts proxies on loopback and private networks (nginx in compose), not clients connecting straight from the internet, who could otherwise forge `X-Forwarded-For`.
 - **Org admins** see a paused account on the Users page (`signInLockedUntil` in `GET /users`: the later of its account and account-and-address pauses) and can unlock it (`DELETE /users/:id/sign-in-lock`, audited as `user.sign_in_unlocked`), which deletes all of that account's failures. An address-wide pause belongs to no account and simply runs out.
+
+### Notifications
+
+- **In the app only** (the top bar's bell); email would need an SMTP server and is left for later. `notifications` is an org-level collection (`{ userId, type, projectId | teamId, entryIds, count, title, actorId?, action?, detail?, createdAt, readAt? }`, indexes `{ userId, createdAt }` and `{ userId, readAt }` from migration `018-notifications`).
+- **Kinds** (`NOTIFICATION_TYPES` in `packages/shared/src/notifications.ts`, which also makes the text, so the app, the API and Claude say the same): `review_requested` to every project member whose role may approve that entry (`entries.approve` after role and content type restrictions), `approved` and `returned_to_draft` to the entry's author, `schedule_failed` to the scheduler with the reason, `added_to_project` / `added_to_team` to the person added. Never to the person who did it, nor to deactivated accounts.
+- **Made after the change commits**, in the services, so the API, the app and bulk actions behave alike: `moveEntry` (`services/workflow.ts`), the scheduled action job's `finish`, and the member routes. A `Notifier` collects them: one action sends at once; a bulk action passes one `Notifier` to every entry and sends at the end, so each person gets one notification per kind counting the entries. A failure to notify is logged and never fails the change.
+- **Reading re-checks access**: `GET /notifications[?unread=true]` (newest 50) and `GET /notifications/count` leave out notifications about a project the reader can no longer open, or whose entries they can no longer read, and teams they've left, so titles never leak. `POST /notifications/read { ids | all: true }` marks the caller's own.
+- **Opt-outs** per kind in `user.preferences.notifications` (`PATCH /account/preferences { notifications: { approved: false } }`; missing kinds are on), applied when notifications are made. The client asks for the count every minute (`NOTIFICATION_POLL_MS`).
+- **Kept 90 days** by default, as a data retention kind (§10).
 
 ### Request limits
 
@@ -75,6 +85,13 @@ Organization (OpenCMS, one document; kept as a model so a second org isn't a rew
 - **It runs first**: before the request body is read and before `requireAuth` loads anything, so a refused request costs a signature check and a counter.
 - **Counted in memory** per fixed minute, like the Delivery API's per-token limit: the stack runs one app container, and a restart only gives everyone a fresh minute. More containers would need a shared store (express-rate-limit has Redis and others).
 - Claude's tools (`opencms.py` and the MCP connector) wait the `Retry-After` seconds, at most a minute, and send a refused call once more.
+
+### Security headers
+
+- **The app sets them itself** (`http/securityHeaders.ts`, hand-rolled, no dependency) on the built client it serves and on every `/api` answer, so a deployment is safe whatever proxy sits in front: a Content-Security-Policy that loads scripts, styles, pictures, frames and API calls only from the app's own origin (`default-src 'self'`, `object-src 'none'`, `base-uri`, `form-action` and `frame-ancestors 'self'`), `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Cross-Origin-Opener-Policy: same-origin` and a `Permissions-Policy` turning off camera, microphone and geolocation.
+- **Scripts** are the bundle's files plus one inline script, `index.html`'s color-scheme script (it must run before the bundle so pages don't flash). Its sha256 is read from the built `index.html` when the app starts, so editing the script needs no change here. Styles allow `'unsafe-inline'`: Material UI writes its styles at run time, and document previews carry their own `<style>`. Pictures allow `data:` (inline icons and document previews' images) and `blob:` (files made in the browser). Fonts allow `data:` too: the build inlines the small bundled font files. The browser tests fail on any violation of this policy in the app's pages, so a source it's missing shows up there.
+- **HSTS** (`max-age` one year, subdomains) only when cookies are secure (`secureCookies`: `COOKIE_SECURE`, on by default in production), since both mean the site is served over HTTPS.
+- **Left alone:** the Delivery API (`/v1`, open CORS for websites), signed asset and diagram files, and the draw.io editor (`/drawio`) keep their own headers; asset files served under `/api` replace the CSP with their stricter `default-src 'none'; sandbox`. The Vite dev server doesn't send these headers.
 
 ### Org-level and team-level roles (fixed)
 
@@ -249,6 +266,28 @@ nothing (`services/trash.ts`, `packages/shared/src/trash.ts`).
   `trashedCount`), since restoring one would leave it without a content type. Deleting the project
   removes the Trash with everything else. Assets have no Trash.
 
+### Bulk actions
+
+Ticking entries in the entries list (or the Trash) does one thing to all of them at once
+(`POST /entries/bulk`, `services/bulk.ts`, `packages/shared/src/bulk.ts`): publish or unpublish
+(now, or scheduled with `at`), a workflow move (`to`), trash, and for entries in the Trash restore
+and delete forever, at most `BULK_LIMIT` (100) entries a request.
+
+- **Partial success.** Each entry runs on its own, one after another, through the same service
+  and rights check as its single-entry route (`publishAs` / `unpublishAs`, `moveEntry` in
+  `services/workflow.ts`, `trashAs` / `restoreAs` / `deleteForeverAs`, `scheduleAction`), each in
+  its own transaction. So a request never half-does one entry, and an entry that can't be done
+  doesn't stop the others: the response lists every entry in order as `{ id, title, ok, error?:
+  { code, message } }`, with the same reasons a single action gives (`forbidden`,
+  `invalid_entry` with the fields, `invalid_move`, `not_published`, `unique_conflict`, `not_found`).
+- **The same side effects.** Audit records and webhooks stay per entry; the audit records carry
+  `details.bulk: true`. Bulk actions take each entry's current version, so there's no stale check.
+- What's wrong with the request as a whole (no environments or stage, an unknown environment, a
+  time in the past) is a 400 before any entry is touched (`bulkActionProblem`, `checkEnvironments`,
+  `scheduleTimeProblem`).
+- The results dialog sums it up with `bulkSummary` ("12 published, 2 skipped") and lists each
+  skipped entry with its reason.
+
 ### Localization
 
 A project has locales and a fixed default locale. Top-level fields flagged "Translatable" are
@@ -281,6 +320,26 @@ their metadata.
 
 `buildEntryValidator(schema)` compiles a Zod schema from `FieldDef[]`. It lives in
 `packages/shared`, so the client form and the server API enforce exactly the same rules.
+
+**Unique fields.** A top-level single-line text or number field of a content type can be `unique`
+(not a list, translatable or Markdown; never in groups, blocks, global fields or sections). No two
+live entries of the content type may then hold the same value. Each entry stores the keys its values
+reserve, `uniqueKeys: ["<uid>:<normalized value>"]` (`uniqueKey` in `shared/uniqueFields.ts`: text
+trimmed, NFC and lower-cased; numbers in one form; empty values reserve nothing), under a unique
+index `{ projectId, contentTypeUid, uniqueKeys }` that only covers entries having keys (an empty
+list would clash in a multikey index). The index is what makes it safe under concurrent saves: the
+server checks first for a readable error (`400 invalid_entry`, the field's error `Already used by
+"<title>"`, drafts included so autosave shows it) and turns the index's duplicate key error from a
+race into the same refusal (`services/uniqueValues.ts`).
+
+- **The Trash** moves the keys to `trashedUniqueKeys`, so a trashed entry frees its values; restoring
+  moves them back, refused with `409 unique_conflict` (naming the field and the entry holding the
+  value) if one was taken meanwhile.
+- **Content type saves** that change the unique fields (made unique or not, renamed, retyped,
+  removed) or move fields recompute every entry's keys in the save's transaction, the Trash's into
+  `trashedUniqueKeys`. Making a field unique while live entries share a value is refused with
+  `409 duplicate_values` listing them; it can't be acknowledged away.
+- Delivery, GraphQL and the generated types don't change: uniqueness is a rule for saves only.
 
 ---
 
@@ -471,6 +530,30 @@ takes both (README, "Backups and restore"):
 
 Backups are an operator's job on the server, not something done in the app, so there's no
 API for them and no Claude tool.
+
+### Data retention
+
+Some collections grow with every action: finished jobs, webhook deliveries, finished
+scheduled actions, exports with their files, the audit log, entry history and notifications. A daily
+`maintenance` job (`server/src/services/retention.ts`) deletes what's past its period:
+
+- **Periods** are per kind, in whole days (1 to 3650) or forever (`packages/shared/src/retention.ts`:
+  `RETENTION_DEFAULTS`, `retentionProblem`). Operational records go by default (jobs 7 days,
+  webhook deliveries 30, scheduled actions 90, notifications 90); exports, the audit log and history stay
+  forever until an org admin sets a period. They're stored in the single `org_settings`
+  document (`_id: 'org'`) as an org admin's changes; `GET`/`PUT /api/settings/retention`
+  (org admins; `PUT` takes any of the kinds, others keep theirs; audited `retention.changed`
+  with `from` / `to`) and the **Data retention** page.
+- **What goes:** only finished records (jobs done or failed, deliveries that succeeded or
+  failed, scheduled actions done, failed or cancelled), never queued or running ones.
+  Exports lose their file (through the `FileStore`) and become `status: 'expired'`; the record
+  stays, so the history drawer shows "Expired — export again". History keeps each entry's
+  latest `HISTORY_KEPT_VERSIONS` (20) versions however old.
+- **How:** in batches (ids first, then `deleteMany` by id), across every project, through
+  indexes from migration `017-data-retention`, which also queues the first run. Each run
+  records its counts in `org_settings.maintenance` (shown as "Last clean-up") and queues the
+  next one a day later, also when it fails for good; startup queues one if none is waiting,
+  so there's always exactly one.
 
 ### Repo shape
 

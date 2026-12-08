@@ -9,6 +9,7 @@ import { HomePage } from './pages/HomePage';
 import { TeamPage } from './pages/TeamPage';
 import { ProjectPage } from './pages/project/ProjectPage';
 import { UsersPage } from './pages/UsersPage';
+import { RetentionPage } from './pages/RetentionPage';
 import { AccessTokensPage } from './pages/AccessTokensPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SchemaBuilderPage, SectionBuilderPage } from './pages/schema/SchemaBuilderPage';
@@ -39,6 +40,7 @@ function App() {
           <Route path="/account/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
           <Route path="/account/tokens" element={<ProtectedRoute><AccessTokensPage /></ProtectedRoute>} />
           <Route path="/admin/users" element={<ProtectedRoute requireOrgAdmin><UsersPage /></ProtectedRoute>} />
+          <Route path="/admin/retention" element={<ProtectedRoute requireOrgAdmin><RetentionPage /></ProtectedRoute>} />
           {/* No sign-in needed: it's how-to help, and it opens in its own tab. */}
           <Route path="/help/*" element={<Suspense fallback={<Loading />}><HelpPage /></Suspense>} />
           <Route path="*" element={<Navigate to="/" replace />} />

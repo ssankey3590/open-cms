@@ -47,6 +47,7 @@ Feature: Claude Desktop's connector
       | opencms_list_entries    |
       | opencms_copy_field      |
       | opencms_markdown_field  |
+      | opencms_unique_field    |
       | opencms_import_table    |
       | opencms_export_table    |
       | opencms_export_entries  |
@@ -58,6 +59,7 @@ Feature: Claude Desktop's connector
       | opencms_global_fields   |
       | opencms_translate_entry |
       | opencms_move_entry      |
+      | opencms_bulk            |
       | opencms_publish_entry   |
       | opencms_scheduled       |
       | opencms_templates       |
@@ -77,6 +79,8 @@ Feature: Claude Desktop's connector
       | opencms_library         |
       | opencms_users           |
       | opencms_sessions        |
+      | opencms_retention       |
+      | opencms_notifications   |
       | opencms_delete_project  |
       | opencms_api             |
     And every tool says what it does and which arguments it needs
@@ -213,6 +217,26 @@ Feature: Claude Desktop's connector
       { "project": "Harbor Site", "schema": "press_release", "field": "title" }
       """
     Then the tool call fails saying "The title field can’t be Markdown"
+
+  Scenario: Making a field unique with a tool
+    When Claude Desktop calls the tool "opencms_unique_field" with:
+      """
+      { "project": "Harbor Site", "content_type": "press_release", "field": "title" }
+      """
+    Then the tool call succeeds
+    When "Olive Owner" sends GET "/api/projects/{project}/content-types/press_release"
+    Then the response contains:
+      """
+      { "schema": [{ "uid": "title", "unique": true }, { "uid": "contacts" }] }
+      """
+    When Claude Desktop calls the tool "opencms_unique_field" with:
+      """
+      { "project": "Harbor Site", "content_type": "press_release", "field": "contacts" }
+      """
+    Then the tool call fails with:
+      """
+      { "error": "\"contacts\" isn't a top-level single-line text or number field of content type \"press_release\"", "status": 400 }
+      """
 
   Scenario: Making a global field and changing it with tools
     When Claude Desktop calls the tool "opencms_global_fields" with:
@@ -515,6 +539,42 @@ Feature: Claude Desktop's connector
       { "filename": "harbor.png", "usedBy": [] }
       """
 
+  Scenario: Doing one thing to many entries at once with a tool
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And "Olive Owner" has created a "Press release" entry titled "Old news"
+    When Claude Desktop calls the tool "opencms_bulk" with:
+      """
+      { "project": "Harbor Site", "action": "publish", "entry_ids": ["{entry:Harbor opens}", "{entry:Old news}"], "environments": ["production"] }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "summary": "2 published", "results": [{ "title": "Harbor opens", "ok": true }, { "title": "Old news", "ok": true }] }
+      """
+    And the entry "Harbor opens" is live in "production"
+    When Claude Desktop calls the tool "opencms_bulk" with:
+      """
+      { "project": "Harbor Site", "action": "trash", "content_type": "press_release" }
+      """
+    Then the tool's result contains:
+      """
+      { "summary": "2 moved to the Trash" }
+      """
+    When Claude Desktop calls the tool "opencms_bulk" with:
+      """
+      { "project": "Harbor Site", "action": "delete_forever", "entry_ids": ["{entry:Old news}"] }
+      """
+    Then the tool's result contains:
+      """
+      { "summary": "1 deleted forever" }
+      """
+    And the entry "Old news" is gone for good
+    When Claude Desktop calls the tool "opencms_bulk" with:
+      """
+      { "project": "Harbor Site", "action": "approve" }
+      """
+    Then the tool call fails saying "Give entry_ids, or content_type to pick the entries"
+
   Scenario: Looking in the Trash, restoring and emptying it with a tool
     Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
     And "Olive Owner" has created a "Press release" entry titled "Old news"
@@ -702,6 +762,52 @@ Feature: Claude Desktop's connector
       { "email": "mo.member@example.com", "signInLockedUntil": null }
       """
     And "Mo Member" can sign in again
+
+  Scenario: Seeing and changing data retention with a tool (org admins)
+    When Claude Desktop calls the tool "opencms_retention"
+    Then the tool call fails saying "403"
+    Given an org admin "Ada Admin"
+    And "Ada Admin" has given Claude a personal access token
+    When Claude Desktop calls the tool "opencms_retention"
+    Then the tool's result contains:
+      """
+      { "settings": { "jobs": 7, "auditLog": null }, "historyKeptVersions": 20 }
+      """
+    When Claude Desktop calls the tool "opencms_retention" with:
+      """
+      { "action": "set", "settings": { "exports": 30, "auditLog": 365 } }
+      """
+    Then the tool's result contains:
+      """
+      { "settings": { "jobs": 7, "exports": 30, "auditLog": 365 } }
+      """
+    When Claude Desktop calls the tool "opencms_retention" with:
+      """
+      { "action": "set", "settings": { "auditLog": null } }
+      """
+    Then the tool's result contains:
+      """
+      { "settings": { "auditLog": null } }
+      """
+
+  Scenario: Reading notifications with a tool
+    Given "Ava Author" is an author of the project
+    And "Ava Author" has created a "Press release" entry titled "Harbor opens"
+    And "Ava Author" has moved the entry "Harbor opens" to "in review"
+    When Claude Desktop calls the tool "opencms_notifications"
+    Then the tool's result contains:
+      """
+      [{ "text": "Ava Author submitted “Harbor opens” for review", "read": false }]
+      """
+    When Claude Desktop calls the tool "opencms_notifications" with:
+      """
+      { "action": "read", "all": true }
+      """
+    Then the tool's result contains:
+      """
+      { "marked": 1 }
+      """
+    And "Olive Owner" has 0 unread notifications
 
   Scenario: Seeing where you're signed in and signing out of other devices with a tool
     Given "Olive Owner" has signed in on the phone

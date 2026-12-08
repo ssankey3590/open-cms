@@ -142,7 +142,7 @@ describe('moving fields with their values', () => {
       .toEqual([{ _block: 'inspection', title: 'Deck', extra: { inspector: 'Ada' } }]);
 
     // The test files share the database: leave Demo Team's sections as they were.
-    expect(await page.evaluate(async u => (await fetch(u, { method: 'DELETE' })).status, `/api/teams/${teamId}/sections/inspection?acknowledgeBreakingChanges=true`)).toBe(204);
+    expect(await ui.api(`/teams/${teamId}/sections/inspection?acknowledgeBreakingChanges=true`, 'DELETE')).toBeNull();
   });
 
   it('logs no unexpected browser errors', () => {

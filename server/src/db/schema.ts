@@ -2,7 +2,7 @@
 // Zod at the route edge, so these types describe what is already in the database.
 import type { ObjectId } from 'mongodb';
 import type {
-  AssetKind, CustomRole, DocxTag, FieldDef, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RoleOverrides, TeamRole, TemplateBlock,
+  AssetKind, CustomRole, NotificationSettings, NotificationType, DocxTag, FieldDef, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, TeamRole, TemplateBlock,
   TemplateTheme, Translations, UserPreferences, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
@@ -16,7 +16,8 @@ export interface UserDoc {
   // Set by an org admin giving a temporary password (adding the account or resetting it);
   // until the person picks their own, only /auth/me, changing it and signing out work.
   mustChangePassword?: boolean;
-  preferences?: Partial<UserPreferences>;   // missing ones are DEFAULT_PREFERENCES
+  // Missing ones are DEFAULT_PREFERENCES (notifications kind by kind).
+  preferences?: Partial<Omit<UserPreferences, 'notifications'>> & { notifications?: Partial<NotificationSettings> };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -138,6 +139,11 @@ export interface EntryDoc {
   // TRASH_RETENTION_DAYS later unless restored.
   deletedAt?: Date;
   deletedBy?: ObjectId;
+  // What its unique fields' values reserve ("<uid>:<normalized>", shared/uniqueFields.ts), under
+  // a unique index; absent when there are none (an empty list would clash in the index). In
+  // the Trash they move to trashedUniqueKeys, so they're free until it's restored.
+  uniqueKeys?: string[];
+  trashedUniqueKeys?: string[];
 }
 
 // History. Autosaves by the same person in quick succession are merged into one
@@ -201,14 +207,16 @@ export interface ExportDoc {
   environment?: string;
   tokenId?: ObjectId;
   locale?: string;              // render the entry in this locale (default: the project's default)
-  status: 'queued' | 'running' | 'done' | 'failed';
+  // expired: the daily clean-up removed its file (services/retention.ts); export again
+  status: 'queued' | 'running' | 'done' | 'failed' | 'expired';
   error?: string;
-  objectKey?: string;           // in the file store, once done
+  objectKey?: string;           // in the file store, once done; gone once expired
   filename?: string;
   size?: number;
   createdBy: ObjectId;
   createdAt: Date;
   completedAt?: Date;
+  expiredAt?: Date;
 }
 
 // System: background work (exports now, webhooks later). See services/jobs.ts.
@@ -443,7 +451,34 @@ export interface SessionDoc {
   ip: string;                   // req.ip (see TRUST_PROXY)
 }
 
+// Org-level, a single document (_id 'org'): settings for the whole organization.
+export interface OrgSettingsDoc {
+  _id: 'org';
+  retention?: Partial<RetentionSettings>;   // missing ones are RETENTION_DEFAULTS
+  retentionUpdatedAt?: Date;
+  retentionUpdatedBy?: ObjectId;
+  // The daily clean-up's last run, and how many records of each kind it removed.
+  maintenance?: { lastRunAt: Date; removed: Record<RetentionKind, number> };
+}
+
 export interface MigrationDoc {
   _id: string;
   appliedAt: Date;
+}
+// What the bell lists (services/notifications.ts). Org-level: one person's, about a project
+// (entries, membership) or a team. A bulk action makes one per person, listing its entries.
+export interface NotificationDoc {
+  _id: ObjectId;
+  userId: ObjectId;              // who it's for
+  type: NotificationType;
+  projectId?: ObjectId;
+  teamId?: ObjectId;             // added_to_team
+  entryIds: ObjectId[];
+  count: number;                 // entryIds.length, or 1
+  title: string;                 // the first entry's title, or the project's or team's name
+  actorId?: ObjectId;            // who did it (none for a failed scheduled action)
+  action?: 'publish' | 'unpublish';   // schedule_failed
+  detail?: string;               // schedule_failed: why
+  createdAt: Date;
+  readAt?: Date;
 }

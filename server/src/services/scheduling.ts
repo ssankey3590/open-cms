@@ -10,11 +10,12 @@ import { canCancelScheduled, canScheduleAction, scheduleTimeProblem, type Schedu
 import { collections, withTransaction } from '../db/mongo';
 import { forProject, type ProjectRepos } from '../db/projectScope';
 import type { EntryDoc, ScheduledActionDoc } from '../db/schema';
-import { HttpError, badRequest, forbidden, notFound } from '../http/errors';
+import { HttpError, badRequest, forbidden, notFound, readableReason } from '../http/errors';
 import { entryPermissions, projectAccessFor, type ProjectAccess } from './access';
 import { person, userNames } from './entries';
 import { enqueueJob, registerJob } from './jobs';
 import { checkEnvironments, publishEntry, unpublishEntry } from './publishing';
+import { notify } from './notifications';
 
 const JOB = 'scheduled_action';
 export const MAX_UPCOMING_PER_ENTRY = 20;
@@ -130,13 +131,6 @@ function scheduledDto(s: ScheduledActionDoc, access: ProjectAccess, userId: Obje
   };
 }
 
-// "Fill in the required fields and fix the errors first (price: Required)"
-function reasonFrom(err: HttpError): string {
-  const errors = (err.details as { errors?: Record<string, string> } | undefined)?.errors;
-  const fields = errors ? Object.entries(errors).map(([path, message]) => `${path}: ${message}`).join('; ') : '';
-  return fields ? `${err.message} (${fields})` : err.message;
-}
-
 // Does the action as the person who scheduled it. Returns why it couldn't, or null.
 async function run(s: ScheduledActionDoc): Promise<string | null> {
   const { users, projects } = collections();
@@ -159,17 +153,21 @@ async function run(s: ScheduledActionDoc): Promise<string | null> {
     if (s.action === 'publish') await publishEntry(s.projectId, entry, [s.environment], user._id, { scheduled: true });
     else await unpublishEntry(s.projectId, entry, [s.environment], user._id, { scheduled: true });
   } catch (err) {
-    if (err instanceof HttpError) return reasonFrom(err);
+    if (err instanceof HttpError) return readableReason(err);
     throw err;   // unexpected: the job is retried
   }
   return null;
 }
 
-function finish(s: ScheduledActionDoc, error: string | null) {
-  return forProject(s.projectId).scheduled.updateOne(
+// A failure tells the person who scheduled it.
+async function finish(s: ScheduledActionDoc, error: string | null) {
+  const result = await forProject(s.projectId).scheduled.updateOne(
     { _id: s._id, status: 'scheduled' },
     { $set: { status: error ? 'failed' : 'done', finishedAt: new Date(), ...(error && { error }) } },
   );
+  if (error && result.modifiedCount) {
+    await notify({ userId: s.scheduledBy, type: 'schedule_failed', projectId: s.projectId, entryIds: [s.entryId], title: s.title, action: s.action, detail: error });
+  }
 }
 
 async function loadDue(payload: Record<string, unknown>) {

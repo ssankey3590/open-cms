@@ -19,6 +19,7 @@ import MenuItem from '@mui/material/MenuItem';
 import Toolbar from '@mui/material/Toolbar';
 import Typography from '@mui/material/Typography';
 import { useAuth } from '../contexts/AuthContext';
+import { NotificationBell } from './NotificationBell';
 
 // `fullWidth` drops the usual maximum width, for pages laid out in columns side by side
 // (the entry editor: its steps, the document and the field panel).
@@ -41,7 +42,9 @@ export function AppShell({ breadcrumbs, fullWidth, children }: { breadcrumbs?: {
           <Toolbar disableGutters variant="dense" sx={{ gap: 1 }}>
             <Typography component={RouterLink} to="/" variant="h6" sx={{ color: 'inherit', textDecoration: 'none', mr: 2 }}>OpenCMS</Typography>
             {user?.orgRole === 'org_admin' && <Button component={RouterLink} to="/admin/users" color="inherit">Users</Button>}
+            {user?.orgRole === 'org_admin' && <Button component={RouterLink} to="/admin/retention" color="inherit">Data retention</Button>}
             <Box sx={{ flexGrow: 1 }} />
+            {user && <NotificationBell />}
             <IconButton component="a" href="/help" target="_blank" rel="noopener" aria-label="Help (opens in a new tab)" title="Help" color="inherit">
               <HelpOutlineIcon />
             </IconButton>

@@ -30,8 +30,30 @@ export async function launchBrowser(): Promise<Browser> {
   }
 }
 
+// Content Security Policy violations in the app's own pages (not in frames, such as draw.io or
+// a document preview, which have policies of their own). setup.ts fails the test that caused
+// one: a violation means the app's CSP (server/src/http/securityHeaders.ts) blocks something
+// the app needs.
+export const cspViolations: string[] = [];
+
+function watchCsp(page: Page) {
+  // Registered before the tests' first navigation: CDP runs commands in order.
+  void page.evaluateOnNewDocument(() => {
+    if (window.top !== window) return;
+    document.addEventListener('securitypolicyviolation', e => {
+      console.error(`CSP violation: ${e.violatedDirective} blocked ${e.blockedURI || 'an inline script or style'} in ${e.sourceFile || location.pathname}`);
+    });
+  });
+  page.on('console', m => {
+    if (m.frame() === page.mainFrame() && (m.text().startsWith('CSP violation:') || m.text().includes('Content Security Policy'))) {
+      cspViolations.push(m.text());
+    }
+  });
+}
+
 export function browserHelpers(page: Page, baseUrl: string) {
   const xpath = (q: string) => `::-p-xpath(${q})`;
+  watchCsp(page);
 
   // Puppeteer selectors don't throw on a miss within the timeout; wrap them so a
   // failure says what the test was looking for.
@@ -181,10 +203,21 @@ export function browserHelpers(page: Page, baseUrl: string) {
     // Access tokens, Sign out).
     accountMenu: async (item: string) => {
       await page.waitForSelector('#account-menu', { hidden: true });   // one still closing
-      await (await find(page, 'header button[aria-haspopup="true"]', 'the account menu button')).click();
+      // A locator retries until the button is attached and still: each page has its own top
+      // bar, so right after a navigation the button found a moment ago can be gone.
+      await page.locator('header #account-button').setTimeout(5_000).click();
       const menu = await find(page, '#account-menu [role="menu"]', 'the account menu');
       await settled(menu);
       await (await find(menu, xpath(`.//*[@role="menuitem"][normalize-space()="${item}"]`), `menu item "${item}"`)).click();
+    },
+
+    // Picks an item of the menu a button just opened (the entries list's Actions), once it has
+    // grown in, and waits for the menu to finish closing: until then it takes every click.
+    menuItem: async (item: string) => {
+      const menu = await find(page, '.MuiMenu-list[role="menu"]', 'an open menu');
+      await settled(menu);
+      await (await find(menu, xpath(`.//*[@role="menuitem"][normalize-space()="${item}"]`), `menu item "${item}"`)).click();
+      await page.waitForSelector('.MuiMenu-list[role="menu"]', { hidden: true });
     },
 
     // Opens the entry editor's Export menu (in its top bar) and returns it.
@@ -212,10 +245,13 @@ export function browserHelpers(page: Page, baseUrl: string) {
       await page.waitForFunction(() => location.pathname === '/login');
     },
 
-    // Calls the API from the page, with the signed-in user's cookie (null for a 204).
+    // Calls the API from the page, with the signed-in user's cookie and, as the app does, its
+    // security token for a change (null for a 204).
     api: <T = unknown>(path: string, method = 'GET', body?: unknown) =>
       page.evaluate(async (p, m, b) => {
-        const res = await fetch(`/api${p}`, { method: m, headers: b ? { 'Content-Type': 'application/json' } : {}, body: b ? JSON.stringify(b) : undefined });
+        const token = m === 'GET' ? undefined : /(?:^|; )csrf_token=([^;]+)/.exec(document.cookie)?.[1];
+        const headers = { ...(b ? { 'Content-Type': 'application/json' } : {}), ...(token ? { 'X-CSRF-Token': token } : {}) };
+        const res = await fetch(`/api${p}`, { method: m, headers, body: b ? JSON.stringify(b) : undefined });
         if (!res.ok) throw new Error(`${m} ${p}: ${res.status} ${await res.text()}`);
         return res.status === 204 ? null : res.json();
       }, path, method, body) as Promise<T>,

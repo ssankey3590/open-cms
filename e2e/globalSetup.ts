@@ -18,6 +18,8 @@ declare module 'vitest' {
   export interface ProvidedContext {
     baseUrl: string;
     drawio: boolean;   // whether diagram fields work (draw.io's files were found)
+    mongoUri: string;  // the test server's database, for db.ts
+    mongoDb: string;
   }
 }
 
@@ -106,6 +108,8 @@ export default async function setup(project: TestProject) {
 
   project.provide('baseUrl', baseUrl);
   project.provide('drawio', HAS_DRAWIO);
+  project.provide('mongoUri', mongo.getUri());
+  project.provide('mongoDb', env.MONGODB_DB!);
 
   return async () => {
     api.kill('SIGTERM');

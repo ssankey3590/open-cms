@@ -35,6 +35,7 @@ export function diffSchemas(before: FieldDef[], after: FieldDef[]): SchemaChange
         add(f, f.multiple ? 'Changed to allow multiple values' : 'Changed to a single value', true);
       }
       if (!old.required && f.required) add(f, 'Now required. Existing entries may be missing a value.', true);
+      if (!isUnique(old) && isUnique(f)) add(f, 'Now unique. No two entries may share a value.', false);
       if (old.displayName !== f.displayName) add(f, `Renamed from "${old.displayName}"`, false);
 
       for (const message of tightened(old, f)) add(f, message, true);
@@ -106,3 +107,5 @@ function tightened(old: FieldDef, f: FieldDef): string[] {
   }
   return out;
 }
+
+const isUnique = (f: FieldDef) => (f.type === 'text' || f.type === 'number') && !!f.unique;

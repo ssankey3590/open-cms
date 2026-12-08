@@ -28,6 +28,8 @@ Once set up, ask Claude in your own words. Some examples:
 - New entries are drafts. Claude doesn't submit them for review or publish them unless you ask.
   Claude can also [schedule](../02-entries/05-publishing.md#publishing-later) publishing or
   unpublishing for a time you give, list what's scheduled and cancel it.
+- Claude can do one thing to many entries at once, as [bulk actions](../02-entries/10-bulk-actions.md)
+  do: it tells you which entries it means first, then how many were done and why any were skipped.
 - Everything Claude does appears in the project's [audit log](../07-administration/06-audit-log.md)
   under your name, like your own changes.
 - On big jobs, OpenCMS may ask Claude to slow down
@@ -92,7 +94,11 @@ administrators can have it create teams and accounts, change people's organizati
 deactivate or reactivate accounts, unlock the sign-in of someone paused after [too many
 wrong passwords](../01-getting-started/01-signing-in.md), sign someone out of every browser, and
 reset someone's password: Claude sets a temporary password for you to pass on, and they pick
-their own when they next sign in.
+their own when they next sign in. They can also have it show or change [how long records are
+kept](../07-administration/10-data-retention.md) before the daily clean-up deletes them.
+
+Anyone can ask Claude what's new: it reads your [notifications](../01-getting-started/04-notifications.md)
+and can mark them as read.
 
 If an administrator has reset *your* password, Claude can't do anything for you until you've
 signed in and chosen a new one: your token waits for it too.

@@ -373,6 +373,14 @@ container's IP.
 The nginx site must proxy every path to the app, including `/v1/` (the Delivery API), not
 only `/` and `/api/`.
 
+The app sends its own security headers (Content-Security-Policy, `X-Frame-Options`,
+`X-Content-Type-Options`, `Referrer-Policy`, `Cross-Origin-Opener-Policy`,
+`Permissions-Policy`, and HSTS when `COOKIE_SECURE` is on; see docs/design.md §2 "Security
+headers"). Don't add these in the nginx site as well: a second Content-Security-Policy is
+enforced *on top of* the app's, so a looser one changes nothing and a different one breaks
+pages (the draw.io editor and the Delivery API need their own). nginx only needs to pass them
+through, which it does by default.
+
 ### Upgrade notes
 
 - **Revocable sessions (migration `013-sessions`).** Sign-in cookies now name a session stored
@@ -388,6 +396,21 @@ only `/` and `/api/`.
 - **Scheduled publishing (migration `015-scheduled-actions`).** Entries can be published or
   unpublished at a set time, run by the app's job worker. Nothing to do on upgrade; scheduled
   actions run only while the app is up, so one due during downtime runs as soon as it's back.
+- **Data retention (migration `017-data-retention`).** A daily clean-up, run by the app's job
+  worker, now deletes finished jobs after 7 days, webhook deliveries after 30 and finished
+  scheduled actions after 90. Exports, the audit log and entry history are kept forever as
+  before until an org admin sets a period on the **Data retention** page. The migration adds
+  indexes on large collections (`audit_log`, `entry_versions`), which can take a while on a
+  big database the first time the app starts.
+- **Notifications (migration `018-notifications`).** The top bar's bell lists in-app
+  notifications (entries submitted for review, approved or returned to draft, failed scheduled
+  actions, being added to a team or project). The migration adds the `notifications` indexes.
+  They're kept 90 days, a new kind on the **Data retention** page. There's no email yet.
+- **Protection against requests from other websites (CSRF).** Changes made with the sign-in
+  cookie now also need the session's security token, which the app's pages send for you. No
+  one has to sign in again (the app picks the token up when it loads), but a browser tab left
+  open from before the upgrade gets "Reload the page and try again" on its next change, until
+  it's reloaded. Scripts and Claude, which use personal access tokens, aren't affected.
 
 ---
 

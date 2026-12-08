@@ -35,7 +35,7 @@ export function scopedCollection<T extends Scoped>(coll: Collection<T>, projectI
     countDocuments: (filter?: Filter<T>, options?: CountDocumentsOptions) => coll.countDocuments(scope(filter), options),
     insertOne: (doc: Omit<T, 'projectId' | '_id'> & Partial<Pick<T, '_id'>>, options?: Session) =>
       coll.insertOne({ ...doc, projectId } as OptionalUnlessRequiredId<T>, options),
-    updateOne: (filter: Filter<T>, update: UpdateFilter<T>, options?: UpdateOptions) =>
+    updateOne: (filter: Filter<T>, update: UpdateFilter<T> | Document[], options?: UpdateOptions) =>
       coll.updateOne(scope(filter), update, options),
     updateMany: (filter: Filter<T>, update: UpdateFilter<T>, options?: UpdateOptions) =>
       coll.updateMany(scope(filter), update, options),

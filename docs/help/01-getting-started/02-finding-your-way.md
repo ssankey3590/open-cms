@@ -29,7 +29,7 @@ Select **your name** at the top right of any page for your own pages:
 
 - **Settings**: the color scheme. Choose **Light**, **Dark**, or **Match my device** to follow
   your computer's or phone's light or dark mode. It's saved with your account, so it applies
-  wherever you sign in.
+  wherever you sign in. It also has the [notifications](04-notifications.md) you want.
 - **Access tokens**: for scripts and Claude (see [Personal access tokens](../08-claude/01-access-tokens.md)).
 - **Sign out**.
 

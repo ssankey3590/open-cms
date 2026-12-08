@@ -100,6 +100,7 @@ export function exportDto(e: ExportDoc, names: Map<string, string>) {
     createdBy: { id: e.createdBy.toHexString(), name: names.get(e.createdBy.toHexString()) ?? null },
     createdAt: e.createdAt,
     ...(e.completedAt && { completedAt: e.completedAt }),
+    ...(e.expiredAt && { expiredAt: e.expiredAt }),
   };
 }
 

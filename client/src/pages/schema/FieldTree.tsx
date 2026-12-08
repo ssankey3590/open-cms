@@ -107,7 +107,7 @@ function Level(props: Props & { drag: Drag; fields: FieldDef[]; parentPath: Fiel
                   </Typography>
                   <Typography component="span" variant="caption" color="text.disabled" sx={{ ml: 1 }}>{f.uid}</Typography>
                   <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
-                    {blockTypes ? 'Block type' : FIELD_TYPE_INFO[f.type].label}{f.multiple ? ' · list' : ''}{f.required ? ' · required' : ''}{f.localized ? ' · translatable' : ''}
+                    {blockTypes ? 'Block type' : FIELD_TYPE_INFO[f.type].label}{f.multiple ? ' · list' : ''}{f.required ? ' · required' : ''}{f.localized ? ' · translatable' : ''}{(f.type === 'text' || f.type === 'number') && f.unique ? ' · unique' : ''}
                   </Typography>
                   {parentPath.length === 0 && i === props.titleIndex && <Chip component="span" size="small" color="primary" variant="outlined" label="Title" sx={{ ml: 1, verticalAlign: 'middle' }} />}
                   {issues > 0 && <Chip component="span" size="small" color="warning" label={`${issues} issue${issues > 1 ? 's' : ''}`} sx={{ ml: 1, verticalAlign: 'middle' }} />}
