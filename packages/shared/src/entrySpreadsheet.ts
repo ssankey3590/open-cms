@@ -61,8 +61,11 @@ export interface SpreadsheetEntry {
   updatedAt: Date | string;
 }
 
-type Step = { field: string } | { block: string };
-interface ColumnSpec extends SpreadsheetColumn { steps: Step[]; field: FieldDef }
+// How a column's values are reached from the entry's: a field, or a block type in a blocks field.
+export type ColumnStep = { field: string } | { block: string };
+type Step = ColumnStep;
+// A field column with its path and field (entryImport.ts reads cells back through them).
+export interface ColumnSpec extends SpreadsheetColumn { steps: ColumnStep[]; field: FieldDef }
 
 const SEP = ' › ';
 
@@ -92,7 +95,7 @@ function walk(fields: FieldDef[], key: string, label: string, steps: Step[], spe
   return nodes;
 }
 
-function columnSpecs(schema: FieldDef[]): { tree: SpreadsheetColumnNode[]; specs: ColumnSpec[] } {
+export function columnSpecs(schema: FieldDef[]): { tree: SpreadsheetColumnNode[]; specs: ColumnSpec[] } {
   const specs: ColumnSpec[] = [];
   const tree = walk(schema, '', '', [], specs);
   return { tree, specs };

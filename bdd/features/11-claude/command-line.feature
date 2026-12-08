@@ -287,6 +287,50 @@ Feature: Claude's command line
       | Headline     |
       | Harbor opens |
 
+  Scenario: Importing entries from a spreadsheet, after a preview
+    Given a file "releases.csv" on Claude's computer containing:
+      """
+      Headline,Contacts › Name,Contacts › Email
+      Ferry timetable,"Ada
+      Bo","ada@harbor.org
+      bo@harbor.org"
+      Night market,Cy,not-an-email
+      """
+    When Claude runs `opencms.py import-entries "Harbor Site" press_release releases.csv --preview`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "counts": { "rows": 2, "create": 2, "update": 0, "problems": 1 }, "rows": [
+        { "row": 2, "action": "create", "title": "Ferry timetable", "problems": [] },
+        { "row": 3, "action": "create", "title": "Night market", "problems": [{ "column": "Contacts › Email", "message": "Enter a valid email address" }] }
+      ] }
+      """
+    When Claude runs `opencms.py import-entries "Harbor Site" press_release releases.csv`
+    Then the command fails with status 400 and code "import_problems"
+    When Claude runs `opencms.py import-entries "Harbor Site" press_release releases.csv --skip-problems`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "created": 1, "updated": 0, "skipped": 1 }
+      """
+    And the command's output "rows.0.id" is remembered as "ferry"
+    When "Olive Owner" sends GET "/api/projects/{project}/entries/{var:ferry}"
+    Then the response contains:
+      """
+      { "title": "Ferry timetable", "workflowStage": "draft", "fields": { "contacts": [{ "name": "Ada", "email": "ada@harbor.org" }, { "name": "Bo", "email": "bo@harbor.org" }] } }
+      """
+
+  Scenario: Updating entries from a spreadsheet by their Entry ID
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    When Claude runs `opencms.py export-entries "Harbor Site" press_release --columns '$id,title' --format csv --out .`
+    Then the command succeeds
+    When Claude runs `opencms.py import-entries "Harbor Site" press_release "Press release.csv" --update`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "created": 0, "updated": 1, "skipped": 0 }
+      """
+
   Scenario: Adding someone from the organization to a team and changing their role
     Given a user "Pat Person"
     When Claude runs `opencms.py add-team-member Harbor pat.person@example.com`

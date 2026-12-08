@@ -1,4 +1,4 @@
-import { Router, type Request, type Response } from 'express';
+import express, { Router, type Request, type Response } from 'express';
 import { ObjectId, type Filter } from 'mongodb';
 import { z } from 'zod';
 import { BULK_ACTIONS, BULK_LIMIT, ENTRY_ID_PATTERN, ENTRY_LIST_MAX, ENTRY_SPREADSHEET_LIMITS, SCHEDULE_ACTIONS, SPREADSHEET_TYPES, UID_PATTERN, WORKFLOW_STAGES, bulkActionProblem, fixedShapeOf, keepTranslated, libraryField, resolveSchema, searchExcerpt, spreadsheetColumns, stageAfterEdit, toUid, translatableFields, type WorkflowStage } from '@opencms/shared';
@@ -7,7 +7,7 @@ import { forProject } from '../db/projectScope';
 import type { ContentTypeDoc, EntryDoc } from '../db/schema';
 import { badRequest, conflict, forbidden, notFound } from '../http/errors';
 import { parseBody, parseId } from '../http/validate';
-import { requirePermission } from '../middleware/access';
+import { requireAnyPermission, requirePermission } from '../middleware/access';
 import { entryPermissions } from '../services/access';
 import { recordAudit, target } from '../services/audit';
 import { runBulk } from '../services/bulk';
@@ -20,9 +20,12 @@ import { checkContentTypeSchema, checkFormLayout, contentTypeDto, loadContentTyp
 import { teamSectionBlocks } from '../services/sections';
 import { oneScheduledDto, scheduleAction } from '../services/scheduling';
 import { loadTrashedEntry, restoreAs, trashAs } from '../services/trash';
-import { savingUniqueKeys, setUniqueKeys, uniqueKeysOf } from '../services/uniqueValues';
+import { uniqueKeysOf } from '../services/uniqueValues';
 import { searchFilter, searchOf, setSearch } from '../services/search';
 import { compareVersions } from '../services/versionCompare';
+import { createEntryAs, entryAudit, saveEntryAs, type Actor } from '../services/entrySaves';
+import { planDto, planImport, runImport, spreadsheetTable } from '../services/entryImport';
+import { SPREADSHEET_LIMITS } from '../services/spreadsheets';
 import { moveEntry } from '../services/workflow';
 import {
   entryActions,
@@ -38,7 +41,6 @@ import {
   referenceIds,
   userNames,
   validateFields,
-  withHiddenFields,
   type ContentTypeContext,
 } from '../services/entries';
 
@@ -55,15 +57,8 @@ async function contextFor(req: Request, uid: string): Promise<ContentTypeContext
   return ctx;
 }
 
-function audit(req: Request, action: string, entry: EntryDoc, details: Record<string, unknown> = {}) {
-  return {
-    projectId: req.project!._id,
-    actorId: req.user!.id,
-    action,
-    target: target('entry', entry._id),
-    details: { title: entry.title, contentType: entry.contentTypeUid, ...details },
-  };
-}
+const audit = (req: Request, action: string, entry: EntryDoc, details: Record<string, unknown> = {}) => entryAudit(req.user!.id, action, entry, details);
+const actor = (req: Request): Actor => ({ access: req.access!, userId: req.user!.id });
 
 const listQuery = z.object({
   // One content type, or several separated by commas (a reference picker searching its targets).
@@ -137,41 +132,8 @@ const createBody = z.object({
 // POST /entries — starts a draft. Required fields may still be empty.
 router.post('/', requirePermission('entries.create'), async (req: Request, res: Response) => {
   const body = parseBody(createBody, req.body);
-  const repos = forProject(req.project!._id);
   const ctx = await contextFor(req, body.contentType);
-  if (!entryPermissions(req.access!, ctx.doc.uid).has('entries.create')) throw forbidden(`Your role can’t create ${ctx.doc.title} entries`);
-  const fields = validateFields(ctx, body.fields, true);
-  await checkReferences(repos, ctx, fields);
-  await attachDiagrams(repos, ctx.resolved, fields);
-  const assetIds = await checkAssets(repos, ctx, fields);
-  const uniqueKeys = uniqueKeysOf(ctx, fields);
-  const search = searchOf(ctx.resolved, { fields });
-
-  const now = new Date();
-  const entry: EntryDoc = {
-    _id: new ObjectId(),
-    projectId: req.project!._id,
-    contentTypeUid: ctx.doc.uid,
-    contentTypeVersion: ctx.doc.version,
-    title: entryTitle(fields, ctx),
-    fields,
-    assetIds,
-    ...(uniqueKeys.length && { uniqueKeys }),
-    ...(search.length && { search }),
-    version: 1,
-    workflowStage: 'draft',
-    createdBy: req.user!.id,
-    updatedBy: req.user!.id,
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  await savingUniqueKeys(repos, ctx, uniqueKeys, entry._id, () => withTransaction(async session => {
-    await repos.entries.insertOne(entry, { session });   // forProject sets projectId itself
-    await recordEntryVersion(repos, entry, 'created', req.user!.id, session);
-    await recordAudit(audit(req, 'entry.created', entry), session);
-  }));
-
+  const entry = await createEntryAs(forProject(req.project!._id), req.project!._id, ctx, actor(req), body.fields);
   res.status(201).json(await entryDto(entry, ctx, req.access!, req.user!.id));
 });
 
@@ -220,6 +182,46 @@ router.post('/spreadsheet', canRead, async (req: Request, res: Response) => {
   }).send(file.data);
 });
 
+const importQuery = z.object({
+  contentType: z.string().regex(UID_PATTERN),
+  update: z.enum(['true', 'false']).default('false'),
+  skipProblems: z.enum(['true', 'false']).default('false'),
+});
+const canImport = requireAnyPermission('entries.create', 'entries.update.own', 'entries.update.any');
+const rawFile = express.raw({ type: () => true, limit: SPREADSHEET_LIMITS.maxBytes });
+
+// The import's file (the raw body, X-Filename its URI-encoded name), read and checked row by row.
+async function importPlan(req: Request) {
+  const query = importQuery.parse(req.query);
+  if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw badRequest('Send the file as the request body');
+  let filename: string;
+  try {
+    filename = decodeURIComponent(req.get('x-filename') ?? '');
+  } catch {
+    throw badRequest('X-Filename must be URI-encoded');
+  }
+  const ctx = await contextFor(req, query.contentType);
+  const repos = forProject(req.project!._id);
+  const plan = await planImport(repos, ctx, actor(req), spreadsheetTable(req.body, filename), { update: query.update === 'true' });
+  return { ctx, repos, plan, skipProblems: query.skipProblems === 'true' };
+}
+
+// POST /entries/import/preview?contentType=uid[&update=true] — the file as the body → what
+// each row would do: { contentType, update, columns: [{ heading, key, label, ignored? }],
+// rows: [{ row, action, id?, title, problems: [{ column, message }] }], counts }. Saves nothing.
+router.post('/import/preview', canImport, rawFile, async (req: Request, res: Response) => {
+  res.json(planDto((await importPlan(req)).plan));
+});
+
+// POST /entries/import?contentType=uid[&update=true][&skipProblems=true] — makes a draft per
+// row (updates the entry of a row's Entry ID, with update) → { created, updated, skipped,
+// rows: [{ row, action, ok, id?, title, error? }] }. 400 import_problems (with the preview)
+// when a row has problems, unless skipProblems.
+router.post('/import', canImport, rawFile, async (req: Request, res: Response) => {
+  const { ctx, repos, plan, skipProblems } = await importPlan(req);
+  res.json(await runImport(repos, req.project!._id, ctx, actor(req), plan, skipProblems));
+});
+
 const bulkBody = z.object({
   action: z.enum(BULK_ACTIONS),
   entryIds: z.array(z.string().regex(ENTRY_ID_PATTERN)).min(1).max(BULK_LIMIT),
@@ -266,60 +268,9 @@ router.put('/:entryId', canRead, async (req: Request<{ entryId: string }>, res: 
   const body = parseBody(updateBody, req.body);
   const repos = forProject(req.project!._id);
   const current = await loadEntry(repos, parseId(req.params.entryId));
-  if (!entryActions(current, req.access!, req.user!.id).canEdit) throw forbidden('You can’t edit this entry');
-  if (current.version !== body.version) throw staleEntry();
-
   const ctx = await contextFor(req, current.contentTypeUid);
-  // What the entry holds already may stay: its saved values, and a restored version's.
   const restored = body.restoredFrom === undefined ? null : await repos.entryVersions.findOne({ entryId: current._id, version: body.restoredFrom });
-  const saved = [current.fields, restored?.fields];
-  const parsed = validateFields(ctx, body.fields, true, saved);
-  await checkReferences(repos, ctx, parsed, { kept: new Set(saved.flatMap(f => [...referenceIds(ctx, f)])) });
-  await attachDiagrams(repos, ctx.resolved, parsed);
-  await checkAssets(repos, ctx, parsed);
-  const fields = withHiddenFields(current.fields, parsed, ctx);
-  const assetIds = assetIdsOf(ctx, fields, current.translations);
-  const uniqueKeys = uniqueKeysOf(ctx, fields);
-  const next: EntryDoc = {
-    ...current,
-    fields,
-    assetIds,
-    title: entryTitle(fields, ctx),
-    contentTypeVersion: ctx.doc.version,
-    workflowStage: stageAfterEdit(current.workflowStage),
-    version: current.version + 1,
-    updatedBy: req.user!.id,
-    updatedAt: new Date(),
-  };
-  if (uniqueKeys.length) next.uniqueKeys = uniqueKeys;
-  else delete next.uniqueKeys;
-
-  await savingUniqueKeys(repos, ctx, uniqueKeys, current._id, () => withTransaction(async session => {
-    const { title, contentTypeVersion, workflowStage, updatedBy, updatedAt } = next;
-    const keys = setUniqueKeys(uniqueKeys);
-    const search = setSearch(searchOf(ctx.resolved, { fields, translations: current.translations }));
-    const unset = { ...keys.$unset, ...search.$unset };
-    const result = await repos.entries.updateOne(
-      { _id: current._id, version: body.version },
-      {
-        $set: { fields, assetIds, title, contentTypeVersion, workflowStage, updatedBy, updatedAt, ...keys.$set, ...search.$set },
-        ...(Object.keys(unset).length && { $unset: unset }), $inc: { version: 1 },
-      },
-      { session },
-    );
-    if (result.matchedCount === 0) throw staleEntry();
-
-    if (body.restoredFrom !== undefined) {
-      await recordEntryVersion(repos, next, 'restored', req.user!.id, session, { restoredFrom: body.restoredFrom });
-      await recordAudit(audit(req, 'entry.restored', next, { version: body.restoredFrom }), session);
-    } else {
-      await recordEntryVersion(repos, next, 'updated', req.user!.id, session);
-    }
-    if (workflowStage !== current.workflowStage) {
-      await recordAudit(audit(req, 'entry.workflow_changed', next, { from: current.workflowStage, to: workflowStage, byEdit: true }), session);
-    }
-  }));
-
+  const next = await saveEntryAs(repos, ctx, current, actor(req), body.fields, { version: body.version, restoredFrom: body.restoredFrom, restored });
   res.json(await entryDto(next, ctx, req.access!, req.user!.id));
 });
 

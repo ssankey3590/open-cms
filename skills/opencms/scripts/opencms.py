@@ -14,6 +14,7 @@ Configuration, first match wins:
   python3 opencms.py import-table <project> <entry id> budget costs.xlsx --sheet Q4
   python3 opencms.py export-table <project> <entry id> budget --format xlsx --out ./out/
   python3 opencms.py export-entries <project> product --columns title,price,parts.name --out ./out/
+  python3 opencms.py import-entries <project> product products.xlsx --update --preview
   python3 opencms.py import-diagram <project> <entry id> process_flow flow.drawio --out flow.png
   python3 opencms.py export-diagram <project> <entry id> process_flow --out ./out/
   python3 opencms.py import-diagram <project> <entry id> body flow.drawio        # a rich text field: adds it at the end
@@ -1471,6 +1472,18 @@ class OpenCMS:
         return {"path": str(path.resolve()), "filename": path.name, "size": len(data),
                 "entries": int(headers.get("x-entry-count", 0)), "columns": [labels[k] for k in chosen if k in labels]}
 
+    def import_entries(self, pid: str, content_type: str, file: str | Path, update: bool = False, preview: bool = False,
+                       skip_problems: bool = False) -> dict:
+        """Makes entries of one content type from an .xlsx or .csv file whose columns are the export's (headings or keys
+        from entry_columns; "Entry ID" says which entry a row updates), as the entries list's "Import…" does: a draft per row,
+        or with update=True, a save of the entry whose Entry ID the row has (the file's columns over the entry's values).
+        preview=True saves nothing: {columns: [{heading, key, label, ignored?}], rows: [{row, action, id?, title, problems:
+        [{column, message}]}], counts}. Otherwise {created, updated, skipped, rows: [{row, action, ok, id?, title, error?}]};
+        rows with problems are never saved, and without skip_problems a file with any is refused (400 import_problems,
+        with the preview in details)."""
+        query = {"contentType": content_type, **({"update": "true"} if update else {}), **({"skipProblems": "true"} if skip_problems else {})}
+        return self.upload(f"/projects/{pid}/entries/import{'/preview' if preview else ''}", file, content_type="application/octet-stream", query=query)
+
     # ── Diagrams ──────────────────────────────────────────────────────────────
 
     def render_diagram(self, pid: str, file: str | Path, out: str | Path | None = None) -> dict:
@@ -2134,6 +2147,11 @@ def main(argv: list[str] | None = None) -> int:
         (("--stage",), {"choices": ["draft", "in_review", "approved"], "help": "without --ids: only entries at this stage"}),
         (("--mine",), {"action": "store_true", "help": "without --ids: only entries you created"}),
         (("--search",), {"help": "without --ids: only entries with this in their title or text fields"}))
+    cmd("import-entries", "make (or, with --update, update) entries of one content type from an Excel (.xlsx) or CSV file in the export's columns", pid,
+        (("content_type",), {}), (("file",), {}),
+        (("--update",), {"action": "store_true", "help": "rows with an Entry ID update that entry (default: such rows are a problem)"}),
+        (("--preview",), {"action": "store_true", "help": "only say what each row would do and what's wrong with it; save nothing"}),
+        (("--skip-problems",), {"action": "store_true", "help": "import the other rows when some have problems"}))
     cmd("render-diagram", "draw a .drawio file as OpenCMS prints it (checks it; --out saves the PNG)", pid, (("file",), {}),
         (("--out",), {"help": "save the rendered PNG here"}))
     cmd("import-diagram", "put a .drawio file in an entry's diagram field, or add it to a rich text field, and save it", pid, (("entry",), {}),
@@ -2344,6 +2362,8 @@ def main(argv: list[str] | None = None) -> int:
                 split = lambda v: [x.strip() for x in v.split(",") if x.strip()] if v else None  # noqa: E731
                 result = g.export_entries(project(), args.content_type, split(args.ids), split(args.columns), args.format, args.locale, args.out,
                                           args.stage, args.mine, args.search)
+            elif c == "import-entries":
+                result = g.import_entries(project(), args.content_type, args.file, args.update, args.preview, args.skip_problems)
             elif c == "render-diagram": result = g.render_diagram(project(), args.file, args.out)
             elif c == "import-diagram": result = g.import_diagram(project(), args.entry, args.field, args.file, args.out, args.replace)
             elif c == "export-diagram": result = g.export_diagram(project(), args.entry, args.field, args.out, args.number)

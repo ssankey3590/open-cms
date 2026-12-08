@@ -79,6 +79,8 @@ python3 scripts/opencms.py entry-columns "Demo Project" product                 
 python3 scripts/opencms.py entries "Demo Project" --search "north pier"   # titles and text fields; match: {field, text} says where
 python3 scripts/opencms.py export-entries "Demo Project" product --columns title,price --out ./   # entries → .xlsx, a row each
 python3 scripts/opencms.py export-entries "Demo Project" product --stage approved --format csv     # only approved ones (also --mine, --search)
+python3 scripts/opencms.py import-entries "Demo Project" product ./products.xlsx --preview   # a row each → drafts; --preview saves nothing
+python3 scripts/opencms.py import-entries "Demo Project" product ./product.xlsx --update     # rows with an Entry ID update it (--skip-problems)
 python3 scripts/opencms.py render-diagram "Demo Project" ./flow.drawio --out flow.png   # check a draw.io diagram
 python3 scripts/opencms.py import-diagram "Demo Project" <entry id> process_flow ./flow.drawio   # → diagram field
 python3 scripts/opencms.py import-diagram "Demo Project" <entry id> body ./flow.drawio   # → end of a rich text field (--replace N)

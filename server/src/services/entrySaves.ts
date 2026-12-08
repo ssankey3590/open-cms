@@ -1,0 +1,133 @@
+// Creating an entry and saving its fields: what POST /entries and PUT /entries/:id do, also
+// used by the spreadsheet import (services/entryImport.ts) row by row, so both check and
+// store exactly the same (rights, draft validation, references, diagrams, files, unique
+// values, search, history and audit).
+import { ObjectId } from 'mongodb';
+import { stageAfterEdit } from '@opencms/shared';
+import { withTransaction } from '../db/mongo';
+import type { ProjectRepos } from '../db/projectScope';
+import type { EntryDoc, EntryVersionDoc } from '../db/schema';
+import { forbidden } from '../http/errors';
+import { entryPermissions, type ProjectAccess } from './access';
+import { assetIdsOf, checkAssets } from './assets';
+import { recordAudit, target } from './audit';
+import { attachDiagrams } from './diagrams';
+import {
+  checkReferences, entryActions, entryTitle, recordEntryVersion, referenceIds, staleEntry, validateFields, withHiddenFields,
+  type ContentTypeContext,
+} from './entries';
+import { searchOf, setSearch } from './search';
+import { savingUniqueKeys, setUniqueKeys, uniqueKeysOf } from './uniqueValues';
+
+export interface Actor { access: ProjectAccess; userId: ObjectId }
+
+export function entryAudit(actorId: ObjectId, action: string, entry: EntryDoc, details: Record<string, unknown> = {}) {
+  return {
+    projectId: entry.projectId,
+    actorId,
+    action,
+    target: target('entry', entry._id),
+    details: { title: entry.title, contentType: entry.contentTypeUid, ...details },
+  };
+}
+
+// A new draft of `ctx`'s content type. Required fields may still be empty.
+export async function createEntryAs(repos: ProjectRepos, projectId: ObjectId, ctx: ContentTypeContext, actor: Actor, values: unknown,
+  auditDetails: Record<string, unknown> = {}): Promise<EntryDoc> {
+  if (!entryPermissions(actor.access, ctx.doc.uid).has('entries.create')) throw forbidden(`Your role can’t create ${ctx.doc.title} entries`);
+  const fields = validateFields(ctx, values, true);
+  await checkReferences(repos, ctx, fields);
+  await attachDiagrams(repos, ctx.resolved, fields);
+  const assetIds = await checkAssets(repos, ctx, fields);
+  const uniqueKeys = uniqueKeysOf(ctx, fields);
+  const search = searchOf(ctx.resolved, { fields });
+
+  const now = new Date();
+  const entry: EntryDoc = {
+    _id: new ObjectId(),
+    projectId,
+    contentTypeUid: ctx.doc.uid,
+    contentTypeVersion: ctx.doc.version,
+    title: entryTitle(fields, ctx),
+    fields,
+    assetIds,
+    ...(uniqueKeys.length && { uniqueKeys }),
+    ...(search.length && { search }),
+    version: 1,
+    workflowStage: 'draft',
+    createdBy: actor.userId,
+    updatedBy: actor.userId,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await savingUniqueKeys(repos, ctx, uniqueKeys, entry._id, () => withTransaction(async session => {
+    await repos.entries.insertOne(entry, { session });   // forProject sets projectId itself
+    await recordEntryVersion(repos, entry, 'created', actor.userId, session);
+    await recordAudit(entryAudit(actor.userId, 'entry.created', entry, auditDetails), session);
+  }));
+  return entry;
+}
+
+export interface SaveOptions {
+  version: number;                    // the version being edited; stale → 409
+  restoredFrom?: number;              // restoring this version…
+  restored?: EntryVersionDoc | null;  // …whose snapshot this is (null when it isn't found)
+}
+
+// Saves `values` as `current`'s fields, validated as a draft. Editing an approved entry
+// returns it to draft. Values of fields no longer in the schema are kept.
+export async function saveEntryAs(repos: ProjectRepos, ctx: ContentTypeContext, current: EntryDoc, actor: Actor, values: unknown, opts: SaveOptions): Promise<EntryDoc> {
+  if (!entryActions(current, actor.access, actor.userId).canEdit) throw forbidden('You can’t edit this entry');
+  if (current.version !== opts.version) throw staleEntry();
+
+  // What the entry holds already may stay: its saved values, and a restored version's.
+  const saved = [current.fields, opts.restored?.fields];
+  const parsed = validateFields(ctx, values, true, saved);
+  await checkReferences(repos, ctx, parsed, { kept: new Set(saved.flatMap(f => [...referenceIds(ctx, f)])) });
+  await attachDiagrams(repos, ctx.resolved, parsed);
+  await checkAssets(repos, ctx, parsed);
+  const fields = withHiddenFields(current.fields, parsed, ctx);
+  const assetIds = assetIdsOf(ctx, fields, current.translations);
+  const uniqueKeys = uniqueKeysOf(ctx, fields);
+  const next: EntryDoc = {
+    ...current,
+    fields,
+    assetIds,
+    title: entryTitle(fields, ctx),
+    contentTypeVersion: ctx.doc.version,
+    workflowStage: stageAfterEdit(current.workflowStage),
+    version: current.version + 1,
+    updatedBy: actor.userId,
+    updatedAt: new Date(),
+  };
+  if (uniqueKeys.length) next.uniqueKeys = uniqueKeys;
+  else delete next.uniqueKeys;
+
+  await savingUniqueKeys(repos, ctx, uniqueKeys, current._id, () => withTransaction(async session => {
+    const { title, contentTypeVersion, workflowStage, updatedBy, updatedAt } = next;
+    const keys = setUniqueKeys(uniqueKeys);
+    const search = setSearch(searchOf(ctx.resolved, { fields, translations: current.translations }));
+    const unset = { ...keys.$unset, ...search.$unset };
+    const result = await repos.entries.updateOne(
+      { _id: current._id, version: opts.version },
+      {
+        $set: { fields, assetIds, title, contentTypeVersion, workflowStage, updatedBy, updatedAt, ...keys.$set, ...search.$set },
+        ...(Object.keys(unset).length && { $unset: unset }), $inc: { version: 1 },
+      },
+      { session },
+    );
+    if (result.matchedCount === 0) throw staleEntry();
+
+    if (opts.restoredFrom !== undefined) {
+      await recordEntryVersion(repos, next, 'restored', actor.userId, session, { restoredFrom: opts.restoredFrom });
+      await recordAudit(entryAudit(actor.userId, 'entry.restored', next, { version: opts.restoredFrom }), session);
+    } else {
+      await recordEntryVersion(repos, next, 'updated', actor.userId, session);
+    }
+    if (workflowStage !== current.workflowStage) {
+      await recordAudit(entryAudit(actor.userId, 'entry.workflow_changed', next, { from: current.workflowStage, to: workflowStage, byEdit: true }), session);
+    }
+  }));
+  return next;
+}

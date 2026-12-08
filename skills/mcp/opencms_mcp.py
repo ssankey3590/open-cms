@@ -258,6 +258,16 @@ TOOLS: list[dict] = [
                      "mine": {"type": "boolean", "description": "without entry_ids: only entries you created"},
                      "search": S("without entry_ids: only entries with this in their title or text fields")},
                      "required": ["project", "content_type"]}},
+    {"name": "opencms_import_entries",
+     "description": "Make entries of one content type from an Excel workbook (.xlsx) or CSV file on this machine whose columns are the ones "
+                    "opencms_export_entries writes (headings or keys), as the entries list's \"Import…\" does: a draft per row; with update, a row "
+                    "with an Entry ID saves that entry instead (the file's columns over its values). Call it with preview first: it saves nothing "
+                    "and lists each row's action and problems. Rows with problems are never saved, and unless skip_problems a file with any is refused.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "path": S(".xlsx or .csv path"),
+                     "update": {"type": "boolean", "description": "rows with an Entry ID update that entry"},
+                     "preview": {"type": "boolean", "description": "only say what each row would do; save nothing"},
+                     "skip_problems": {"type": "boolean", "description": "import the other rows when some have problems"}},
+                     "required": ["project", "content_type", "path"]}},
     {"name": "opencms_render_diagram",
      "description": "Draw a draw.io diagram as OpenCMS will print it, to check it before using it: give the XML (or a .drawio file's path). "
                     "Returns its size and saves the PNG (its path in \"png\"): look at the picture and fix overlaps or cut-off labels first. "
@@ -880,6 +890,8 @@ def call_tool(name: str, a: dict):
         result = g.export_entries(pid(), a["content_type"], a.get("entry_ids"), a.get("columns"), a.get("format", "xlsx"), a.get("locale"), out,
                                   a.get("stage"), bool(a.get("mine")), a.get("search"))
         return {**result, "path": shown_path(Path(result["path"]))}
+    if name == "opencms_import_entries":
+        return g.import_entries(pid(), a["content_type"], local_path(a["path"]), bool(a.get("update")), bool(a.get("preview")), bool(a.get("skip_problems")))
     if name in ("opencms_render_diagram", "opencms_import_diagram"):
         EXPORT_DIR.mkdir(parents=True, exist_ok=True)
         if a.get("path"):

@@ -51,6 +51,7 @@ Feature: Claude Desktop's connector
       | opencms_import_table    |
       | opencms_export_table    |
       | opencms_export_entries  |
+      | opencms_import_entries  |
       | opencms_team_members    |
       | opencms_project_members |
       | opencms_roles           |
@@ -149,6 +150,40 @@ Feature: Claude Desktop's connector
     And the spreadsheet "Press release.csv" the tool saved has the rows:
       | Headline     |
       | Harbor opens |
+
+  Scenario: Importing entries from a spreadsheet on this computer
+    Given a file "releases.csv" on Claude's computer containing:
+      """
+      Headline,Contacts › Name
+      Ferry timetable,Ada
+      Night market,Cy
+      """
+    When Claude Desktop calls the tool "opencms_import_entries" with:
+      """
+      { "project": "Harbor Site", "content_type": "press_release", "path": "{folder}/releases.csv", "preview": true }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "counts": { "rows": 2, "create": 2, "update": 0, "problems": 0 } }
+      """
+    When Claude Desktop calls the tool "opencms_import_entries" with:
+      """
+      { "project": "Harbor Site", "content_type": "press_release", "path": "{folder}/releases.csv" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "created": 2, "updated": 0, "skipped": 0 }
+      """
+    When Claude Desktop calls the tool "opencms_list_entries" with:
+      """
+      { "project": "harbor-site", "content_type": "press_release" }
+      """
+    Then the tool's result contains:
+      """
+      { "total": 2 }
+      """
 
   Scenario: Changing a team's members with a tool
     Given a user "Pat Person"

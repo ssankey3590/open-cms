@@ -11,6 +11,7 @@ Once set up, ask Claude in your own words. Some examples:
 - "Export the Harbor opens page as Markdown with its pictures."
 - "Put the Q4 sheet of budget.xlsx into the Budget table of the Q4 plan."
 - "Export the title, price and maker of every product to an Excel file."
+- "Import the products in products.xlsx, and show me the preview first."
 - "Add a flowchart of the approval steps to the Expenses procedure."
 - "Translate the Launch announcement's headline and summary into French."
 - "Add a Key facts page and a Text page on risks to the Harbor proposal."
@@ -49,7 +50,8 @@ fields](../05-content-model/02-fields/05-tables.md): Claude saves each one as a 
 that, so the cells arrive exactly as written.
 
 Claude can also read Excel workbooks (`.xlsx`) and CSV files into table fields, choosing a sheet
-and a range of cells, replacing a table or adding rows to it.
+and a range of cells, replacing a table or adding rows to it. It can also make or update entries
+from a spreadsheet in the export's columns, checking the preview first, as **Import…** does.
 
 ## Files and templates
 

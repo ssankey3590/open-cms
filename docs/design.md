@@ -290,6 +290,39 @@ and delete forever, at most `BULK_LIMIT` (100) entries a request.
 - The results dialog sums it up with `bulkSummary` ("12 published, 2 skipped") and lists each
   skipped entry with its reason.
 
+### Importing entries
+
+The entries list's **Import…** makes entries of one content type from an .xlsx or .csv file in
+the columns the spreadsheet export writes (`POST /entries/import/preview` and `POST
+/entries/import`, raw body like `spreadsheets/read`; `services/entryImport.ts`,
+`packages/shared/src/entryImport.ts`), so an export can be edited and imported back.
+
+- **Columns.** Headings match a column's heading ("Contacts › Name") or key (`contacts.name`),
+  in any case (`importColumns`). "Entry ID" says which entry a row updates; the other details
+  (Stage, Live in, Last changed) are set by the app and left out, like unknown headings and a
+  second heading for the same column, and the preview names them. A file with none of the content
+  type's columns is a 400 `no_columns`; at most `ENTRY_IMPORT_LIMITS.maxRows` (1,000) rows.
+- **Cells** are read back the way `entriesToTable` writes them (`importRows`): a line per value,
+  a line per item of a list of groups or blocks (commas between several values in one item),
+  Yes / No, a choice's label or value, a linked entry's title (case-insensitive, among the types
+  the field links to; two with the title need the ID) or ID, rich text a paragraph per line. An
+  empty cell empties the field. Blocks come back grouped by type, since the file keeps each type's
+  blocks in its own columns.
+- **Creates and updates.** A row without an Entry ID makes a draft (`createEntryAs`, the same as
+  `POST /entries`, audited with `details.imported`). With `update=true`, a row with one saves that
+  entry (`saveEntryAs`, the same as `PUT /entries/:id`) with the row's values over its own
+  (`mergeImported`: single groups field by field, lists of groups item by item, the rest
+  replaced), so the fields the file doesn't hold keep their values; without it, such a row is a
+  problem. `services/entrySaves.ts` holds both saves, so the routes and the import check and store
+  exactly the same.
+- **Preview first.** Every row is checked as the save it would be, without saving: cells that
+  can't be read, rights (create; edit per entry), an ID that isn't a live entry of the content type,
+  draft validation, references, and unique values (against other entries and earlier rows). Each
+  problem names its column. The import saves nothing while any row has a problem (400
+  `import_problems` with the preview), unless `skipProblems=true`; then each row without one is saved
+  on its own, one after another, like a bulk action, and one that fails then (a stale version) is
+  reported with the rest saved.
+
 ### Localization
 
 A project has locales and a fixed default locale. Top-level fields flagged "Translatable" are

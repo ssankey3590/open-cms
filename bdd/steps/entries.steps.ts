@@ -13,6 +13,7 @@ import {
   renderHtml,
   resolveDocument,
   setValueAt,
+  tableToSpreadsheet,
   targetAt,
   toUid,
   valueAt as entryValueAt,
@@ -583,6 +584,78 @@ Then('the columns offered are:', function (this: OpenCMSWorld, table: DataTable)
   assert.equal(res.status, 200, describeResponse(res));
   const actual = (res.body.columns as { key: string; label: string }[]).map(c => ({ column: c.key, heading: c.label }));
   assert.deepStrictEqual(actual, table.hashes());
+});
+
+// ── Importing entries ───────────────────────────────────────────────────────────────
+
+// First row: the headings. Cells take {entry:Title} and \n for a line break. Written as CSV
+// by the app's own spreadsheet writer, as the export makes it.
+Given('a spreadsheet {string}:', function (this: OpenCMSWorld, name: string, table: DataTable) {
+  const [header = [], ...rows] = table.raw().map(row => row.map(c => this.interpolate(c).replace(/\\n/g, '\n')));
+  this.vars.set(`file:${name}`, Buffer.from(tableToSpreadsheet({ header, rows }, 'csv', 'Sheet')));
+});
+
+interface ImportPreviewRow { row: number; action: string; title: string; problems: { column: string | null; message: string }[] }
+
+async function sendImport(world: OpenCMSWorld, actor: string, name: string, contentType: string, path: string, query: Record<string, string>) {
+  const data = world.vars.get(`file:${name}`);
+  if (!Buffer.isBuffer(data)) throw new Error(`No file called "${name}" in this scenario`);
+  const qs = new URLSearchParams({ contentType: toUid(contentType), ...query });
+  await world.send(actor, 'POST', `${world.projectPath(`/entries/${path}`)}?${qs}`, undefined, {
+    headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(name) },
+    raw: data,
+  });
+  const res = world.lastResponse();
+  // Entries the import made can be named in later steps.
+  for (const r of (res.status === 200 && Array.isArray(res.body?.rows) ? res.body.rows : []) as { id?: string; title?: string }[]) {
+    if (r.id && r.title) world.entries.set(r.title, r.id);
+  }
+}
+
+When('{string} previews importing {string} as {string} entries', async function (this: OpenCMSWorld, actor: string, name: string, contentType: string) {
+  await sendImport(this, actor, name, contentType, 'import/preview', {});
+});
+
+When('{string} previews importing {string} as {string} entries, updating existing ones', async function (this: OpenCMSWorld, actor: string, name: string, contentType: string) {
+  await sendImport(this, actor, name, contentType, 'import/preview', { update: 'true' });
+});
+
+When('{string} imports {string} as {string} entries', async function (this: OpenCMSWorld, actor: string, name: string, contentType: string) {
+  await sendImport(this, actor, name, contentType, 'import', {});
+});
+
+When('{string} imports {string} as {string} entries, updating existing ones', async function (this: OpenCMSWorld, actor: string, name: string, contentType: string) {
+  await sendImport(this, actor, name, contentType, 'import', { update: 'true' });
+});
+
+When('{string} imports {string} as {string} entries, skipping rows with problems', async function (this: OpenCMSWorld, actor: string, name: string, contentType: string) {
+  await sendImport(this, actor, name, contentType, 'import', { skipProblems: 'true' });
+});
+
+// | row | action | title | problems |   problems as "Heading: message", separated by "; "
+Then('the import preview\'s rows are:', function (this: OpenCMSWorld, table: DataTable) {
+  const res = this.lastResponse();
+  assert.equal(res.status, 200, describeResponse(res));
+  const actual = (res.body.rows as ImportPreviewRow[]).map(r => ({
+    row: String(r.row), action: r.action, title: r.title,
+    problems: r.problems.map(p => p.column ? `${p.column}: ${p.message}` : p.message).join('; '),
+  }));
+  assert.deepStrictEqual(actual, table.hashes().map(r => ({ row: r.row!, action: r.action!, title: r.title!, problems: r.problems!.trim() })));
+});
+
+// | heading | reason |   unknown, read_only or duplicate
+Then('the import preview leaves out the columns:', function (this: OpenCMSWorld, table: DataTable) {
+  const res = this.lastResponse();
+  assert.equal(res.status, 200, describeResponse(res));
+  const actual = (res.body.columns as { heading: string; ignored?: string }[]).filter(c => c.ignored).map(c => ({ heading: c.heading, reason: c.ignored! }));
+  assert.deepStrictEqual(actual, table.hashes());
+});
+
+Then('the import made {int} entry/entries and updated {int}', function (this: OpenCMSWorld, created: number, updated: number) {
+  const res = this.lastResponse();
+  assert.equal(res.status, 200, describeResponse(res));
+  assert.equal(res.body.created, created, describeResponse(res));
+  assert.equal(res.body.updated, updated, describeResponse(res));
 });
 
 // ── Autosave (client/src/utils/autosaver.ts, with real timers) ──────────────────────

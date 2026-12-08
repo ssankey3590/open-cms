@@ -26,6 +26,7 @@ import { useDebounced } from '../../utils/useDebounced';
 import { STAGE_COLOR } from '../entries/stages';
 import { BulkActionDialog, type BulkChoice } from './BulkActionDialog';
 import { ExportEntriesDialog, type EntryFilters, type ExportSelection } from './ExportEntriesDialog';
+import { ImportEntriesDialog } from './ImportEntriesDialog';
 import { ScheduledView } from './ScheduledView';
 import { TrashView } from './TrashView';
 
@@ -74,6 +75,7 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
   const [offset, setOffset] = useState(0);
   const q = useDebounced(search.trim(), 300);
   const [creating, setCreating] = useState(false);
+  const [importing, setImporting] = useState(false);
   // Entries ticked for export: kept across pages and filters until cleared.
   const [picked, setPicked] = useState<Picked>(new Map());
   const [exporting, setExporting] = useState<ExportSelection | null>(null);
@@ -108,6 +110,9 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
     ? (contentTypes.data ?? []).filter(ct => !access.contentTypes || access.contentTypes.includes(ct.uid))
     : [];
   const canCreate = creatable.length > 0;
+  // Importing makes entries, or updates them: the server checks each row.
+  const canImport = (['entries.create', 'entries.update.own', 'entries.update.any'] as Permission[]).some(p => access.permissions.includes(p))
+    && (contentTypes.data?.length ?? 0) > 0;
   const total = entries.data?.total ?? 0;
 
   const items = entries.data?.items ?? [];
@@ -130,6 +135,7 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
         <Stack direction="row" spacing={1}>
           <Button variant="outlined" onClick={() => onOpen('scheduled')}>Scheduled</Button>
           <Button variant="outlined" onClick={() => onOpen('trash')}>Trash</Button>
+          {canImport && <Button variant="outlined" onClick={() => setImporting(true)}>Import…</Button>}
           {canCreate && <Button variant="contained" onClick={() => setCreating(true)}>New entry</Button>}
         </Stack>
       }
@@ -293,6 +299,16 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
           locales={locales}
           defaultLocale={defaultLocale}
           onClose={() => setExporting(null)}
+        />
+      )}
+
+      {importing && (
+        <ImportEntriesDialog
+          projectId={projectId}
+          contentTypes={contentTypes.data ?? []}
+          initialType={contentType}
+          onClose={() => setImporting(false)}
+          onDone={() => entries.reload()}
         />
       )}
 
