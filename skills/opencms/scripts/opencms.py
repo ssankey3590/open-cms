@@ -1026,6 +1026,13 @@ class OpenCMS:
         """One saved version of an entry, with its field values."""
         return self.get(f"/projects/{pid}/entries/{eid}/versions/{version}")
 
+    def compare_versions(self, pid: str, eid: str, version: int, to: int | None = None) -> dict:
+        """What changed from one saved version to another (to), or to the entry as it is now (no to):
+        {from, to (current: true for now), changes: [{path, label, kind: changed | added | removed, before, after,
+        note?}]}. Values are text: linked entries by title, files by name, list items numbered from 1."""
+        return self.request("GET", f"/projects/{pid}/entries/{eid}/versions/compare",
+                            query={"from": version, **({"to": to} if to is not None else {})})
+
     def restore_entry(self, pid: str, eid: str, version: int) -> dict:
         """Restores an earlier version: its field values are saved as a new version (as the history panel does), so
         nothing is lost. An approved entry goes back to draft."""
@@ -2008,6 +2015,8 @@ def main(argv: list[str] | None = None) -> int:
     cmd("empty-trash", "delete everything in the Trash forever (can't be undone)", pid)
     cmd("history", "an entry's saved versions, newest first", pid, (("entry",), {}))
     cmd("entry-version", "one saved version of an entry, with its values", pid, (("entry",), {}), (("version",), {"type": int}))
+    cmd("compare-versions", "what changed from a saved version to now (or to another version)", pid, (("entry",), {}),
+        (("version",), {"type": int}), (("--to",), {"type": int, "help": "compare with this version instead of the entry as it is now"}))
     cmd("restore", "save an earlier version's values as the entry's newest version", pid, (("entry",), {}), (("version",), {"type": int}))
     cmd("exports", "an entry's recent exports", pid, (("entry",), {}))
     cmd("download-export", "save a finished export's file", pid, (("export",), {"help": "export id"}), (("--out",), {"help": "file or folder"}))
@@ -2222,6 +2231,7 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "empty-trash": result = g.empty_trash(project())
             elif c == "history": result = g.entry_history(project(), args.entry)
             elif c == "entry-version": result = g.entry_version(project(), args.entry, args.version)
+            elif c == "compare-versions": result = g.compare_versions(project(), args.entry, args.version, args.to)
             elif c == "restore": result = g.restore_entry(project(), args.entry, args.version)
             elif c == "exports": result = g.entry_exports(project(), args.entry)
             elif c == "download-export": result = g.download_export(project(), args.export, args.out)

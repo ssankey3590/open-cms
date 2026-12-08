@@ -2,7 +2,7 @@
 import type {
   AssetKind, NotificationType,
   DocumentTemplateDef, EntryValues, FieldDef, FormLayout, LayoutIssue, MemberRole, OrgRole, OutputFormat, Permission, SchemaChange, SchemaIssue, TemplateKind,
-  Locale, ScheduleAction, ScheduledStatus, TeamRole, TemplateIssue, Translations, UserPreferences, WebhookEvent, WorkflowStage,
+  Locale, ScheduleAction, ScheduledStatus, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
 export interface User {
@@ -302,6 +302,13 @@ export interface EntryVersion {
 }
 
 export interface EntryVersionDetail extends EntryVersion { fields: EntryValues; contentTypeVersion: number }
+
+// GET /entries/:id/versions/compare: `to` is another version, or the entry as it is now.
+export interface VersionComparison {
+  from: EntryVersion;
+  to: (EntryVersion & { current?: undefined }) | { version: number; title: string; workflowStage: WorkflowStage; updatedAt: string; current: true };
+  changes: VersionChange[];
+}
 
 // error.details for 400 invalid_entry
 export interface InvalidEntryDetails { code: 'invalid_entry'; errors: Record<string, string> }

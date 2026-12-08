@@ -453,6 +453,25 @@ Feature: Claude Desktop's connector
       """
     When Claude Desktop calls the tool "opencms_entry_history" with:
       """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens today}", "compare": 1 }
+      """
+    Then the tool's result contains:
+      """
+      {
+        "from": { "version": 1 }, "to": { "version": 2, "current": true },
+        "changes": [{ "label": "Headline", "kind": "changed", "before": "Harbor opens", "after": "Harbor opens today" }]
+      }
+      """
+    When Claude Desktop calls the tool "opencms_entry_history" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens today}", "compare": 2, "with": 1 }
+      """
+    Then the tool's result contains:
+      """
+      { "from": { "version": 2 }, "to": { "version": 1 }, "changes": [{ "before": "Harbor opens today", "after": "Harbor opens" }] }
+      """
+    When Claude Desktop calls the tool "opencms_entry_history" with:
+      """
       { "project": "Harbor Site", "entry_id": "{entry:Harbor opens today}", "restore": 1 }
       """
     Then the tool's result contains:

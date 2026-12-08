@@ -458,6 +458,20 @@ Feature: Claude's command line
       """
       { "version": 1, "fields": { "summary": "First draft" } }
       """
+    When Claude runs `opencms.py compare-versions "Harbor Site" {entry:Harbor opens} 1`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      {
+        "from": { "version": 1 }, "to": { "version": 2, "current": true },
+        "changes": [{ "path": "summary", "label": "Summary", "kind": "changed", "before": "First draft", "after": "Second draft" }]
+      }
+      """
+    When Claude runs `opencms.py compare-versions "Harbor Site" {entry:Harbor opens} 2 --to 1`
+    Then the command's output contains:
+      """
+      { "from": { "version": 2 }, "to": { "version": 1 }, "changes": [{ "kind": "changed", "before": "Second draft", "after": "First draft" }] }
+      """
     When Claude runs `opencms.py restore "Harbor Site" {entry:Harbor opens} 1`
     Then the command succeeds
     And the command's output contains:

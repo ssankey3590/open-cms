@@ -236,6 +236,7 @@ fields and takes the rest as **pages** the writer adds, each one of the team's s
 
 - Drafts are validated leniently (types and limits, but required fields may be empty), so autosave works on a half-filled form. Submitting for review, approving and publishing need the full check.
 - Autosaves by one person within 10 minutes are merged into one history snapshot; workflow changes and restores always get their own.
+- **Comparing versions** (`GET /entries/:id/versions/compare?from=N[&to=M]`; without `to`, the entry as it is now) returns the changes as text, computed by `compareValues` in shared (`versionCompare.ts`) with the content type's current schema: groups field by field, lists of groups and blocks item by item (an item one side lacks, or a page whose block type changed, as a whole), other fields as one value each, then fields no longer in the schema by uid. Each change is `changed`, `added` (empty before) or `removed` (empty after); empty values are all alike; references show the linked entry's title, assets the file name; a change whose text looks the same (formatting, pictures, diagrams) carries a note. The history's version dialog shows it as its **Changes** tab, side by side.
 - Editing an approved entry returns it to draft: the approval was for different content.
 - Every save sends the version being edited; a stale one gets a 409.
 

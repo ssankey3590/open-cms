@@ -46,7 +46,7 @@ import TextField from '@mui/material/TextField';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
-import { Card, Dialog, ErrorText, Loading, Muted } from '../../components/ui';
+import { Card, Dialog, ErrorText, Loading, Muted, Tabs } from '../../components/ui';
 import { useAuth } from '../../contexts/AuthContext';
 import type { DocumentExport, Entry, EntryVersion, EntryVersionDetail, InvalidEntryDetails, Project, ScheduledAction, ScheduledList, TeamSection } from '../../types/api';
 import { ApiError, api, errorCode, errorMessage } from '../../utils/api';
@@ -69,6 +69,7 @@ import { FixedContentTypeDialog, type FixedContentTypeRequest } from './FixedCon
 import { PublishDialog } from './PublishDialog';
 import { formatWhen, scheduledActionLabel } from '../../utils/scheduleTime';
 import { TranslationEditor } from './TranslationEditor';
+import { VersionChanges } from './VersionChanges';
 import { STAGE_COLOR } from './stages';
 
 const AUTOSAVE_DELAY_MS = 1200;
@@ -858,6 +859,7 @@ function EntryHistory({ base, schema, canRestore, onRestore, exports }: {
 }) {
   const versions = useApi<EntryVersion[]>(`${base}/versions`);
   const [viewing, setViewing] = useState<number | null>(null);
+  const [versionTab, setVersionTab] = useState<'changes' | 'values'>('changes');
   const detail = useApi<EntryVersionDetail>(viewing === null ? null : `${base}/versions/${viewing}`);
   const shown = detail.data?.version === viewing ? detail.data : null;   // not the previous one while loading
   const latest = versions.data?.[0]?.version;
@@ -881,7 +883,7 @@ function EntryHistory({ base, schema, canRestore, onRestore, exports }: {
             <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', flexShrink: 0 }}>
               <Typography component="time" variant="body2" color="text.secondary" dateTime={v.updatedAt}>{new Date(v.updatedAt).toLocaleString()}</Typography>
               {v.version !== latest && v.reason !== 'workflow' && (
-                <Button variant="outlined" size="small" onClick={() => setViewing(v.version)}>View</Button>
+                <Button variant="outlined" size="small" onClick={() => { setViewing(v.version); setVersionTab('changes'); }}>View</Button>
               )}
             </Stack>
           </ListItem>
@@ -894,6 +896,7 @@ function EntryHistory({ base, schema, canRestore, onRestore, exports }: {
       <Dialog
         open={viewing !== null}
         title={`Version ${viewing}`}
+        maxWidth="md"
         onClose={() => setViewing(null)}
         actions={
           <>
@@ -904,9 +907,11 @@ function EntryHistory({ base, schema, canRestore, onRestore, exports }: {
           </>
         }
       >
-        {detail.loading && <Loading />}
-        <ErrorText>{detail.error}</ErrorText>
-        {shown && (
+        <Tabs tabs={[{ id: 'changes', label: 'Changes' }, { id: 'values', label: 'Values' }]} active={versionTab} onChange={setVersionTab} />
+        {versionTab === 'changes' && viewing !== null && <VersionChanges base={base} version={viewing} versions={versions.data ?? []} />}
+        {versionTab === 'values' && detail.loading && <Loading />}
+        {versionTab === 'values' && <ErrorText>{detail.error}</ErrorText>}
+        {versionTab === 'values' && shown && (
           // pathPrefix keeps its input ids apart from the editor's.
           <FormRenderer fields={schema} values={{ ...initialValues(schema), ...shown.fields }} onChange={() => {}} disabled pathPrefix="version" />
         )}

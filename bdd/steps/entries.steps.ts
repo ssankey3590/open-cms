@@ -417,6 +417,28 @@ When('{string} views version {int} of the entry {string}', async function (this:
   await this.send(actor, 'GET', entryPath(this, title, `/versions/${version}`));
 });
 
+When('{string} compares version {int} of the entry {string} with the current one', async function (this: OpenCMSWorld, actor: string, version: number, title: string) {
+  await this.send(actor, 'GET', entryPath(this, title, `/versions/compare?from=${version}`));
+});
+
+When('{string} compares version {int} of the entry {string} with version {int}', async function (this: OpenCMSWorld, actor: string, from: number, title: string, to: number) {
+  await this.send(actor, 'GET', entryPath(this, title, `/versions/compare?from=${from}&to=${to}`));
+});
+
+// | field | change | before | after |   the changes in the last comparison, in order (field: its label).
+Then('the comparison shows:', function (this: OpenCMSWorld, table: DataTable) {
+  const res = this.lastResponse();
+  assert.equal(res.status, 200, describeResponse(res));
+  type Change = { label: string; kind: string; before: string; after: string };
+  const actual = (res.body.changes as Change[]).map(c => ({ field: c.label, change: c.kind, before: c.before, after: c.after }));
+  assert.deepStrictEqual(actual, table.hashes());
+});
+
+Then('the comparison shows no changes', function (this: OpenCMSWorld) {
+  const res = this.lastResponse();
+  assert.deepStrictEqual(res.body.changes, [], describeResponse(res));
+});
+
 // As the history panel does: the old version's values, saved over the current version.
 When('{string} restores version {int} of the entry {string}', async function (this: OpenCMSWorld, actor: string, version: number, title: string) {
   const old = await this.must(actor, 'GET', entryPath(this, title, `/versions/${version}`));

@@ -396,10 +396,14 @@ TOOLS: list[dict] = [
                      "required": ["project"]}},
     {"name": "opencms_entry_history",
      "description": "An entry's history (saved versions, newest first; saves by one person within 10 minutes share one), one version "
-                    "with its values (version), or restore one (restore = the version number): its values are saved as a new version, "
-                    "so nothing is lost; an approved entry goes back to draft. Show the user what changes before restoring.",
+                    "with its values (version), what changed since a version (compare; with = another version instead of the entry "
+                    "as it is now: {from, to, changes: [{label, kind: changed | added | removed, before, after}]}), or restore one "
+                    "(restore = the version number): its values are saved as a new version, so nothing is lost; an approved entry "
+                    "goes back to draft. Before restoring, compare and show the user what changes.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
                      "version": {"type": "integer", "description": "read this version"},
+                     "compare": {"type": "integer", "description": "what changed from this version to now (or to with)"},
+                     "with": {"type": "integer", "description": "with compare: compare with this version instead of now"},
                      "restore": {"type": "integer", "description": "restore this version"}}, "required": ["project", "entry_id"]}},
     {"name": "opencms_entry_exports",
      "description": "An entry's recent PDF, Word and Markdown exports, or with export_id and out_dir, save a finished export's file on this computer.",
@@ -659,6 +663,8 @@ def call_tool(name: str, a: dict):
     if name == "opencms_entry_history":
         p = pid()
         if a.get("restore") is not None: return g.restore_entry(p, a["entry_id"], int(a["restore"]))
+        if a.get("compare") is not None:
+            return g.compare_versions(p, a["entry_id"], int(a["compare"]), int(a["with"]) if a.get("with") is not None else None)
         if a.get("version") is not None: return g.entry_version(p, a["entry_id"], int(a["version"]))
         return g.entry_history(p, a["entry_id"])
     if name == "opencms_entry_exports":

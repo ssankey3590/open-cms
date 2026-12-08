@@ -21,6 +21,7 @@ import { teamSectionBlocks } from '../services/sections';
 import { oneScheduledDto, scheduleAction } from '../services/scheduling';
 import { loadTrashedEntry, restoreAs, trashAs } from '../services/trash';
 import { savingUniqueKeys, setUniqueKeys, uniqueKeysOf } from '../services/uniqueValues';
+import { compareVersions } from '../services/versionCompare';
 import { moveEntry } from '../services/workflow';
 import {
   entryActions,
@@ -529,6 +530,20 @@ router.get('/:entryId/versions', canRead, async (req: Request<{ entryId: string 
     .toArray();
   const names = await userNames(versions.map(v => v.createdBy));
   res.json(versions.map(v => entryVersionSummary(v, names)));
+});
+
+const compareQuery = z.object({
+  from: z.coerce.number().int().min(1),
+  to: z.coerce.number().int().min(1).optional(),   // default: the entry as it is now
+});
+
+// GET /entries/:entryId/versions/compare?from=N[&to=M] — what changed between two versions
+// (services/versionCompare.ts). { from, to, changes: [{ path, label, kind, before, after, note? }] }
+router.get('/:entryId/versions/compare', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
+  const query = compareQuery.parse(req.query);
+  const repos = forProject(req.project!._id);
+  const entry = await loadEntry(repos, parseId(req.params.entryId));
+  res.json(await compareVersions(repos, entry, query.from, query.to));
 });
 
 // GET /entries/:entryId/versions/:version — one snapshot with its field values
