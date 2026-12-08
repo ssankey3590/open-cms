@@ -271,6 +271,41 @@ People discuss an entry in comment threads beside it (`services/comments.ts`, `r
   / `comment` / `edit-comment` / `delete-comment` / `resolve-comment` / `mentionable`, MCP
   `opencms_comments`.
 
+### Edit presence
+
+The entry editor shows who else has the entry open, and warns before you type over someone
+else's edits (`services/presence.ts`, `routes/presence.ts`, `packages/shared/src/presence.ts`).
+Saves were already safe (a stale `version` is a 409 and the autosaver stops); this keeps people
+from getting there.
+
+- **Heartbeat.** Each open editor tab makes up its own id and sends `PUT
+  /entries/:id/presence { tab, editing }` at once and every `PRESENCE_LIMITS.heartbeatMs` (15 s),
+  and at once when its person starts editing (`client/src/utils/presenceBeat.ts`, one request at
+  a time, failures skipped). `editing` means a change in the last `editingIdleMs` (60 s,
+  `isEditing`); a beat is due sooner when that runs out, so others see you stop. Closing the tab
+  (`pagehide`, unmount) sends `DELETE /entries/:id/presence?tab=` with `keepalive`. The answer, and
+  `GET /entries/:id/presence` (for Claude), is `{ people: [{ id, name, state, since, seenAt, you }],
+  editing }`: one item per person (editing if any of their tabs is; `since` the earliest tab,
+  `seenAt` the latest beat), editing first, then by when they opened it; `editing` counts the
+  others editing.
+- **Who.** `entries.read` on the entry (a trashed entry is a 404 like the entry); a person who may
+  not edit the entry (`entryActions(...).canEdit`) is stored as viewing whatever their editor says.
+- **Stored** project-scoped in `entry_presence` (`forProject(...).presence`, migration
+  `022-entry-presence`: unique `{ projectId, entryId, userId, tab }` and a TTL index on
+  `expiresAt`): `{ entryId, userId, tab, state, since, seenAt, expiresAt }`, upserted by each beat
+  with `expiresAt` = `timeoutMs` (45 s, more than two beats) later. Reads skip records past
+  `expiresAt`, since the TTL monitor only runs every minute. Deleting the entry forever deletes
+  them (`deleteForever`), and the project with everything in `forProject`.
+- **The warning** (`editWarning`): while anyone else is editing, the editor shows "<names> is
+  editing this entry right now…" and its form waits (`blocking`) until you choose **Edit anyway**;
+  never while you're editing yourself (a change in the last minute), so nobody is stopped
+  mid-sentence. `presenceSummary` makes the line beside the faces (`pages/entries/EntryPresence.tsx`,
+  `usePresence.ts`). No locks: two people can still edit together, and the version check settles
+  who saved first.
+- `opencms.py presence`, MCP `opencms_presence`: Claude checks before changing an entry and tells
+  the user when someone is editing it (its token never sends heartbeats, so Claude itself isn't
+  listed).
+
 ### The Trash
 
 Deleting an entry moves it to the project's Trash instead of deleting it, so a misclick loses

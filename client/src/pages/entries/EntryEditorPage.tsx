@@ -68,6 +68,8 @@ import { NewSectionDialog, type NewSection } from './NewSectionDialog';
 import { FixedContentTypeDialog, type FixedContentTypeRequest } from './FixedContentTypeDialog';
 import { PublishDialog } from './PublishDialog';
 import { EntryComments } from './EntryComments';
+import { EditWarning, PresenceList } from './EntryPresence';
+import { usePresence } from './usePresence';
 import { formatWhen, scheduledActionLabel } from '../../utils/scheduleTime';
 import { TranslationEditor } from './TranslationEditor';
 import { VersionChanges } from './VersionChanges';
@@ -231,7 +233,10 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
     return () => window.removeEventListener('beforeunload', warn);
   }, [status]);
 
-  const canEdit = meta.actions.canEdit && status !== 'conflict';
+  // Who else has the entry open; the form waits while someone else is editing, until you
+  // choose to edit anyway (never in the middle of your own edits).
+  const presence = usePresence(projectId, saved.id);
+  const canEdit = meta.actions.canEdit && status !== 'conflict' && !presence.warning?.blocking;
   const fullErrors = useMemo(() => errorsOf(fullValidator, values), [fullValidator, values]);
   // Shown once typing pauses, so a half-typed email isn't flagged mid-word.
   const debouncedValues = useDebounced(values, 600);
@@ -265,6 +270,7 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
   }
 
   function change(next: EntryValues) {
+    presence.edited();
     setValues(next);
     setServerErrors({});
     saverRef.current?.update(next);
@@ -547,6 +553,8 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
             </Stack>
           </Stack>
 
+          <PresenceList people={presence.others} />
+          {meta.actions.canEdit && presence.warning && <EditWarning warning={presence.warning} onEditAnyway={presence.editAnyway} />}
           {status === 'conflict' && (
             <Alert severity="warning" action={<Button variant="outlined" color="inherit" onClick={() => onReload()}>Load their version</Button>} sx={{ alignItems: 'center' }}>
               Someone else saved this entry while you were editing, so your latest changes weren’t saved.
@@ -589,7 +597,7 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
                   canEdit={canEdit}
                   versionRef={versionRef}
                   onSaved={applyEntry}
-                  onStatus={setTranslationStatus}
+                  onStatus={s => { if (s === 'pending') presence.edited(); setTranslationStatus(s); }}
                 />
               ) : view === 'document' ? (
                 <DocumentEditor

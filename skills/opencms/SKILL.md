@@ -49,6 +49,7 @@ python3 scripts/opencms.py compare-versions "Demo Project" <entry id> 3     # wh
 python3 scripts/opencms.py comments "Demo Project" <entry id>              # comment threads (--open: unresolved only)
 python3 scripts/opencms.py comment "Demo Project" <entry id> "@Eddie Editor please check" --field summary   # or --reply-to <comment id>
 python3 scripts/opencms.py resolve-comment "Demo Project" <entry id> <comment id>   # --reopen; edit-comment, delete-comment (your own), mentionable
+python3 scripts/opencms.py presence "Demo Project" <entry id>              # who has it open in the app: viewing or editing
 python3 scripts/opencms.py restore "Demo Project" <entry id> 3              # version 3's values, saved as the newest version
 python3 scripts/opencms.py delete-entry "Demo Project" <entry id>          # only once the user has confirmed: to the Trash for
                                                                           # 30 days (also delete-content-type, delete-global-field, remove-translation)
@@ -171,6 +172,9 @@ The `api` command reaches every endpoint the app uses (see `reference/api.md`). 
   `sign-out-user` does the same to someone else. Say so first. Tokens keep working either way.
 - **Mentions notify people.** "@Name" in a comment tells that project member; mention someone
   only when the user asks to, and use `mentionable` for the exact names.
+- **Check who's editing before changing an entry.** Run `presence` first: if `editing` is above
+  0, someone is changing it in the app right now and your save would make their next save a
+  conflict (they lose what they typed since). Tell the user who, and go ahead only if they say so.
 - **Show what restoring changes.** Before `restore`, run `compare-versions` for that version and
   show the user its changes (each field's `before` and `after`); restore only once they agree.
 - **Shortening a retention period deletes records for good** at the next daily clean-up (the

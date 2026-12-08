@@ -303,6 +303,22 @@ export interface EntryCommentDoc {
   resolvedBy?: ObjectId;
 }
 
+// Project-scoped. One open entry editor (a browser tab) of one person: the editor's
+// heartbeat (PUT …/presence) moves seenAt and expiresAt on; the TTL index drops it
+// once it's no longer heard from, and reads skip ones past expiresAt before that
+// (docs/design.md §4 "Edit presence").
+export interface EntryPresenceDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  entryId: ObjectId;
+  userId: ObjectId;
+  tab: string;
+  state: 'viewing' | 'editing';
+  since: Date;
+  seenAt: Date;
+  expiresAt: Date;
+}
+
 // Project-scoped. Read access to one environment's published content. Only a hash of
 // the token is stored; the token itself is shown once, when created.
 export interface DeliveryTokenDoc {

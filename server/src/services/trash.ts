@@ -128,7 +128,7 @@ export async function restoreEntry(entry: EntryDoc, actorId: ObjectId, opts: Tra
   return next;
 }
 
-// Deletes a trashed entry, its history and its comments for good. `purged`: the Trash's own clean-up
+// Deletes a trashed entry, its history, comments and open editors for good. `purged`: the Trash's own clean-up
 // (audited as `entry.purged`, by the person who trashed it). False if it was no longer there.
 export async function deleteForever(entry: EntryDoc, actorId: ObjectId, how: 'deleted' | 'purged' = 'deleted', opts: TrashOptions = {}): Promise<boolean> {
   const repos = forProject(entry.projectId);
@@ -140,6 +140,7 @@ export async function deleteForever(entry: EntryDoc, actorId: ObjectId, how: 'de
     deleted = true;
     await repos.entryVersions.deleteMany({ entryId: entry._id }, { session });
     await repos.comments.deleteMany({ entryId: entry._id }, { session });
+    await repos.presence.deleteMany({ entryId: entry._id }, { session });
     await repos.published.deleteMany({ entryId: entry._id }, { session });   // none: trashing removed them
     await repos.scheduled.deleteMany({ entryId: entry._id }, { session });   // all cancelled or past by now
     await dropPurge(entry, session);

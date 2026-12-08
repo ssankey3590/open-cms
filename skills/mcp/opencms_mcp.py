@@ -567,6 +567,11 @@ TOOLS: list[dict] = [
                      "comment": S("reply, edit, delete, resolve, reopen: a comment id"),
                      "open": {"type": "boolean", "description": "list: only unresolved threads"}},
                      "required": ["project", "entry_id"]}},
+    {"name": "opencms_presence",
+     "description": "Who has an entry open in the app right now: {people: [{id, name, state (viewing, or editing: changed it in "
+                    "the last minute), since, seenAt, you}], editing (people other than the user editing)}. Check it before "
+                    "changing an entry: saving while someone is editing makes their next save a conflict, so tell the user first.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id")}, "required": ["project", "entry_id"]}},
     {"name": "opencms_sessions",
      "description": "Where the user is signed in (browsers), newest first: device (e.g. \"Chrome on Windows\"), ip, current, createdAt, "
                     "lastSeenAt. action end (session: its id, or its device when only one has it) signs out of that browser; end_others "
@@ -829,6 +834,8 @@ def call_tool(name: str, a: dict):
         if action in ("resolve", "reopen"): return g.resolve_comment(p, e, a["comment"], reopen=action == "reopen")
         if action == "people": return g.mentionable(p, e)
         return g.comments(p, e, bool(a.get("open")))
+    if name == "opencms_presence":
+        return g.presence(pid(), a["entry_id"])
     if name == "opencms_sessions":
         action = a.get("action") or "list"
         if action == "end": return g.end_session(a["session"])

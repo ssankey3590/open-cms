@@ -1069,6 +1069,12 @@ class OpenCMS:
         """Resolves (or reopens) the thread of a comment. Returns the thread."""
         return self.post(f"/projects/{pid}/entries/{eid}/comments/{comment_id}/{'reopen' if reopen else 'resolve'}", {})
 
+    def presence(self, pid: str, eid: str) -> dict:
+        """Who has the entry open in the app right now: {people: [{id, name, state ("viewing" or "editing": changed it in
+        the last minute), since, seenAt, you}], editing (people other than you editing)}. Check it before changing an entry:
+        saving while someone is editing makes their next save a conflict, and they lose what they typed since."""
+        return self.get(f"/projects/{pid}/entries/{eid}/presence")
+
     def restore_entry(self, pid: str, eid: str, version: int) -> dict:
         """Restores an earlier version: its field values are saved as a new version (as the history panel does), so
         nothing is lost. An approved entry goes back to draft."""
@@ -2116,6 +2122,7 @@ def main(argv: list[str] | None = None) -> int:
     cmd("delete-comment", "delete one of your comments", pid, (("entry",), {}), (("comment",), {"help": "comment id"}))
     cmd("resolve-comment", "resolve a comment's thread", pid, (("entry",), {}), (("comment",), {"help": "comment id"}),
         (("--reopen",), {"action": "store_true", "help": "reopen it instead"}))
+    cmd("presence", "who has the entry open in the app right now, viewing or editing", pid, (("entry",), {}))
     cmd("restore", "save an earlier version's values as the entry's newest version", pid, (("entry",), {}), (("version",), {"type": int}))
     cmd("exports", "an entry's recent exports", pid, (("entry",), {}))
     cmd("download-export", "save a finished export's file", pid, (("export",), {"help": "export id"}), (("--out",), {"help": "file or folder"}))
@@ -2348,6 +2355,7 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "edit-comment": result = g.edit_comment(project(), args.entry, args.comment, args.text)
             elif c == "delete-comment": result = g.delete_comment(project(), args.entry, args.comment)
             elif c == "resolve-comment": result = g.resolve_comment(project(), args.entry, args.comment, args.reopen)
+            elif c == "presence": result = g.presence(project(), args.entry)
             elif c == "compare-versions": result = g.compare_versions(project(), args.entry, args.version, args.to)
             elif c == "restore": result = g.restore_entry(project(), args.entry, args.version)
             elif c == "exports": result = g.entry_exports(project(), args.entry)

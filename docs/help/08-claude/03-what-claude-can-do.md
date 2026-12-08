@@ -36,6 +36,8 @@ Once set up, ask Claude in your own words. Some examples:
 - Claude reads and writes [comments](../02-entries/13-comments-and-mentions.md) on entries: it
   starts threads (on a field too), replies, resolves and reopens them, and mentions people with
   @ and their name, who are notified. It edits or deletes only your own comments.
+- Before changing an entry, Claude can check [who else has it open](../02-entries/14-seeing-who-else-is-editing.md),
+  and tells you when someone is editing it, so its change doesn't clash with theirs.
 - Claude can do one thing to many entries at once, as [bulk actions](../02-entries/10-bulk-actions.md)
   do: it tells you which entries it means first, then how many were done and why any were skipped.
 - Everything Claude does appears in the project's [audit log](../07-administration/06-audit-log.md)

@@ -1124,6 +1124,23 @@ Feature: Claude's command line
     When Claude runs `opencms.py comment "Harbor Site" {entry:Harbor opens} "Hi" --field budget`
     Then the command fails with status 400 and code "unknown_field"
 
+  Scenario: Seeing who else has an entry open before changing it
+    Given "Eddie Editor" is an editor of the project
+    And "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And "Eddie Editor" is editing the entry "Harbor opens"
+    When Claude runs `opencms.py presence "Harbor Site" {entry:Harbor opens}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "editing": 1, "people": [{ "name": "Eddie Editor", "state": "editing", "you": false }] }
+      """
+    When "Eddie Editor" closes the entry "Harbor opens"
+    And Claude runs `opencms.py presence "Harbor Site" {entry:Harbor opens}`
+    Then the command's output contains:
+      """
+      { "editing": 0, "people": [] }
+      """
+
   Scenario: Seeing where you're signed in and signing out of other devices
     Given "Olive Owner" has signed in on the phone
     When Claude runs `opencms.py sessions`

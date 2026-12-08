@@ -84,6 +84,7 @@ Feature: Claude Desktop's connector
       | opencms_retention       |
       | opencms_notifications   |
       | opencms_comments        |
+      | opencms_presence        |
       | opencms_delete_project  |
       | opencms_api             |
     And every tool says what it does and which arguments it needs
@@ -711,6 +712,20 @@ Feature: Claude Desktop's connector
     Then the tool's result contains:
       """
       [{ "name": "Eddie Editor" }, { "name": "Olive Owner" }]
+      """
+
+  Scenario: Seeing who has an entry open with a tool
+    Given "Eddie Editor" is an editor of the project
+    And "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And "Eddie Editor" is editing the entry "Harbor opens"
+    When Claude Desktop calls the tool "opencms_presence" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "editing": 1, "people": [{ "name": "Eddie Editor", "state": "editing" }] }
       """
 
   Scenario: Doing one thing to many entries at once with a tool

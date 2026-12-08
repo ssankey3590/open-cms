@@ -248,6 +248,15 @@ const MIGRATIONS: Migration[] = [
       await c.entryComments.createIndex({ projectId: 1, entryId: 1, createdAt: 1 });
     },
   },
+  {
+    id: '022-entry-presence',
+    async up(db) {
+      const c = collections(db);
+      // One record per open editor tab (services/presence.ts), gone once it's no longer heard from.
+      await c.entryPresence.createIndex({ projectId: 1, entryId: 1, userId: 1, tab: 1 }, { unique: true });
+      await c.entryPresence.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+    },
+  },
 ];
 
 // Not safe to run from two processes at once; the stack runs a single app container.

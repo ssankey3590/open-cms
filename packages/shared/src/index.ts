@@ -15,6 +15,7 @@ export * from './bulk';
 export * from './retention';
 export * from './notifications';
 export * from './comments';
+export * from './presence';
 export * from './headingNumbers';
 export * from './templates';
 export * from './document';

@@ -28,6 +28,7 @@ import { planDto, planImport, runImport, spreadsheetTable } from '../services/en
 import { SPREADSHEET_LIMITS } from '../services/spreadsheets';
 import { moveEntry } from '../services/workflow';
 import commentsRouter from './comments';
+import presenceRouter from './presence';
 import {
   entryActions,
   entryDto,
@@ -53,6 +54,7 @@ const router = Router({ mergeParams: true });
 const canRead = requirePermission('entries.read');
 
 router.use('/:entryId/comments', commentsRouter);   // comments and mentions
+router.use('/:entryId/presence', presenceRouter);   // who else has the entry open
 
 async function contextFor(req: Request, uid: string): Promise<ContentTypeContext> {
   const ctx = await loadContentTypeContext(forProject(req.project!._id), uid);

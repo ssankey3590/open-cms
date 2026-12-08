@@ -30,6 +30,7 @@ import {
 import { collections } from '../../server/src/db/mongo';
 import { readSpreadsheet } from '../../server/src/services/spreadsheets';
 import { Autosaver, type SaveStatus } from '../../client/src/utils/autosaver';
+import { beat } from './presence.steps';
 import { documentViewPage } from '../../client/src/utils/documentView';
 import { stepOfPath, stepPaths, type StepFields } from '../../client/src/utils/entrySteps';
 import { passTime } from '../support/clock';
@@ -67,8 +68,13 @@ When('{string} saves version {int} of the entry {string} with:', async function 
   remember(this, await this.send(actor, 'PUT', entryPath(this, title), { fields: this.json(fields), version }));
 });
 
+// As the entry editor does: loads the entry, then says the person has it open
+// (presence.steps.ts). The Then steps see the entry's response.
 When('{string} opens the entry {string}', async function (this: OpenCMSWorld, actor: string, title: string) {
-  await this.send(actor, 'GET', entryPath(this, title));
+  const res = await this.send(actor, 'GET', entryPath(this, title));
+  if (res.status !== 200) return;
+  await beat(this, actor, title, false);
+  this.response = res;
 });
 
 When('{string} deletes the entry {string}', async function (this: OpenCMSWorld, actor: string, title: string) {
