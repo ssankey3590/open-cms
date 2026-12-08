@@ -37,14 +37,15 @@ export function bulkActionProblem(req: BulkRequest): string | null {
   return null;
 }
 
-const STAGE_VERBS: Record<WorkflowStage, string> = { in_review: 'submitted for review', approved: 'approved', draft: 'returned to draft' };
+const STAGE_VERBS: Record<string, string> = { in_review: 'submitted for review', approved: 'approved', draft: 'returned to draft' };
 
-// What was done to each entry, for the summary: "published", "submitted for review".
-export function bulkVerb(action: BulkAction, opts: { to?: WorkflowStage | undefined; scheduled?: boolean } = {}): string {
+// What was done to each entry, for the summary: "published", "submitted for review", "moved
+// to Legal review" (stageName: a project's own stage's name).
+export function bulkVerb(action: BulkAction, opts: { to?: WorkflowStage | undefined; scheduled?: boolean; stageName?: string | undefined } = {}): string {
   switch (action) {
     case 'publish': return opts.scheduled ? 'scheduled to publish' : 'published';
     case 'unpublish': return opts.scheduled ? 'scheduled to unpublish' : 'unpublished';
-    case 'workflow': return STAGE_VERBS[opts.to ?? 'draft'];
+    case 'workflow': return STAGE_VERBS[opts.to ?? 'draft'] ?? `moved to ${opts.stageName ?? 'another stage'}`;
     case 'trash': return 'moved to the Trash';
     case 'restore': return 'restored';
     case 'delete_forever': return 'deleted forever';

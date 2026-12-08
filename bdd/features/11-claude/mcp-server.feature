@@ -85,6 +85,7 @@ Feature: Claude Desktop's connector
       | opencms_notifications   |
       | opencms_comments        |
       | opencms_presence        |
+      | opencms_workflow_stages |
       | opencms_delete_project  |
       | opencms_api             |
     And every tool says what it does and which arguments it needs
@@ -726,6 +727,49 @@ Feature: Claude Desktop's connector
     And the tool's result contains:
       """
       { "editing": 1, "people": [{ "name": "Eddie Editor", "state": "editing" }] }
+      """
+
+  Scenario: Adding a review stage and moving an entry into it with tools
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And the entry "Harbor opens" has reached the "in review" stage
+    When Claude Desktop calls the tool "opencms_workflow_stages" with:
+      """
+      { "project": "Harbor Site", "action": "add", "name": "Legal review", "moved_in_by": ["editor"], "moved_out_by": ["admin"] }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "stages": [{ "name": "Legal review", "enter": ["editor"], "leave": ["admin"] }] }
+      """
+    When Claude Desktop calls the tool "opencms_move_entry" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "to": "Legal review" }
+      """
+    Then the tool call succeeds
+    And the entry "Harbor opens" has the stage "Legal review"
+    When Claude Desktop calls the tool "opencms_workflow_stages" with:
+      """
+      { "project": "Harbor Site", "action": "change", "stage": "Legal review", "name": "Legal sign-off" }
+      """
+    Then the tool's result contains:
+      """
+      { "stages": [{ "name": "Legal sign-off", "entries": 1 }] }
+      """
+    When Claude Desktop calls the tool "opencms_bulk" with:
+      """
+      { "project": "Harbor Site", "action": "move", "to": "approved", "entry_ids": ["{entry:Harbor opens}"] }
+      """
+    Then the tool's result contains:
+      """
+      { "summary": "1 approved" }
+      """
+    When Claude Desktop calls the tool "opencms_workflow_stages" with:
+      """
+      { "project": "Harbor Site", "action": "remove", "stage": "Legal sign-off" }
+      """
+    Then the tool's result contains:
+      """
+      { "stages": [], "workflow": [{ "name": "Draft" }, { "name": "In review" }, { "name": "Approved" }] }
       """
 
   Scenario: Doing one thing to many entries at once with a tool

@@ -1,7 +1,7 @@
 import express, { Router, type Request, type Response } from 'express';
 import { ObjectId, type Filter } from 'mongodb';
 import { z } from 'zod';
-import { BULK_ACTIONS, BULK_LIMIT, ENTRY_ID_PATTERN, ENTRY_LIST_MAX, ENTRY_SPREADSHEET_LIMITS, SCHEDULE_ACTIONS, SPREADSHEET_TYPES, UID_PATTERN, WORKFLOW_STAGES, bulkActionProblem, fixedShapeOf, keepTranslated, libraryField, resolveSchema, searchExcerpt, spreadsheetColumns, stageAfterEdit, toUid, translatableFields, type WorkflowStage } from '@opencms/shared';
+import { BULK_ACTIONS, BULK_LIMIT, ENTRY_ID_PATTERN, ENTRY_LIST_MAX, ENTRY_SPREADSHEET_LIMITS, SCHEDULE_ACTIONS, SPREADSHEET_TYPES, UID_PATTERN, bulkActionProblem, fixedShapeOf, keepTranslated, libraryField, resolveSchema, isWorkflowStage, stageLabel, searchExcerpt, spreadsheetColumns, stageAfterEdit, toUid, translatableFields, type WorkflowStage } from '@opencms/shared';
 import { withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import type { ContentTypeDoc, EntryDoc } from '../db/schema';
@@ -65,11 +65,14 @@ async function contextFor(req: Request, uid: string): Promise<ContentTypeContext
 const audit = (req: Request, action: string, entry: EntryDoc, details: Record<string, unknown> = {}) => entryAudit(req.user!.id, action, entry, details);
 const actor = (req: Request): Actor => ({ access: req.access!, userId: req.user!.id });
 
+// A built-in stage or one of a project's own (its key).
+const workflowStage = z.custom<WorkflowStage>(v => typeof v === 'string' && v.length <= 80 && isWorkflowStage(v), 'Unknown workflow stage');
+
 const listQuery = z.object({
   // One content type, or several separated by commas (a reference picker searching its targets).
   contentType: z.string().max(700).refine(v => v.split(',').every(u => UID_PATTERN.test(u))).optional(),
   ids: z.string().max(2500).refine(v => v.split(',').every(id => ENTRY_ID_PATTERN.test(id))).optional(),
-  stage: z.enum(WORKFLOW_STAGES).optional(),
+  stage: workflowStage.optional(),
   mine: z.enum(['true', 'false']).optional(),
   q: z.string().trim().max(100).optional(),
   limit: z.coerce.number().int().min(1).max(ENTRY_LIST_MAX).default(25),
@@ -117,6 +120,7 @@ router.get('/', canRead, async (req: Request, res: Response) => {
       title: e.title,
       contentType: { uid: e.contentTypeUid, title: titles.get(e.contentTypeUid) ?? e.contentTypeUid },
       workflowStage: e.workflowStage,
+      stageName: stageLabel(e.workflowStage, req.access!.stages),
       version: e.version,
       createdBy: { id: e.createdBy.toHexString(), name: names.get(e.createdBy.toHexString()) ?? null },
       updatedBy: { id: e.updatedBy.toHexString(), name: names.get(e.updatedBy.toHexString()) ?? null },
@@ -158,7 +162,7 @@ const spreadsheetBody = z.object({
   format: z.enum(['xlsx', 'csv']).default('xlsx'),
   locale: z.string().max(40).optional(),
   // Without entryIds: only the entries matching the entries list's filters.
-  stage: z.enum(WORKFLOW_STAGES).optional(),
+  stage: workflowStage.optional(),
   mine: z.boolean().optional(),
   q: z.string().trim().max(100).optional(),
 }).strict().refine(b => !b.entryIds || (!b.stage && !b.mine && !b.q), 'Send either entryIds or filters (stage, mine, q), not both');
@@ -232,7 +236,7 @@ const bulkBody = z.object({
   entryIds: z.array(z.string().regex(ENTRY_ID_PATTERN)).min(1).max(BULK_LIMIT),
   environments: z.array(z.string().min(1).max(100)).max(20).optional(),
   at: z.iso.datetime({ offset: true }).optional(),   // publish / unpublish later
-  to: z.enum(WORKFLOW_STAGES).optional(),            // workflow: the stage
+  to: workflowStage.optional(),            // workflow: the stage
 }).strict();
 
 // POST /entries/bulk { action, entryIds, environments?, at?, to? } — does one thing to each
@@ -371,7 +375,7 @@ router.post('/:entryId/restore', canRead, async (req: Request<{ entryId: string 
 });
 
 const workflowBody = z.object({
-  to: z.enum(WORKFLOW_STAGES),
+  to: workflowStage,
   version: z.number().int().positive(),
   comment: z.string().trim().max(1000).optional(),
 });

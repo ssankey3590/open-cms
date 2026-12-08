@@ -1,4 +1,4 @@
-import { OUTPUT_FORMAT_LABELS, ROLE_LABELS, STAGE_LABELS, isProjectRole, type OutputFormat, type WorkflowStage } from '@opencms/shared';
+import { OUTPUT_FORMAT_LABELS, ROLE_LABELS, isProjectRole, stageLabel, type OutputFormat, type WorkflowStage } from '@opencms/shared';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import Typography from '@mui/material/Typography';
@@ -47,11 +47,17 @@ function describe(e: AuditEntry): string {
     case 'entry.workflow_changed': {
       const from = d.from as WorkflowStage;
       const to = d.to as WorkflowStage;
+      const fromName = String(d.fromName ?? stageLabel(from));
       const comment = d.comment ? ` (“${d.comment}”)` : '';
       if (d.byEdit) return `edited approved ${entry(d)}, returning it to draft`;
       if (to === 'in_review') return `submitted ${entry(d)} for review${comment}`;
       if (to === 'approved') return `approved ${entry(d)}${comment}`;
-      return `moved ${entry(d)} from ${STAGE_LABELS[from] ?? from} back to draft${comment}`;
+      if (to !== 'draft') return `sent ${entry(d)} to ${String(d.toName ?? stageLabel(to))}${comment}`;
+      return `moved ${entry(d)} from ${fromName} back to draft${comment}`;
+    }
+    case 'workflow.changed': {
+      const names = (d.to as string[] | undefined) ?? [];
+      return names.length ? `set the workflow stages to ${names.map(n => `"${n}"`).join(', ')}` : 'removed the workflow stages of its own';
     }
     case 'entry.exported': return `exported ${entry(d)} as ${OUTPUT_FORMAT_LABELS[d.format as OutputFormat] ?? 'PDF'} with "${d.template}"`;
     case 'template.created': return `created document template "${d.name}"`;

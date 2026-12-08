@@ -43,7 +43,12 @@ python3 scripts/opencms.py blueprints "Demo Project"                       # bui
 python3 scripts/opencms.py install-blueprint "Demo Project" "Meeting notes"   # by id, uid or title, as a copy
 python3 scripts/opencms.py create-entry "Demo Project" press_release @values.json
 python3 scripts/opencms.py update-entry "Demo Project" <entry id> '{"summary": "New text"}'
-python3 scripts/opencms.py workflow "Demo Project" <entry id> in_review
+python3 scripts/opencms.py workflow "Demo Project" <entry id> in_review   # or approved, draft, or a stage's name ("Legal review")
+python3 scripts/opencms.py stages "Demo Project"                           # every stage in order; the project's own with who may move in and out
+python3 scripts/opencms.py add-stage "Demo Project" "Legal review" --moved-in-by editor --moved-out-by "Legal reviewer"   # owners; --before <stage>
+python3 scripts/opencms.py change-stage "Demo Project" "Legal review" --name "Legal sign-off"   # --moved-in-by, --moved-out-by, --before, --last
+python3 scripts/opencms.py remove-stage "Demo Project" "Legal sign-off"     # only with no entries in it
+python3 scripts/opencms.py bulk "Demo Project" move --to "Legal review" --content-type press_release --stage in_review
 python3 scripts/opencms.py history "Demo Project" <entry id>               # saved versions; entry-version for one's values
 python3 scripts/opencms.py compare-versions "Demo Project" <entry id> 3     # what changed since version 3 (--to N: against version N)
 python3 scripts/opencms.py comments "Demo Project" <entry id>              # comment threads (--open: unresolved only)
@@ -172,6 +177,9 @@ The `api` command reaches every endpoint the app uses (see `reference/api.md`). 
   `sign-out-user` does the same to someone else. Say so first. Tokens keep working either way.
 - **Mentions notify people.** "@Name" in a comment tells that project member; mention someone
   only when the user asks to, and use `mentionable` for the exact names.
+- **Entries follow the project's workflow stages.** With stages of its own, an entry in review
+  is sent on stage by stage ("Send to Legal review"), not approved at once; the entry's
+  `actions.transitions` list where you may move it next. Removing a stage needs it empty.
 - **Check who's editing before changing an entry.** Run `presence` first: if `editing` is above
   0, someone is changing it in the app right now and your save would make their next save a
   conflict (they lose what they typed since). Tell the user who, and go ahead only if they say so.

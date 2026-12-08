@@ -101,16 +101,24 @@ def utc_time(value: str) -> str:
 BULK_LIMIT = 100
 BULK_ACTIONS = {
     "publish": ("publish", None), "unpublish": ("unpublish", None), "submit": ("workflow", "in_review"),
-    "approve": ("workflow", "approved"), "return-to-draft": ("workflow", "draft"), "trash": ("trash", None),
+    "approve": ("workflow", "approved"), "return-to-draft": ("workflow", "draft"), "move": ("workflow", None), "trash": ("trash", None),
     "restore": ("restore", None), "delete-forever": ("delete_forever", None),
 }
 STAGE_VERBS = {"in_review": "submitted for review", "approved": "approved", "draft": "returned to draft"}
+BUILT_IN_STAGES = ("draft", "in_review", "approved")
 
 
-def bulk_verb(action: str, to: str | None = None, scheduled: bool = False) -> str:
+def split_list(value: str | None) -> list[str] | None:
+    """"a, b" → ["a", "b"]; None stays None (not given)."""
+    return None if value is None else [x.strip() for x in value.split(",") if x.strip()]
+
+
+def bulk_verb(action: str, to: str | None = None, scheduled: bool = False, stage_name: str | None = None) -> str:
     if action in ("publish", "unpublish"):
         return f"scheduled to {action}" if scheduled else f"{action}ed"
-    return STAGE_VERBS[to or "draft"] if action == "workflow" else {
+    if action == "workflow":
+        return STAGE_VERBS.get(to or "draft") or f"moved to {stage_name or 'another stage'}"
+    return {
         "trash": "moved to the Trash", "restore": "restored", "delete_forever": "deleted forever"}[action]
 
 
@@ -1108,9 +1116,75 @@ class OpenCMS:
         return self.put(f"/projects/{pid}/entries/{eid}/translations/{locale}", {"fields": fields, "version": cur["version"]})
 
     def move_entry(self, pid: str, eid: str, to: str, comment: str | None = None) -> dict:
-        """Workflow: to = in_review | approved | draft."""
+        """Workflow: to = in_review (submit), approved, draft, or one of the project's own stages (by name or key, see
+        workflow_stages). The entry's actions.transitions say where it can go next."""
         cur = self.entry(pid, eid)
-        return self.post(f"/projects/{pid}/entries/{eid}/workflow", {"to": to, "version": cur["version"], **({"comment": comment} if comment else {})})
+        return self.post(f"/projects/{pid}/entries/{eid}/workflow", {"to": self.stage_key(pid, to), "version": cur["version"], **({"comment": comment} if comment else {})})
+
+    # ── Workflow stages ───────────────────────────────────────────────────────
+
+    def workflow_stages(self, pid: str) -> dict:
+        """The project's workflow: {workflow: [{stage, name, entries}] (every stage in order: Draft, In review, its own, Approved),
+        stages: [{key, name, enter, leave, enterNames, leaveNames, entries}] (its own: enter = the roles that may move entries
+        into it, leave = those that may move them out, on or back to draft; owners always may), version, canManage}."""
+        return self.get(f"/projects/{pid}/workflow")
+
+    def stage_key(self, pid: str, ref: str) -> str:
+        """A stage's key from its key or its name (whatever its case): draft, in_review, approved or stage:…"""
+        if ref in BUILT_IN_STAGES or ref.startswith("stage:"):
+            return ref
+        for s in self.workflow_stages(pid)["workflow"]:
+            if s["name"].casefold() == ref.strip().casefold():
+                return s["stage"]
+        raise OpenCMSError(404, f'No workflow stage "{ref}" in this project')
+
+    def _role_keys(self, pid: str, refs: list[str] | None, roles: dict) -> list[str]:
+        return [self.find_role(pid, r, roles)["role"] for r in (refs or [])]
+
+    def _save_stages(self, pid: str, page: dict, stages: list[dict]) -> dict:
+        body = [{**({"key": s["key"]} if s.get("key") else {}), "name": s["name"], "enter": s["enter"], "leave": s["leave"]} for s in stages]
+        return self.put(f"/projects/{pid}/workflow", {"stages": body, "version": page["version"]})
+
+    def _find_stage(self, page: dict, ref: str) -> int:
+        for i, s in enumerate(page["stages"]):
+            if ref == s["key"] or ref.strip().casefold() == s["name"].casefold():
+                return i
+        raise OpenCMSError(404, f'No stage "{ref}" of the project\'s own: {", ".join(s["name"] for s in page["stages"]) or "it has none"}')
+
+    def add_stage(self, pid: str, name: str, moved_in_by: list[str] | None = None, moved_out_by: list[str] | None = None,
+                  before: str | None = None) -> dict:
+        """Adds a review stage between In review and Approved (owners): last, or before another of the project's own stages.
+        moved_in_by / moved_out_by: roles (keys or names) that may move entries into / out of it; owners always may. Returns
+        the workflow."""
+        page, roles = self.workflow_stages(pid), self.roles(pid)
+        stages = list(page["stages"])
+        new = {"name": name, "enter": self._role_keys(pid, moved_in_by, roles), "leave": self._role_keys(pid, moved_out_by, roles)}
+        stages.insert(self._find_stage(page, before) if before else len(stages), new)
+        return self._save_stages(pid, page, stages)
+
+    def change_stage(self, pid: str, stage: str, name: str | None = None, moved_in_by: list[str] | None = None,
+                     moved_out_by: list[str] | None = None, before: str | None = None, last: bool = False) -> dict:
+        """Renames one of the project's own stages, changes who may move entries into or out of it (the whole list of roles), or
+        moves it before another stage (or last). Entries in it stay in it. Returns the workflow."""
+        page, roles = self.workflow_stages(pid), self.roles(pid)
+        stages = list(page["stages"])
+        i = self._find_stage(page, stage)
+        s = {**stages[i]}
+        if name is not None: s["name"] = name
+        if moved_in_by is not None: s["enter"] = self._role_keys(pid, moved_in_by, roles)
+        if moved_out_by is not None: s["leave"] = self._role_keys(pid, moved_out_by, roles)
+        stages[i] = s
+        if before or last:
+            stages.pop(i)
+            stages.insert(len(stages) if last else self._find_stage({"stages": stages}, before), s)
+        return self._save_stages(pid, page, stages)
+
+    def remove_stage(self, pid: str, stage: str) -> dict:
+        """Removes one of the project's own stages. Refused (409 stage_in_use) while entries are in it: move them first.
+        Returns the workflow."""
+        page = self.workflow_stages(pid)
+        i = self._find_stage(page, stage)
+        return self._save_stages(pid, page, [s for j, s in enumerate(page["stages"]) if j != i])
 
     def publish(self, pid: str, eid: str, environments: list[str]) -> dict:
         cur = self.entry(pid, eid)
@@ -1138,9 +1212,10 @@ class OpenCMS:
         return self.delete(f"/projects/{pid}/scheduled/{scheduled_id}")
 
     def bulk(self, pid: str, action: str, ids: list[str] | None = None, content_type: str | None = None, stage: str | None = None,
-             mine: bool = False, environments: list[str] | None = None, at: str | None = None) -> dict:
+             mine: bool = False, environments: list[str] | None = None, at: str | None = None, to: str | None = None) -> dict:
         """Does one thing to many entries at once (at most 100), as the app's selection toolbar does: action publish,
-        unpublish (environments, default production; at: later, as for schedule), submit, approve, return-to-draft, trash,
+        unpublish (environments, default production; at: later, as for schedule), submit, approve, return-to-draft, move (to: a
+        stage by name or key, e.g. one of the project's own; each entry moves if it's that entry's next stage), trash,
         or, for entries in the Trash, restore and delete-forever (can't be undone: ask the user first). Pick the entries by
         id, or with filters: content_type, plus stage and mine (entries you created; in the Trash, ones you deleted). Each
         entry is checked like doing it alone, so the ones that can't be done are skipped with the reason:
@@ -1148,7 +1223,13 @@ class OpenCMS:
         name = action.replace("_", "-")
         if name not in BULK_ACTIONS:
             raise OpenCMSError(400, f"Unknown bulk action {action!r}: one of {', '.join(BULK_ACTIONS)}")
-        api_action, to = BULK_ACTIONS[name]
+        api_action, fixed_to = BULK_ACTIONS[name]
+        if name == "move" and not to:
+            raise OpenCMSError(400, "Say which stage to move the entries to (to)")
+        to = fixed_to or (self.stage_key(pid, to) if name == "move" else None)
+        stage_name = next((s["name"] for s in self.workflow_stages(pid)["workflow"] if s["stage"] == to), None) if to and to.startswith("stage:") else None
+        if stage:
+            stage = self.stage_key(pid, stage)
         if ids and (content_type or stage or mine):
             raise OpenCMSError(400, "Pick the entries either by id or with filters (content type, stage, mine), not both")
         if not ids:
@@ -1165,7 +1246,7 @@ class OpenCMS:
         if at:
             body["at"] = utc_time(at)
         results = self.post(f"/projects/{pid}/entries/bulk", body)["results"]
-        return {"summary": bulk_summary(results, bulk_verb(api_action, to, bool(at))), "results": results}
+        return {"summary": bulk_summary(results, bulk_verb(api_action, to, bool(at), stage_name)), "results": results}
 
     def _bulk_pick(self, pid: str, in_trash: bool, content_type: str, stage: str | None, mine: bool) -> list[str]:
         if in_trash:
@@ -1485,7 +1566,7 @@ class OpenCMS:
                        stage: str | None = None, mine: bool = False, search: str | None = None) -> dict:
         """Saves entries of one content type as an .xlsx or .csv file, a row per entry (newest change first), written
         by the server exactly as the entries list's "Export…" / "Export all…" make it. entry_ids: these entries (default:
-        all of the content type, up to 1000, or only those matching stage (draft, in_review, approved), mine (created by
+        all of the content type, up to 1000, or only those matching stage (draft, in_review, approved, or one of the project's own by name), mine (created by
         you) and search (in titles and text fields), the entries list's filters); columns: keys or labels from entry_columns (default:
         every field's); locale: the language to export (default: the project's default). out: a file or a folder
         (default: "<content type>.<fmt>" in the current folder). Returns {path, filename, size, entries, columns}."""
@@ -1498,7 +1579,7 @@ class OpenCMS:
         keys = [by_label.get(c, c) for c in columns] if columns else None
         body = {"contentType": content_type, "format": fmt, **({"entryIds": entry_ids} if entry_ids else {}),
                 **({"columns": keys} if keys else {}), **({"locale": locale} if locale else {}),
-                **({"stage": stage} if stage else {}), **({"mine": True} if mine else {}), **({"q": search} if search else {})}
+                **({"stage": self.stage_key(pid, stage)} if stage else {}), **({"mine": True} if mine else {}), **({"q": search} if search else {})}
         headers: dict = {}
         data = self.request("POST", f"/projects/{pid}/entries/spreadsheet", body, raw=True, response_headers=headers)
         filename = safe_filename(info["contentType"]["title"], fmt, "entries")
@@ -2126,7 +2207,16 @@ def main(argv: list[str] | None = None) -> int:
     cmd("restore", "save an earlier version's values as the entry's newest version", pid, (("entry",), {}), (("version",), {"type": int}))
     cmd("exports", "an entry's recent exports", pid, (("entry",), {}))
     cmd("download-export", "save a finished export's file", pid, (("export",), {"help": "export id"}), (("--out",), {"help": "file or folder"}))
-    cmd("workflow", "move an entry: in_review, approved or draft", pid, (("entry",), {}), (("to",), {"choices": ["in_review", "approved", "draft"]}), (("--comment",), {}))
+    cmd("workflow", "move an entry: in_review, approved, draft or one of the project's own stages", pid, (("entry",), {}),
+        (("to",), {"help": "the stage: in_review, approved, draft, or a stage's name (see stages)"}), (("--comment",), {}))
+    roles_arg = {"help": "roles (keys or names), comma-separated; owners always may"}
+    cmd("stages", "a project's workflow: every stage in order, and its own stages with who may move entries in and out", pid)
+    cmd("add-stage", "add a review stage between In review and Approved (owners)", pid, (("name",), {}),
+        (("--moved-in-by",), roles_arg), (("--moved-out-by",), roles_arg), (("--before",), {"help": "before this stage of its own (default: last)"}))
+    cmd("change-stage", "rename one of the project's own stages, change who may move entries in or out, or move it", pid,
+        (("stage",), {"help": "its name or key"}), (("--name",), {}), (("--moved-in-by",), roles_arg), (("--moved-out-by",), roles_arg),
+        (("--before",), {"help": "move it before this stage of its own"}), (("--last",), {"action": "store_true", "help": "move it last"}))
+    cmd("remove-stage", "remove one of the project's own stages (no entries may be in it)", pid, (("stage",), {"help": "its name or key"}))
     cmd("publish", "publish the saved entry", pid, (("entry",), {}), (("--env",), {"default": "production", "help": "comma-separated environment uids"}))
     cmd("unpublish", "take an entry off environments", pid, (("entry",), {}), (("--env",), {"default": "production"}))
     at = (("--at",), {"required": True, "help": "when: ISO 8601, e.g. 2026-12-24T09:00 (local time) or 2026-12-24T15:00Z"})
@@ -2137,8 +2227,9 @@ def main(argv: list[str] | None = None) -> int:
     cmd("bulk", "do one thing to many entries at once (at most 100); skipped ones say why", pid,
         (("action",), {"choices": list(BULK_ACTIONS)}),
         (("--ids",), {"help": "comma-separated entry ids"}), (("--content-type",), {"help": "or pick every entry of this content type..."}),
-        (("--stage",), {"choices": ["draft", "in_review", "approved"], "help": "...in this stage"}),
+        (("--stage",), {"help": "...in this stage (draft, in_review, approved, or a stage's name)"}),
         (("--mine",), {"action": "store_true", "help": "...that you created (in the Trash: that you deleted)"}),
+        (("--to",), {"help": "move: the stage to move them to (its name, or in_review, approved, draft)"}),
         (("--env",), {"default": "production", "help": "publish / unpublish: comma-separated environment uids"}),
         (("--at",), {"help": "publish / unpublish later: ISO 8601, e.g. 2026-12-24T09:00 (local time)"}))
     cmd("upload", "upload a file to the asset library", pid, (("file",), {}), (("--folder",), {"help": "into this folder (id or name)"}))
@@ -2194,7 +2285,7 @@ def main(argv: list[str] | None = None) -> int:
         (("content_type",), {}), (("--ids",), {"help": "only these entry ids, comma-separated (default: all of the content type)"}),
         (("--columns",), {"help": "column keys or labels from entry-columns, comma-separated (default: every field's)"}),
         (("--format",), {"choices": ["xlsx", "csv"], "default": "xlsx"}), (("--locale",), {}), (("--out",), {"help": "file or folder"}),
-        (("--stage",), {"choices": ["draft", "in_review", "approved"], "help": "without --ids: only entries at this stage"}),
+        (("--stage",), {"help": "without --ids: only entries at this stage (draft, in_review, approved, or a stage's name)"}),
         (("--mine",), {"action": "store_true", "help": "without --ids: only entries you created"}),
         (("--search",), {"help": "without --ids: only entries with this in their title or text fields"}))
     cmd("import-entries", "make (or, with --update, update) entries of one content type from an Excel (.xlsx) or CSV file in the export's columns", pid,
@@ -2364,6 +2455,11 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "content-type-history": result = g.content_type_versions(project(), args.uid)
             elif c == "delete-global-field": result = g.delete_global_field(project(), args.uid)
             elif c == "workflow": result = g.move_entry(project(), args.entry, args.to, args.comment)
+            elif c == "stages": result = g.workflow_stages(project())
+            elif c == "add-stage": result = g.add_stage(project(), args.name, split_list(args.moved_in_by), split_list(args.moved_out_by), args.before)
+            elif c == "change-stage":
+                result = g.change_stage(project(), args.stage, args.name, split_list(args.moved_in_by), split_list(args.moved_out_by), args.before, args.last)
+            elif c == "remove-stage": result = g.remove_stage(project(), args.stage)
             elif c == "publish": result = g.publish(project(), args.entry, args.env.split(","))
             elif c == "unpublish": result = g.unpublish(project(), args.entry, args.env.split(","))
             elif c in ("schedule-publish", "schedule-unpublish"):
@@ -2372,7 +2468,7 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "cancel-scheduled": result = g.cancel_scheduled(project(), args.scheduled)
             elif c == "bulk":
                 result = g.bulk(project(), args.action, args.ids.split(",") if args.ids else None, args.content_type, args.stage,
-                                args.mine, args.env.split(","), args.at)
+                                args.mine, args.env.split(","), args.at, args.to)
             elif c == "upload": result = g.upload_asset(project(), args.file, args.folder)
             elif c == "folders": result = g.folders(project())
             elif c == "create-folder": result = g.create_folder(project(), args.name)

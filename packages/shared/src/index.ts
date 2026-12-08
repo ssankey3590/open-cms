@@ -9,6 +9,7 @@ export * from './fieldMoves';
 export * from './formLayout';
 export * from './sections';
 export * from './workflow';
+export * from './workflowStages';
 export * from './trash';
 export * from './scheduling';
 export * from './bulk';

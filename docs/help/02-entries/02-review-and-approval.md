@@ -24,5 +24,8 @@ An entry **in review** can still be edited, by anyone who could edit it before, 
 review. Reviewers always approve what they saw: if the entry changed after they opened it, Approve
 asks them to reload and look at the latest version first.
 
+Projects can add review stages of their own between In review and Approved, each saying who may
+move entries in and out of it. See [Workflow stages](15-workflow-stages.md).
+
 Approval and publishing are separate: approval says an entry is ready, publishing decides where
 it's live. See [Publishing an entry](05-publishing.md).

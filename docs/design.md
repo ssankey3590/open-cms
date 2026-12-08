@@ -271,6 +271,41 @@ People discuss an entry in comment threads beside it (`services/comments.ts`, `r
   / `comment` / `edit-comment` / `delete-comment` / `resolve-comment` / `mentionable`, MCP
   `opencms_comments`.
 
+### Workflow stages
+
+The built-in workflow is Draft → In review → Approved (`TRANSITIONS` in
+`packages/shared/src/workflow.ts`). A project's owners (`roles.manage`) can add review stages of
+their own between In review and Approved (`project.workflowStages`, at most
+`MAX_WORKFLOW_STAGES`: `{ key: 'stage:<uid>', name, enter, leave }`), so an entry's
+`workflowStage` is a built-in stage or such a key (`WorkflowStage`, `isWorkflowStage`).
+
+- **Moves.** `workflowTransitions(stages)` builds them: without stages, `TRANSITIONS` unchanged.
+  With them, In review → the first stage ("Send to …") instead of Approve; each stage → the next
+  one; the last → Approved ("Approve"); any of them → Draft ("Return to draft"). Moving into a
+  stage needs a role in its `enter` list, moving out of it (on or back to draft) one in its
+  `leave` list, and from one stage to the next both. Owners always may; the role is the member's
+  project role (`stageRole`: none when its content type limit leaves the entry read only).
+  Forward moves need full validation, as approving does; editing an entry in a stage keeps it
+  there. `findTransition` / `allowedTransitions` take the stages and the role, and entry
+  responses carry `actions.transitions` (`requiresValid` too) and `stageName`, so clients never
+  work them out.
+- **Changing the stages.** `GET /projects/:id/workflow` (every member: `stages` with role names
+  and entry counts, `workflow` every stage in order, `version`, `canManage`) and `PUT … { stages,
+  version }` (the whole list; an existing stage keeps its key, so renaming or reordering keeps its
+  entries; `workflowStagesProblem` for names and roles; audited `workflow.changed`). A stage
+  can't be removed while live entries are in it (409 `stage_in_use`), and a stale `version` is a
+  409 `stale_workflow`. A move into a stage writes `project.lastStageMoveAt`, matching
+  `workflowVersion`, in its transaction, so it and a concurrent change of the stages conflict and
+  one of them loses: an entry never ends up in a removed stage. Deleting a custom role takes it
+  off every stage.
+- **Around it.** `notifyWorkflow` tells those who may move the entry on from the stage it went to
+  (`review_requested`, with the stage's name: "… sent “Kickoff” to Legal review"); bulk workflow
+  moves take any stage as `to` ("2 moved to Legal review", `bulkVerb`'s `stageName`); the entries
+  list filters by them; spreadsheets and the audit log name them (`stageLabel`, audit
+  `fromName` / `toName`). Client: the project's **Workflow** tab (`WorkflowTab.tsx`), the entries
+  list's **Move to a stage…**. `opencms.py stages` / `add-stage` / `change-stage` /
+  `remove-stage`, `workflow` and `bulk move --to` by stage name; MCP `opencms_workflow_stages`.
+
 ### Edit presence
 
 The entry editor shows who else has the entry open, and warns before you type over someone

@@ -1,6 +1,6 @@
 import { useState, type SubmitEvent } from 'react';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
-import { BULK_LIMIT, ENTRY_LIST_MAX, ENTRY_PAGE_SIZES, STAGE_LABELS, WORKFLOW_STAGES, type EntryPageSize, type Locale, type Permission, type WorkflowStage } from '@opencms/shared';
+import { BULK_LIMIT, ENTRY_LIST_MAX, ENTRY_PAGE_SIZES, type EntryPageSize, type Locale, type Permission, type WorkflowStage } from '@opencms/shared';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -19,11 +19,11 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { Card, CheckboxField, Dialog, ErrorText, Loading, Muted } from '../../components/ui';
 import { useAuth } from '../../contexts/AuthContext';
-import type { Entry, EntryList, ProjectAccess, SchemaSummary } from '../../types/api';
+import type { Entry, EntryList, ProjectAccess, SchemaSummary, WorkflowPage } from '../../types/api';
 import { api, errorMessage } from '../../utils/api';
 import { useApi } from '../../utils/useApi';
 import { useDebounced } from '../../utils/useDebounced';
-import { STAGE_COLOR } from '../entries/stages';
+import { stageColor } from '../entries/stages';
 import { BulkActionDialog, type BulkChoice } from './BulkActionDialog';
 import { ExportEntriesDialog, type EntryFilters, type ExportSelection } from './ExportEntriesDialog';
 import { ImportEntriesDialog } from './ImportEntriesDialog';
@@ -81,7 +81,13 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
   const [exporting, setExporting] = useState<ExportSelection | null>(null);
   const [bulkMenu, setBulkMenu] = useState<HTMLElement | null>(null);
   const [bulk, setBulk] = useState<BulkChoice | null>(null);
-  const bulkChoices = BULK_MENU.filter(m => m.needs.some(p => access.permissions.includes(p)));
+  const workflow = useApi<WorkflowPage>(`/projects/${projectId}/workflow`);
+  const ownStages = workflow.data?.stages ?? [];
+  const bulkChoices = [
+    ...BULK_MENU.filter(m => m.needs.some(p => access.permissions.includes(p))),
+    // Each stage says who may move entries in and out of it; the server checks every entry.
+    ...(ownStages.length && access.role ? [{ choice: 'move' as const, label: 'Move to a stage…' }] : []),
+  ];
   // Rows per page, kept with the account.
   const { user, savePreferences } = useAuth();
   const [pageSize, setPageSize] = useState<EntryPageSize>(user?.preferences.entryPageSize ?? 25);
@@ -126,7 +132,7 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
     return next;
   });
   const pickedTypes = [...new Map([...picked.values()].map(ct => [ct.uid, ct])).values()];
-  const filters: EntryFilters = { ...(stage && { stage }), ...(mine && { mine }), ...(q && { q }) };
+  const filters: EntryFilters = { ...(stage && { stage, stageName: workflow.data?.workflow.find(w => w.stage === stage)?.name }), ...(mine && { mine }), ...(q && { q }) };
 
   return (
     <Card
@@ -149,7 +155,7 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
         <TextField select label="Stage" value={stage} onChange={e => filter(setStage)(e.target.value as WorkflowStage | '')} sx={{ minWidth: 140 }}
           slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
           <MenuItem value="">All</MenuItem>
-          {WORKFLOW_STAGES.map(s => <MenuItem key={s} value={s}>{STAGE_LABELS[s]}</MenuItem>)}
+          {(workflow.data?.workflow ?? []).map(s => <MenuItem key={s.stage} value={s.stage}>{s.name}</MenuItem>)}
         </TextField>
         <TextField type="search" label="Search" placeholder="Titles and text fields" value={search} onChange={e => filter(setSearch)(e.target.value)} />
         <CheckboxField label="Only mine" checked={mine} onChange={e => filter(setMine)(e.target.checked)} />
@@ -209,6 +215,7 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
         <BulkActionDialog
           projectId={projectId}
           choice={bulk}
+          stages={workflow.data?.workflow ?? []}
           entryIds={[...picked.keys()]}
           onClose={() => setBulk(null)}
           onDone={() => { setPicked(new Map()); entries.reload(); }}
@@ -256,7 +263,7 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
                     )}
                   </TableCell>
                   <TableCell sx={{ color: 'text.secondary' }}>{e.contentType.title}</TableCell>
-                  <TableCell><Chip size="small" color={STAGE_COLOR[e.workflowStage]} label={STAGE_LABELS[e.workflowStage]} /></TableCell>
+                  <TableCell><Chip size="small" color={stageColor(e.workflowStage)} label={e.stageName} /></TableCell>
                   <TableCell sx={{ color: 'text.secondary' }}>{e.publishedIn.join(', ') || '—'}</TableCell>
                   <TableCell sx={{ color: 'text.secondary' }}>
                     {new Date(e.updatedAt).toLocaleString()}{e.updatedBy.name && ` by ${e.updatedBy.name}`}

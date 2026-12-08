@@ -2,23 +2,23 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode 
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   BLOCK_KEY,
-  STAGE_LABELS,
   TRASH_RETENTION_DAYS,
   buildEntryValidator,
   entryErrors,
-  findTransition,
   formSteps,
   initialBlock,
   initialValues,
   libraryField,
   pageTitle,
   sectionBlock,
+  stageLabel,
   type BlocksField,
   type EntryValues,
   type EntryView,
   type FieldDef,
   type OutputFormat,
   type ScheduleAction,
+  type CustomStage,
   type WorkflowStage,
 } from '@opencms/shared';
 import { AppShell } from '../../components/AppShell';
@@ -48,7 +48,7 @@ import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import { Card, Dialog, ErrorText, Loading, Muted, Tabs } from '../../components/ui';
 import { useAuth } from '../../contexts/AuthContext';
-import type { DocumentExport, Entry, EntryVersion, EntryVersionDetail, InvalidEntryDetails, Project, ScheduledAction, ScheduledList, TeamSection } from '../../types/api';
+import type { DocumentExport, Entry, EntryActions, EntryVersion, EntryVersionDetail, InvalidEntryDetails, Project, ScheduledAction, ScheduledList, TeamSection, WorkflowPage } from '../../types/api';
 import { ApiError, api, errorCode, errorMessage } from '../../utils/api';
 import { Autosaver, type SaveStatus } from '../../utils/autosaver';
 import { useApi } from '../../utils/useApi';
@@ -73,7 +73,7 @@ import { usePresence } from './usePresence';
 import { formatWhen, scheduledActionLabel } from '../../utils/scheduleTime';
 import { TranslationEditor } from './TranslationEditor';
 import { VersionChanges } from './VersionChanges';
-import { STAGE_COLOR } from './stages';
+import { stageColor } from './stages';
 
 const AUTOSAVE_DELAY_MS = 1200;
 const NAV_WIDTH = 240;   // the steps drawer's
@@ -141,7 +141,7 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
   const [showRequired, setShowRequired] = useState(false);
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
   const [actionError, setActionError] = useState('');
-  const [pendingTransition, setPendingTransition] = useState<{ to: WorkflowStage; label: string } | null>(null);
+  const [pendingTransition, setPendingTransition] = useState<EntryActions['transitions'][number] | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [searchParams] = useSearchParams();
   // The steps drawer: beside the content on wide screens, open at first; over it on narrow
@@ -282,9 +282,9 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
   }
 
   // Asks for a comment, unless the entry can't move yet because fields are missing.
-  function startTransition(t: { to: WorkflowStage; label: string }) {
+  function startTransition(t: EntryActions['transitions'][number]) {
     setActionError('');
-    if (findTransition(meta.workflowStage, t.to)?.requiresValid && firstStepWithErrors !== -1) {
+    if (t.requiresValid && firstStepWithErrors !== -1) {
       // The form says what's missing, and stops saying it once it's fixed.
       setShowRequired(true);
       goTo(firstStepWithErrors);
@@ -495,7 +495,7 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
                 )}
                 <Typography variant="h4" component="h1">{title}</Typography>
                 <Chip size="small" label={saved.contentType.title} />
-                <Chip size="small" color={STAGE_COLOR[meta.workflowStage]} label={STAGE_LABELS[meta.workflowStage]} />
+                <Chip size="small" color={stageColor(meta.workflowStage)} label={meta.stageName} />
               </Stack>
               <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
                 Created by {meta.createdBy.name ?? 'a former member'} · <SaveState status={translating ? translationStatus : status} onRetry={() => void saver().flush()} />
@@ -692,7 +692,7 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
             </Stack>
             <Box sx={{ p: 2, overflowY: 'auto' }}>
               <EntryHistory
-                key={meta.version} base={base} schema={schema} canRestore={canEdit}
+                key={meta.version} projectId={projectId} base={base} schema={schema} canRestore={canEdit}
                 onRestore={v => { restore(v); setShowHistory(false); }}
                 exports={<ExportList projectId={projectId} exports={exports} />}
               />
@@ -818,7 +818,7 @@ function SaveState({ status, onRetry }: { status: SaveStatus; onRetry: () => voi
 }
 
 function TransitionDialog({ transition, onCancel, onConfirm }: {
-  transition: { to: WorkflowStage; label: string } | null;
+  transition: EntryActions['transitions'][number] | null;
   onCancel: () => void;
   onConfirm: (comment: string) => void;
 }) {
@@ -848,12 +848,12 @@ function TransitionDialog({ transition, onCancel, onConfirm }: {
   );
 }
 
-function describeVersion(v: EntryVersion): string {
+function describeVersion(v: EntryVersion, stages: readonly CustomStage[]): string {
   switch (v.reason) {
     case 'created': return 'Created';
     case 'updated': return 'Edited';
     case 'restored': return `Restored version ${v.restoredFrom}`;
-    case 'workflow': return v.transition ? `${STAGE_LABELS[v.transition.from]} → ${STAGE_LABELS[v.transition.to]}` : 'Workflow';
+    case 'workflow': return v.transition ? `${stageLabel(v.transition.from, stages)} → ${stageLabel(v.transition.to, stages)}` : 'Workflow';
     case 'moved': return 'Fields moved in the content type';
     case 'restored_from_trash': return 'Restored from the Trash';
   }
@@ -861,7 +861,8 @@ function describeVersion(v: EntryVersion): string {
 
 // The history drawer's content: the entry's versions (to view and restore) and, under
 // them, its exports.
-function EntryHistory({ base, schema, canRestore, onRestore, exports }: {
+function EntryHistory({ projectId, base, schema, canRestore, onRestore, exports }: {
+  projectId: string;
   base: string;
   schema: FieldDef[];
   canRestore: boolean;
@@ -869,6 +870,7 @@ function EntryHistory({ base, schema, canRestore, onRestore, exports }: {
   exports: ReactNode;
 }) {
   const versions = useApi<EntryVersion[]>(`${base}/versions`);
+  const workflow = useApi<WorkflowPage>(`/projects/${projectId}/workflow`);
   const [viewing, setViewing] = useState<number | null>(null);
   const [versionTab, setVersionTab] = useState<'changes' | 'values'>('changes');
   const detail = useApi<EntryVersionDetail>(viewing === null ? null : `${base}/versions/${viewing}`);
@@ -888,7 +890,7 @@ function EntryHistory({ base, schema, canRestore, onRestore, exports }: {
           <ListItem key={v.version} divider disableGutters sx={{ alignItems: 'flex-start', justifyContent: 'space-between', gap: 2 }}>
             <Box>
               <Typography component="span" variant="body2" sx={{ fontWeight: 500 }}>Version {v.version}</Typography>{' '}
-              <Typography component="span" variant="body2" color="text.secondary">{describeVersion(v)} by {v.createdBy.name ?? 'a former member'}</Typography>
+              <Typography component="span" variant="body2" color="text.secondary">{describeVersion(v, workflow.data?.stages ?? [])} by {v.createdBy.name ?? 'a former member'}</Typography>
               {v.comment && <Typography variant="body2" color="text.secondary" sx={{ fontStyle: 'italic' }}>“{v.comment}”</Typography>}
             </Box>
             <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', flexShrink: 0 }}>

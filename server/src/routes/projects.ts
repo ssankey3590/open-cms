@@ -52,6 +52,7 @@ import environmentsRouter from './environments';
 import tokensRouter from './tokens';
 import webhooksRouter from './webhooks';
 import assetFoldersRouter from './assetFolders';
+import workflowStagesRouter from './workflowStages';
 import assetsRouter from './assets';
 import spreadsheetsRouter from './spreadsheets';
 import diagramsRouter from './diagrams';
@@ -419,6 +420,14 @@ project.delete('/roles/:role', requirePermission('roles.manage'), async (req: Re
       { returnDocument: 'after', session },
     );
     if (!updated) throw stalePermissions();
+    // Workflow stages it could move entries in or out of no longer list it.
+    if (p.workflowStages?.length) {
+      updated = await collections().projects.findOneAndUpdate(
+        { _id: p._id },
+        { $pull: { 'workflowStages.$[].enter': role.key, 'workflowStages.$[].leave': role.key } },
+        { returnDocument: 'after', session },
+      );
+    }
     await recordAudit({ projectId: p._id, actorId: req.user!.id, action: 'role.deleted', target: target('role', role.key), details: { name: role.name } }, session);
   });
   res.json(await rolesResponse(updated!));
@@ -503,6 +512,7 @@ project.post('/library', async (req: Request, res: Response) => {
 
 // ── Entries ──────────────────────────────────────────────────────────────────
 
+project.use('/workflow', workflowStagesRouter);   // the project's own workflow stages
 project.use('/entries', entriesRouter);
 project.use('/trash', trashRouter);   // entries in the Trash
 project.use('/scheduled', scheduledRouter);   // scheduled publishing

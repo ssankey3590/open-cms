@@ -2,8 +2,8 @@ import { useState } from 'react';
 import {
   ENTRY_SPREADSHEET_LIMITS,
   SPREADSHEET_TYPES,
-  STAGE_LABELS,
   nodeColumns,
+  stageLabel,
   type Locale,
   type SpreadsheetColumn,
   type SpreadsheetColumnNode,
@@ -37,7 +37,7 @@ interface ColumnsResponse {
 // "In review, mine, titles with “plan”"
 function filterText(f: EntryFilters): string {
   return [
-    f.stage && STAGE_LABELS[f.stage],
+    f.stage && (f.stageName ?? stageLabel(f.stage)),
     f.mine && 'only mine',
     f.q && `titles with “${f.q}”`,
   ].filter(Boolean).join(', ');
@@ -51,6 +51,7 @@ type ContentTypeRef = { uid: string; title: string };
 // The entries list's filters, for exporting every entry that matches them.
 export interface EntryFilters {
   stage?: WorkflowStage;
+  stageName?: string;   // a project's own stage's
   mine?: boolean;
   q?: string;
 }

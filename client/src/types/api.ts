@@ -2,7 +2,7 @@
 import type {
   AssetKind, NotificationType,
   DocumentTemplateDef, EntryValues, FieldDef, FormLayout, LayoutIssue, MemberRole, OrgRole, OutputFormat, Permission, SchemaChange, SchemaIssue, TemplateKind,
-  Locale, ScheduleAction, ScheduledStatus, SearchPart, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
+  CustomStage, Locale, ScheduleAction, ScheduledStatus, SearchPart, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
 export interface User {
@@ -207,7 +207,7 @@ export interface Person { id: string; name: string | null }
 export interface EntryActions {
   canEdit: boolean;
   canDelete: boolean;
-  transitions: { to: WorkflowStage; label: string }[];
+  transitions: { to: WorkflowStage; label: string; requiresValid: boolean }[];
   canExport: boolean;
   canPublish: boolean;
   canUnpublish: boolean;
@@ -222,6 +222,7 @@ export interface Entry {
   fields: EntryValues;
   version: number;
   workflowStage: WorkflowStage;
+  stageName: string;
   contentTypeVersion: number;
   hiddenFields: string[];
   referenced: Record<string, { title: string; contentTypeUid: string }>;   // entries its references link to, by id
@@ -248,6 +249,7 @@ export interface EntrySummary {
   title: string;
   contentType: { uid: string; title: string };
   workflowStage: WorkflowStage;
+  stageName: string;
   version: number;
   createdBy: Person;
   updatedBy: Person;
@@ -258,6 +260,16 @@ export interface EntrySummary {
 }
 
 export interface EntryList { items: EntrySummary[]; total: number }
+
+// GET /projects/:id/workflow: the project's own stages, and every stage in order.
+export interface WorkflowStageInfo extends CustomStage { enterNames: string[]; leaveNames: string[]; entries: number }
+export interface WorkflowPage {
+  version: number;
+  maxStages: number;
+  canManage: boolean;
+  stages: WorkflowStageInfo[];
+  workflow: { stage: WorkflowStage; name: string; entries: number }[];
+}
 
 // GET /projects/:id/trash
 export interface TrashItem {

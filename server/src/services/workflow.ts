@@ -2,12 +2,12 @@
 // from POST /entries/:id/workflow, or each one of a bulk action (services/bulk.ts), with the
 // same checks, history, audit and webhook either way.
 import type { ObjectId } from 'mongodb';
-import { findTransition, type WorkflowStage } from '@opencms/shared';
-import { withTransaction } from '../db/mongo';
+import { findTransition, stageLabel, type WorkflowStage } from '@opencms/shared';
+import { collections, withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import type { EntryDoc } from '../db/schema';
 import { HttpError, badRequest, forbidden } from '../http/errors';
-import { entryPermissions, type ProjectAccess } from './access';
+import { entryPermissions, stageRole, type ProjectAccess } from './access';
 import { recordAudit, target } from './audit';
 import { checkReferences, loadContentTypeContext, recordEntryVersion, staleEntry, validateFields } from './entries';
 import { Notifier, notifyWorkflow } from './notifications';
@@ -32,10 +32,11 @@ export interface MoveOptions {
 // entry as it is now.
 export async function moveEntry(entry: EntryDoc, access: ProjectAccess, userId: ObjectId, opts: MoveOptions): Promise<EntryDoc> {
   const repos = forProject(entry.projectId);
-  const transition = findTransition(entry.workflowStage, opts.to);
-  if (!transition) throw badRequest(`An entry can't move from ${entry.workflowStage} to ${opts.to}`, { code: 'invalid_move' });
-  if (!transition.allowed(entryPermissions(access, entry.contentTypeUid), entry.createdBy.equals(userId))) {
-    throw forbidden(REFUSALS[`${transition.from}→${transition.to}`]);
+  const label = (stage: WorkflowStage) => stageLabel(stage, access.stages);
+  const transition = findTransition(entry.workflowStage, opts.to, access.stages);
+  if (!transition) throw badRequest(`An entry can't move from ${label(entry.workflowStage)} to ${label(opts.to)}`, { code: 'invalid_move' });
+  if (!transition.allowed(entryPermissions(access, entry.contentTypeUid), entry.createdBy.equals(userId), stageRole(access, entry.contentTypeUid))) {
+    throw forbidden(REFUSALS[`${transition.from}→${transition.to}`] ?? `You can’t move this entry to ${label(opts.to)}`);
   }
   const version = opts.version ?? entry.version;
   if (entry.version !== version) throw staleEntry();
@@ -50,8 +51,18 @@ export async function moveEntry(entry: EntryDoc, access: ProjectAccess, userId: 
   const next: EntryDoc = { ...entry, workflowStage: opts.to, version: entry.version + 1, updatedBy: userId, updatedAt: new Date() };
   const comment = opts.comment || undefined;
   const change = { from: entry.workflowStage, to: opts.to };
+  const names = { fromName: label(change.from), toName: label(change.to) };
 
   await withTransaction(async session => {
+    // Into one of the project's own stages: as the stages were when this began. The write
+    // makes a concurrent change of the stages (which might remove this one) conflict.
+    if (opts.to.startsWith('stage:')) {
+      const fresh = await collections().projects.updateOne(
+        { _id: entry.projectId, workflowVersion: access.workflowVersion, 'workflowStages.key': opts.to },
+        { $set: { lastStageMoveAt: new Date() } }, { session },
+      );
+      if (fresh.matchedCount === 0) throw new HttpError(409, 'The workflow stages were changed meanwhile. Reload and try again.', { code: 'stale_workflow' });
+    }
     const result = await repos.entries.updateOne(
       { _id: entry._id, version },
       { $set: { workflowStage: next.workflowStage, updatedBy: userId, updatedAt: next.updatedAt }, $inc: { version: 1 } },
@@ -61,7 +72,7 @@ export async function moveEntry(entry: EntryDoc, access: ProjectAccess, userId: 
     await recordEntryVersion(repos, next, 'workflow', userId, session, { transition: change, ...(comment && { comment }) });
     await recordAudit({
       projectId: entry.projectId, actorId: userId, action: 'entry.workflow_changed', target: target('entry', entry._id),
-      details: { title: next.title, contentType: next.contentTypeUid, ...change, ...(comment && { comment }), ...(opts.bulk && { bulk: true }) },
+      details: { title: next.title, contentType: next.contentTypeUid, ...change, ...names, ...(comment && { comment }), ...(opts.bulk && { bulk: true }) },
     }, session);
   });
   await emitEvent(entry.projectId, 'entry.workflow_changed', {
@@ -69,7 +80,7 @@ export async function moveEntry(entry: EntryDoc, access: ProjectAccess, userId: 
     ...change,
   });
   const notifier = opts.notifier ?? new Notifier();
-  await notifyWorkflow(notifier, next, change.from, change.to, userId);
+  await notifyWorkflow(notifier, next, change.from, change.to, userId, access.stages);
   if (!opts.notifier) await notifier.flush();
   return next;
 }

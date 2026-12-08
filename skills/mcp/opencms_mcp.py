@@ -359,21 +359,38 @@ TOOLS: list[dict] = [
                      "fields": OBJ("translated values by field uid")}, "required": ["project", "entry_id", "locale", "fields"]}},
     {"name": "opencms_move_entry",
      "description": "Move an entry through review: to = in_review (submit; every required field must be filled in), approved (reviewers), "
-                    "or draft (return to draft, or reopen an approved entry). Optional comment, kept in the history and audit log.",
+                    "draft (return to draft, or reopen an approved entry), or one of the project's own stages by name (see "
+                    "opencms_workflow_stages; the entry's actions.transitions say where it can go next). Optional comment, kept in "
+                    "the history and audit log.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
-                     "to": S("the stage", enum=["in_review", "approved", "draft"]), "comment": S("optional")},
+                     "to": S("the stage: in_review, approved, draft, or a stage's name"), "comment": S("optional")},
                      "required": ["project", "entry_id", "to"]}},
+    {"name": "opencms_workflow_stages",
+     "description": "The project's workflow: workflow lists every stage in order (Draft, In review, the project's own review stages, "
+                    "Approved); stages its own, each with enter (roles that may move entries into it), leave (roles that may move "
+                    "them out: on to the next stage, or back to draft) and how many entries are in it. Owners always may. Owners "
+                    "change them: action add (name, moved_in_by, moved_out_by: role keys or names; before: another stage of its own), "
+                    "change (stage; any of name, moved_in_by, moved_out_by, before, last) or remove (stage; only with no entries in it). "
+                    "Move entries with opencms_move_entry or opencms_bulk (move).",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "add", "change", "remove"]),
+                     "stage": S("change / remove: the stage's name or key"), "name": S("add / change: its name"),
+                     "moved_in_by": {"type": "array", "items": {"type": "string"}, "description": "add / change: roles that may move entries into it"},
+                     "moved_out_by": {"type": "array", "items": {"type": "string"}, "description": "add / change: roles that may move entries out of it"},
+                     "before": S("add / change: put it before this stage of its own"), "last": {"type": "boolean", "description": "change: move it last"}},
+                     "required": ["project"]}},
     {"name": "opencms_bulk",
      "description": "Do one thing to many entries at once (at most 100), as the app's selection toolbar does: action publish or "
                     "unpublish (environments, default [production]; at: later, ISO 8601 as for opencms_scheduled), submit (for review), "
-                    "approve, return_to_draft, trash, or for entries in the Trash restore and delete_forever (can't be undone: only after "
+                    "approve, return_to_draft, move (to: a stage by name, e.g. one of the project's own), trash, or for entries in the Trash restore and delete_forever (can't be undone: only after "
                     "the user has confirmed). Pick the entries with entry_ids, or with content_type plus optional stage and mine (entries "
                     "you created; in the Trash, ones you deleted). Each entry is checked like doing it alone: the result's summary says "
                     "how many were done and skipped, and results say why each skipped one was.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT,
-                     "action": S("what to do", enum=["publish", "unpublish", "submit", "approve", "return_to_draft", "trash", "restore", "delete_forever"]),
+                     "action": S("what to do", enum=["publish", "unpublish", "submit", "approve", "return_to_draft", "move", "trash", "restore", "delete_forever"]),
+                     "to": S("move: the stage (in_review, approved, draft, or a stage's name)"),
                      "entry_ids": {"type": "array", "items": {"type": "string"}, "description": "the entries' ids"},
-                     "content_type": S("or: every entry of this content type (uid)"), "stage": S("with content_type", enum=["draft", "in_review", "approved"]),
+                     "content_type": S("or: every entry of this content type (uid)"), "stage": S("with content_type: draft, in_review, approved, or a stage's name"),
                      "mine": {"type": "boolean", "description": "with content_type: only yours"},
                      "environments": {"type": "array", "items": {"type": "string"}, "description": "publish / unpublish: environment uids"},
                      "at": S("publish / unpublish later, e.g. 2026-12-24T15:00Z")},
@@ -672,11 +689,21 @@ def call_tool(name: str, a: dict):
         return g.translate_entry(pid(), a["entry_id"], a["locale"], a["fields"])
     if name == "opencms_move_entry":
         return g.move_entry(pid(), a["entry_id"], a["to"], a.get("comment"))
+    if name == "opencms_workflow_stages":
+        p, action = pid(), a.get("action") or "list"
+        if action == "list": return g.workflow_stages(p)
+        if action == "add": return g.add_stage(p, a.get("name") or "", a.get("moved_in_by"), a.get("moved_out_by"), a.get("before"))
+        if not a.get("stage"):
+            raise OpenCMSError(400, f"Say which stage to {action}: stage = its name or key")
+        if action == "change":
+            return g.change_stage(p, a["stage"], a.get("name"), a.get("moved_in_by"), a.get("moved_out_by"), a.get("before"), bool(a.get("last")))
+        if action == "remove": return g.remove_stage(p, a["stage"])
+        raise OpenCMSError(400, f"Unknown action {action}")
     if name == "opencms_bulk":
         if not a.get("entry_ids") and not a.get("content_type"):
             raise OpenCMSError(400, "Give entry_ids, or content_type to pick the entries")
         return g.bulk(pid(), a["action"], a.get("entry_ids"), a.get("content_type"), a.get("stage"), bool(a.get("mine")),
-                      a.get("environments"), a.get("at"))
+                      a.get("environments"), a.get("at"), a.get("to"))
     if name == "opencms_publish_entry":
         envs = a.get("environments") or ["production"]
         return (g.unpublish if a.get("unpublish") else g.publish)(pid(), a["entry_id"], envs)

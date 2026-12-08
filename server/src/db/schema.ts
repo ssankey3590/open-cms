@@ -2,7 +2,7 @@
 // Zod at the route edge, so these types describe what is already in the database.
 import type { ObjectId } from 'mongodb';
 import type {
-  AssetKind, CustomRole, NotificationSettings, NotificationType, DocxTag, FieldDef, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, TeamRole, TemplateBlock,
+  AssetKind, CustomRole, CustomStage, NotificationSettings, NotificationType, DocxTag, FieldDef, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, TeamRole, TemplateBlock,
   TemplateTheme, Translations, UserPreferences, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
@@ -54,6 +54,12 @@ export interface ProjectDoc {
   membershipVersion: number;    // bumped by owner changes so concurrent ones conflict (see members.ts)
   locales?: Locale[];           // see services/locales.ts (projectLocales) for projects without
   defaultLocale?: string;       // fixed once set: entries' `fields` are in this locale
+  // Review stages of its own between In review and Approved, in order (shared/workflow.ts);
+  // absent: none. workflowVersion is bumped on every change of them (stale → 409), and moving
+  // an entry into one writes lastStageMoveAt in its transaction, so the two conflict.
+  workflowStages?: CustomStage[];
+  workflowVersion?: number;
+  lastStageMoveAt?: Date;
   createdBy: ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -533,6 +539,7 @@ export interface NotificationDoc {
   actorId?: ObjectId;            // who did it (none for a failed scheduled action)
   action?: 'publish' | 'unpublish';   // schedule_failed
   detail?: string;               // schedule_failed: why
+  stage?: string;                // review_requested: the name of the project's own stage it went to
   createdAt: Date;
   readAt?: Date;
 }

@@ -93,7 +93,7 @@ describe('bulk actions on entries', () => {
     await bulk(as.editor, { action: 'workflow', to: 'approved', entryIds: [a] }).expect(200);
     expect(await stageOf(a)).toBe('approved');
     const wrongStage = await bulk(as.editor, { action: 'workflow', to: 'approved', entryIds: [b] });
-    expect(wrongStage.body.results[0]).toMatchObject({ ok: false, error: { code: 'invalid_move', message: "An entry can't move from draft to approved" } });
+    expect(wrongStage.body.results[0]).toMatchObject({ ok: false, error: { code: 'invalid_move', message: "An entry can't move from Draft to Approved" } });
 
     await bulk(as.editor, { action: 'workflow', to: 'draft', entryIds: [a] }).expect(200);
     expect(await stageOf(a)).toBe('draft');

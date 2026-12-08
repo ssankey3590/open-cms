@@ -638,7 +638,7 @@ Feature: Claude's command line
       {
         "summary": "0 returned to draft, 2 skipped",
         "results": [
-          { "title": "Harbor opens", "ok": false, "error": { "code": "invalid_move", "message": "An entry can't move from draft to draft" } },
+          { "title": "Harbor opens", "ok": false, "error": { "code": "invalid_move", "message": "An entry can't move from Draft to Draft" } },
           { "title": "Old news", "ok": false, "error": { "code": "invalid_move" } }
         ]
       }
@@ -1139,6 +1139,56 @@ Feature: Claude's command line
     Then the command's output contains:
       """
       { "editing": 0, "people": [] }
+      """
+
+  Scenario: Adding review stages, moving entries through them and changing them
+    Given "Eddie Editor" is an editor of the project
+    And "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And "Olive Owner" has created a "Press release" entry titled "Old news"
+    And the entry "Harbor opens" has reached the "in review" stage
+    And the entry "Old news" has reached the "in review" stage
+    When Claude runs `opencms.py add-stage "Harbor Site" "Legal review" --moved-in-by editor,owner --moved-out-by admin`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      {
+        "workflow": [{ "name": "Draft" }, { "name": "In review" }, { "name": "Legal review" }, { "name": "Approved" }],
+        "stages": [{ "name": "Legal review", "enter": ["editor"], "leave": ["admin"], "entries": 0 }]
+      }
+      """
+    When Claude runs `opencms.py add-stage "Harbor Site" "Brand review" --moved-in-by admin --moved-out-by publisher --before "Legal review"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "stages": [{ "name": "Brand review" }, { "name": "Legal review" }] }
+      """
+    When Claude runs `opencms.py workflow "Harbor Site" {entry:Harbor opens} "Brand review"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "stageName": "Brand review", "actions": { "transitions": [{ "label": "Send to Legal review" }, { "to": "draft", "label": "Return to draft" }] } }
+      """
+    When Claude runs `opencms.py bulk "Harbor Site" move --to "Brand review" --content-type press_release --stage "In review"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "summary": "1 moved to Brand review" }
+      """
+    When Claude runs `opencms.py change-stage "Harbor Site" "Brand review" --name "Brand sign-off" --moved-out-by publisher,admin`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "stages": [{ "name": "Brand sign-off", "leave": ["publisher", "admin"], "entries": 2 }, { "name": "Legal review" }] }
+      """
+    And the entry "Old news" has the stage "Brand sign-off"
+    When Claude runs `opencms.py remove-stage "Harbor Site" "Brand sign-off"`
+    Then the command fails with status 409 and code "stage_in_use"
+    When Claude runs `opencms.py remove-stage "Harbor Site" "Legal review"`
+    Then the command succeeds
+    When Claude runs `opencms.py stages "Harbor Site"`
+    Then the command's output contains:
+      """
+      { "workflow": [{ "name": "Draft" }, { "name": "In review" }, { "name": "Brand sign-off" }, { "name": "Approved" }] }
       """
 
   Scenario: Seeing where you're signed in and signing out of other devices

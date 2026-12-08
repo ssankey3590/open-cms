@@ -11,13 +11,14 @@ import { OverviewTab } from './OverviewTab';
 import { MembersTab } from './MembersTab';
 import { RolesTab } from './RolesTab';
 import { AuditTab } from './AuditTab';
+import { WorkflowTab } from './WorkflowTab';
 import { SettingsTab } from './SettingsTab';
 import { ContentModelTab } from './ContentModelTab';
 import { EntriesTab } from './EntriesTab';
 import { DeliveryTab } from './DeliveryTab';
 import { AssetsTab } from './AssetsTab';
 
-type TabId = 'overview' | 'entries' | 'assets' | 'model' | 'delivery' | 'members' | 'roles' | 'audit' | 'settings';
+type TabId = 'overview' | 'entries' | 'assets' | 'model' | 'delivery' | 'members' | 'roles' | 'workflow' | 'audit' | 'settings';
 
 export function ProjectPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -47,6 +48,7 @@ export function ProjectPage() {
     ...(can('environments.manage') || can('tokens.manage') || can('webhooks.manage') ? [{ id: 'delivery' as const, label: 'Delivery' }] : []),
     { id: 'members', label: 'Members' },
     { id: 'roles', label: 'Roles & permissions' },
+    ...(can('entries.read') || can('roles.manage') ? [{ id: 'workflow' as const, label: 'Workflow' }] : []),
     ...(can('audit.read') ? [{ id: 'audit' as const, label: 'Audit log' }] : []),
     ...(can('settings.manage') ? [{ id: 'settings' as const, label: 'Settings' }] : []),
   ];
@@ -73,6 +75,7 @@ export function ProjectPage() {
       {tab === 'delivery' && <DeliveryTab projectId={p.id} access={a} />}
       {tab === 'members' && <MembersTab project={p} access={a} onAccessChanged={refreshAccess} />}
       {tab === 'roles' && <RolesTab projectId={p.id} canEdit={can('roles.manage')} onChanged={access.reload} />}
+      {tab === 'workflow' && <WorkflowTab projectId={p.id} />}
       {tab === 'audit' && <AuditTab projectId={p.id} />}
       {tab === 'settings' && <SettingsTab project={p} canDelete={can('project.delete')} onSaved={project.reload} />}
     </AppShell>

@@ -31,6 +31,7 @@ import { collections } from '../../server/src/db/mongo';
 import { readSpreadsheet } from '../../server/src/services/spreadsheets';
 import { Autosaver, type SaveStatus } from '../../client/src/utils/autosaver';
 import { beat } from './presence.steps';
+import { stageKey, stageOrder } from './workflow.steps';
 import { documentViewPage } from '../../client/src/utils/documentView';
 import { stepOfPath, stepPaths, type StepFields } from '../../client/src/utils/entrySteps';
 import { passTime } from '../support/clock';
@@ -232,14 +233,7 @@ Given('the {string} content type now requires a text field {string}', async func
 
 // ── Finding entries ─────────────────────────────────────────────────────────────────
 
-const STAGE: Record<string, string> = { draft: 'draft', 'in review': 'in_review', approved: 'approved' };
 const STAGE_NAME: Record<string, string> = { draft: 'Draft', in_review: 'In review', approved: 'Approved' };
-
-function stage(name: string): string {
-  const s = STAGE[name.trim().toLowerCase()];
-  if (!s) throw new Error(`Unknown workflow stage "${name}" (draft, in review or approved)`);
-  return s;
-}
 
 When('{string} lists the entries', async function (this: OpenCMSWorld, actor: string) {
   await this.send(actor, 'GET', this.projectPath('/entries'));
@@ -252,7 +246,7 @@ When('{string} lists the entries with the filters:', async function (this: OpenC
   for (const [key, value] of Object.entries(table.rowsHash())) {
     switch (key.trim().toLowerCase()) {
       case 'content type': query.set('contentType', value.split(',').map(t => toUid(t.trim())).join(',')); break;
-      case 'stage': query.set('stage', stage(value)); break;
+      case 'stage': query.set('stage', await stageKey(this, value)); break;
       case 'only mine': query.set('mine', yes(value) ? 'true' : 'false'); break;
       case 'search': query.set('q', value); break;
       case 'page size': query.set('limit', value); break;
@@ -329,8 +323,8 @@ Given('the project has {int} more {string} entries', async function (this: OpenC
 // Moved there by one of the project's owners. Stages: "draft", "in review", "approved".
 Given('the entry {string} has reached the {string} stage', async function (this: OpenCMSWorld, title: string, to: string) {
   const owner = await this.ownerOf();
-  const target = stage(to);
-  const order = ['draft', 'in_review', 'approved'];
+  const target = await stageKey(this, to);
+  const order = await stageOrder(this);
   const { workflowStage } = await entryNow(this, title);
   for (const next of order.slice(order.indexOf(workflowStage) + 1, order.indexOf(target) + 1)) {
     await this.must(owner, 'POST', entryPath(this, title, '/workflow'), { to: next, version: (await entryNow(this, title)).version });
@@ -340,15 +334,15 @@ Given('the entry {string} has reached the {string} stage', async function (this:
 
 When('{string} moves the entry {string} to {string} with the comment {string}', async function (this: OpenCMSWorld, actor: string, title: string, to: string, comment: string) {
   const { version } = await entryNow(this, title);
-  await this.send(actor, 'POST', entryPath(this, title, '/workflow'), { to: stage(to), version, comment });
+  await this.send(actor, 'POST', entryPath(this, title, '/workflow'), { to: await stageKey(this, to), version, comment });
 });
 
 When('{string} moves version {int} of the entry {string} to {string}', async function (this: OpenCMSWorld, actor: string, version: number, title: string, to: string) {
-  await this.send(actor, 'POST', entryPath(this, title, '/workflow'), { to: stage(to), version });
+  await this.send(actor, 'POST', entryPath(this, title, '/workflow'), { to: await stageKey(this, to), version });
 });
 
 Then('the entry {string} has the stage {string}', async function (this: OpenCMSWorld, title: string, expected: string) {
-  assert.equal((await entryNow(this, title)).workflowStage, stage(expected));
+  assert.equal((await entryNow(this, title)).workflowStage, await stageKey(this, expected));
 });
 
 // "allowed" (it succeeds) or "refused" (403: their role doesn't allow it).
@@ -383,7 +377,7 @@ Then('the audit log records these stage changes of the entry {string}:', async f
   const columns = table.raw()[0] ?? [];
   const actual = records.map(r => {
     const all: Record<string, string> = {
-      from: STAGE_NAME[String(r.details.from)] ?? '', to: STAGE_NAME[String(r.details.to)] ?? '',
+      from: String(r.details.fromName ?? STAGE_NAME[String(r.details.from)] ?? ''), to: String(r.details.toName ?? STAGE_NAME[String(r.details.to)] ?? ''),
       by: r.actor?.name ?? '', comment: String(r.details.comment ?? ''), 'by editing': r.details.byEdit ? 'yes' : 'no',
     };
     return Object.fromEntries(columns.map(c => [c, all[c]]));
@@ -1039,10 +1033,10 @@ Then('going to {string} jumps to {string}', function (this: OpenCMSWorld, name: 
 interface BulkResult { id: string; title: string; ok: boolean; error?: { code: string; message: string } }
 
 // The entries are named by title, separated by commas: "Alpha, Beta".
-async function bulkAction(world: OpenCMSWorld, actor: string, titles: string, body: { action: BulkAction; environments?: string[]; at?: string; to?: string }) {
+async function bulkAction(world: OpenCMSWorld, actor: string, titles: string, body: { action: BulkAction; environments?: string[]; at?: string; to?: string }, stageName?: string) {
   const entryIds = titles.split(',').map(t => world.entryId(t.trim()));
   await world.send(actor, 'POST', world.projectPath('/entries/bulk'), { ...body, entryIds });
-  world.vars.set('bulk verb', bulkVerb(body.action, { to: body.to as WorkflowStage | undefined, scheduled: !!body.at }));
+  world.vars.set('bulk verb', bulkVerb(body.action, { to: body.to as WorkflowStage | undefined, scheduled: !!body.at, stageName }));
 }
 
 const environmentList = (s: string) => s.split(',').map(e => e.trim());
@@ -1066,6 +1060,11 @@ When('{string} selects the entries {string} and submits them for review', async 
 
 When('{string} selects the entries {string} and approves them', async function (this: OpenCMSWorld, actor: string, titles: string) {
   await bulkAction(this, actor, titles, { action: 'workflow', to: 'approved' });
+});
+
+// A stage by name: "Legal review" (or "approved", "in review"…).
+When('{string} selects the entries {string} and moves them to {string}', async function (this: OpenCMSWorld, actor: string, titles: string, stage: string) {
+  await bulkAction(this, actor, titles, { action: 'workflow', to: await stageKey(this, stage) }, stage);
 });
 
 When('{string} selects the entries {string} and returns them to draft', async function (this: OpenCMSWorld, actor: string, titles: string) {

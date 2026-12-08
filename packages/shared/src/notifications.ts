@@ -50,6 +50,7 @@ export interface NotificationTextInput {
   actor: string | null;     // who did it; null when nobody did (or they're gone)
   action?: 'publish' | 'unpublish' | undefined;   // schedule_failed
   detail?: string | undefined;                    // schedule_failed: why
+  stage?: string | undefined;                     // review_requested: a project's own stage it was sent to
 }
 
 export function notificationText(n: NotificationTextInput): string {
@@ -57,6 +58,7 @@ export function notificationText(n: NotificationTextInput): string {
   const one = n.count <= 1;
   switch (n.type) {
     case 'review_requested':
+      if (n.stage) return one ? `${who} sent “${n.title}” to ${n.stage}` : `${who} sent ${n.count} entries to ${n.stage}`;
       return one ? `${who} submitted “${n.title}” for review` : `${who} submitted ${n.count} entries for review`;
     case 'approved':
       return one ? `${who} approved “${n.title}”` : `${who} approved ${n.count} of your entries`;
