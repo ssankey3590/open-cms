@@ -427,6 +427,22 @@ HTML). Images can be resized and converted through URL parameters, with a cache 
 Websites get signed public URLs that carry the asset's version, so replacing a file changes its
 URL. An asset used by published content can't be deleted.
 
+### Folders
+
+Files can be sorted into folders (`asset_folders`, project-scoped, one level deep; a file's
+`folderId` is a folder or null, "No folder"). Names are checked by `folderNameProblem` and unique
+per project through `nameKey` (`folderNameKey`: trimmed, NFC, lower-cased) and a unique index, so a
+race between two creates is a 409 too (`folder_exists`); at most `ASSET_FOLDER_LIMITS.maxFolders`
+(200). `GET /asset-folders` lists them by name with each one's file count and `unfiled`; `POST`,
+`PATCH` (rename) and `DELETE` need `assets.upload`, like `POST /assets/move { assetIds (≤ 100),
+folderId | null }` and uploading into a folder (`POST /assets?folder=`). `GET /assets?folder=<id>|none`
+filters the list. Only an empty folder can be deleted (409 `folder_not_empty` with the count), so
+deleting a folder never loses a file: uploads and moves into a folder bump its `version` inside
+their transaction (`claimFolder`), which makes a concurrent delete write-conflict and retry rather
+than leave files in a folder that's gone. Moving a file changes nothing a website sees: its URLs
+don't carry the folder. Audited: `asset_folder.created` / `renamed` / `deleted`, and
+`asset.moved` per file with the folder names `from` / `to`.
+
 ---
 
 ## 8. Headless delivery

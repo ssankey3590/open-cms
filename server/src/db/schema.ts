@@ -346,8 +346,24 @@ export interface AssetDoc {
   height?: number;
   version: number;              // bumped when the file is replaced; part of its URLs
   variants: string[];           // transforms cached for this version
+  folderId?: ObjectId | null;   // its asset folder; none (or null) = "No folder"
   createdBy: ObjectId;
   updatedBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// Project-scoped. A folder in the asset library (one level, shared/assetFolders.ts).
+// nameKey (folderNameKey) is unique per project; version is bumped by every change that
+// depends on the folder existing (uploads into it, moves into it), so deleting it
+// write-conflicts with them instead of leaving files in a deleted folder.
+export interface AssetFolderDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  name: string;
+  nameKey: string;
+  version: number;
+  createdBy: ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }

@@ -1143,13 +1143,52 @@ class OpenCMS:
 
     # ── Assets ────────────────────────────────────────────────────────────────
 
-    def upload_asset(self, pid: str, file: str | Path) -> dict:
-        return self.upload(f"/projects/{pid}/assets", file)
+    def upload_asset(self, pid: str, file: str | Path, folder: str | None = None) -> dict:
+        """Uploads a file to the asset library, into a folder (id or name) or none."""
+        return self.upload(f"/projects/{pid}/assets", file, query={"folder": self.find_folder(pid, folder) if folder else None})
 
-    def assets(self, pid: str, q: str | None = None, kind: str | None = None, limit: int = 48, offset: int = 0) -> dict:
-        """{items: [{id, filename, title, alt, contentType, kind, size, width?, height?, version, publicUrl, ...}], total}, newest
-        first; q searches titles and file names, kind is image or document."""
-        return self.get(f"/projects/{pid}/assets", q=q, kind=kind, limit=limit, offset=offset)
+    def assets(self, pid: str, q: str | None = None, kind: str | None = None, limit: int = 48, offset: int = 0,
+               folder: str | None = None) -> dict:
+        """{items: [{id, filename, title, alt, contentType, kind, size, width?, height?, version, folderId, publicUrl, ...}], total},
+        newest first; q searches titles and file names, kind is image or document, folder a folder (id or name) or "none"
+        (files in no folder)."""
+        f = None if not folder else "none" if folder == "none" else self.find_folder(pid, folder)
+        return self.get(f"/projects/{pid}/assets", q=q, kind=kind, limit=limit, offset=offset, folder=f)
+
+    # ── Asset folders (one level; names unique whatever their case) ───────────
+
+    def folders(self, pid: str) -> dict:
+        """{items: [{id, name, assets (how many files it holds)}], total, unfiled (files in no folder)}, by name."""
+        return self.get(f"/projects/{pid}/asset-folders")
+
+    def find_folder(self, pid: str, ref: str) -> str:
+        """A folder id by id, or by its name (whatever its case)."""
+        if re.fullmatch(r"[0-9a-f]{24}", ref):
+            return ref
+        found = [f for f in self.folders(pid)["items"] if f["name"].casefold() == ref.strip().casefold()]
+        if not found:
+            raise OpenCMSError(404, f'No folder "{ref}" in this project')
+        return found[0]["id"]
+
+    def create_folder(self, pid: str, name: str) -> dict:
+        """A new, empty folder (assets.upload). 409 folder_exists when the name is taken."""
+        return self.post(f"/projects/{pid}/asset-folders", {"name": name})
+
+    def rename_folder(self, pid: str, ref: str, name: str) -> dict:
+        """Renames a folder; its files stay in it."""
+        return self.patch(f"/projects/{pid}/asset-folders/{self.find_folder(pid, ref)}", {"name": name})
+
+    def delete_folder(self, pid: str, ref: str) -> dict:
+        """Deletes an empty folder (409 folder_not_empty while it holds files: move them first)."""
+        fid = self.find_folder(pid, ref)
+        self.delete(f"/projects/{pid}/asset-folders/{fid}")
+        return {"deleted": fid}
+
+    def move_assets(self, pid: str, refs: list[str], folder: str | None) -> dict:
+        """Moves files (ids, titles or file names; at most 100) into a folder (id or name), or out of any folder when folder
+        is None. Returns {moved}: files already there don't count."""
+        ids = [self.find_asset(pid, r) for r in refs]
+        return self.post(f"/projects/{pid}/assets/move", {"assetIds": ids, "folderId": self.find_folder(pid, folder) if folder else None})
 
     def find_asset(self, pid: str, ref: str) -> str:
         """An asset id by id, or by its exact title or file name."""
@@ -2039,9 +2078,16 @@ def main(argv: list[str] | None = None) -> int:
         (("--mine",), {"action": "store_true", "help": "...that you created (in the Trash: that you deleted)"}),
         (("--env",), {"default": "production", "help": "publish / unpublish: comma-separated environment uids"}),
         (("--at",), {"help": "publish / unpublish later: ISO 8601, e.g. 2026-12-24T09:00 (local time)"}))
-    cmd("upload", "upload a file to the asset library", pid, (("file",), {}))
+    cmd("upload", "upload a file to the asset library", pid, (("file",), {}), (("--folder",), {"help": "into this folder (id or name)"}))
     cmd("assets", "a project's files, newest first", pid, (("--search",), {}), (("--kind",), {"choices": ["image", "document"]}),
+        (("--folder",), {"help": "only this folder's files (id or name), or none: files in no folder"}),
         (("--limit",), {"type": int, "default": 48}))
+    cmd("folders", "a project's asset folders, with how many files each holds", pid)
+    cmd("create-folder", "make an asset folder", pid, (("name",), {}))
+    cmd("rename-folder", "rename an asset folder (its files stay in it)", pid, (("folder",), {"help": "id or name"}), (("name",), {}))
+    cmd("delete-folder", "delete an empty asset folder", pid, (("folder",), {"help": "id or name"}))
+    cmd("move-assets", "move files into a folder, or out of their folder", pid, (("assets",), {"nargs": "+", "help": "ids, titles or file names"}),
+        (("--folder",), {"help": "id or name"}), (("--no-folder",), {"action": "store_true", "help": "out of any folder"}))
     cmd("asset", "one file, with the entries using it", pid, (("asset",), {"help": "id, title or file name"}))
     cmd("update-asset", "change a file's title or alt text", pid, (("asset",), {}), (("--title",), {}), (("--alt",), {}))
     cmd("replace-asset", "replace a file (entries using it get the new one)", pid, (("asset",), {}), (("file",), {}))
@@ -2252,14 +2298,22 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "bulk":
                 result = g.bulk(project(), args.action, args.ids.split(",") if args.ids else None, args.content_type, args.stage,
                                 args.mine, args.env.split(","), args.at)
-            elif c == "upload": result = g.upload_asset(project(), args.file)
+            elif c == "upload": result = g.upload_asset(project(), args.file, args.folder)
+            elif c == "folders": result = g.folders(project())
+            elif c == "create-folder": result = g.create_folder(project(), args.name)
+            elif c == "rename-folder": result = g.rename_folder(project(), args.folder, args.name)
+            elif c == "delete-folder": result = g.delete_folder(project(), args.folder)
+            elif c == "move-assets":
+                if bool(args.folder) == bool(args.no_folder):
+                    raise OpenCMSError(400, "Give --folder <folder> or --no-folder")
+                result = g.move_assets(project(), args.assets, args.folder)
             elif c == "templates": result = g.templates(project(), args.content_type)
             elif c == "template": result = g.template(project(), args.template)
             elif c == "update-template": result = g.update_template(project(), args.template, read_json(args.changes))
             elif c == "delete-template": result = g.delete_template(project(), args.template)
             elif c == "download-word-template": result = g.download_word_template(project(), args.template, args.out)
             elif c == "replace-word-template": result = g.replace_word_template(project(), args.template, args.file)
-            elif c == "assets": result = g.assets(project(), args.search, args.kind, args.limit)
+            elif c == "assets": result = g.assets(project(), args.search, args.kind, args.limit, folder=args.folder)
             elif c == "asset": result = g.asset(project(), args.asset)
             elif c == "update-asset": result = g.update_asset(project(), args.asset, args.title, args.alt)
             elif c == "replace-asset": result = g.replace_asset(project(), args.asset, args.file)

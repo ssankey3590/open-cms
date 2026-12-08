@@ -219,3 +219,81 @@ When('{string} deletes the file {string}', async function (this: OpenCMSWorld, a
 Given('{string} has deleted the file {string}', async function (this: OpenCMSWorld, actor: string, name: string) {
   await this.must(actor, 'DELETE', this.projectPath(`/assets/${assetId(this, name)}`));
 });
+
+// ── Folders ─────────────────────────────────────────────────────────────────────────
+// A folder made in a scenario is remembered by name: {var:folder Logos} is its id.
+
+function folderId(world: OpenCMSWorld, name: string): string {
+  const id = world.vars.get(`folder ${name}`);
+  if (typeof id !== 'string') throw new Error(`No folder "${name}" has been made in this scenario`);
+  return id;
+}
+
+async function makeFolder(world: OpenCMSWorld, actor: string, name: string, must = false) {
+  const res = must
+    ? await world.must(actor, 'POST', world.projectPath('/asset-folders'), { name })
+    : await world.sendInProject(actor, 'POST', '/asset-folders', { name });
+  if (res.status === 201) world.vars.set(`folder ${res.body.name}`, res.body.id);
+  return res;
+}
+
+When('{string} makes the folder {string}', async function (this: OpenCMSWorld, actor: string, name: string) {
+  await makeFolder(this, actor, name);
+});
+
+Given('{string} has made the folder {string}', async function (this: OpenCMSWorld, actor: string, name: string) {
+  await makeFolder(this, actor, name, true);
+});
+
+async function uploadInto(world: OpenCMSWorld, actor: string, name: string, folder: string, must: boolean) {
+  const { data, type } = await fileFor(name);
+  const opts = { headers: { 'Content-Type': type, 'X-Filename': encodeURIComponent(name) }, raw: data };
+  const path = world.projectPath(`/assets?folder=${folderId(world, folder)}`);
+  const res = must ? await world.must(actor, 'POST', path, undefined, opts) : await world.send(actor, 'POST', path, undefined, opts);
+  if (res.status === 201) remember(world, name, res.body);
+}
+
+When('{string} uploads {string} into the folder {string}', async function (this: OpenCMSWorld, actor: string, name: string, folder: string) {
+  await uploadInto(this, actor, name, folder, false);
+});
+
+Given('{string} has uploaded {string} into the folder {string}', async function (this: OpenCMSWorld, actor: string, name: string, folder: string) {
+  await uploadInto(this, actor, name, folder, true);
+});
+
+When('{string} lists the folders', async function (this: OpenCMSWorld, actor: string) {
+  await this.sendInProject(actor, 'GET', '/asset-folders');
+});
+
+// | name | files |   by name
+Then('the folders listed are:', function (this: OpenCMSWorld, table: DataTable) {
+  const items = this.lastResponse().body?.items as { name: string; assets: number }[];
+  assert.deepStrictEqual(items.map(f => ({ name: f.name, files: String(f.assets) })), table.hashes());
+});
+
+When('{string} shows the files in the folder {string}', async function (this: OpenCMSWorld, actor: string, folder: string) {
+  await this.sendInProject(actor, 'GET', `/assets?folder=${folderId(this, folder)}`);
+});
+
+When('{string} shows the files in no folder', async function (this: OpenCMSWorld, actor: string) {
+  await this.sendInProject(actor, 'GET', '/assets?folder=none');
+});
+
+const fileList = (world: OpenCMSWorld, names: string) => names.split(',').map(n => assetId(world, n.trim()));
+
+When('{string} moves the files {string} to the folder {string}', async function (this: OpenCMSWorld, actor: string, names: string, folder: string) {
+  await this.sendInProject(actor, 'POST', '/assets/move', { assetIds: fileList(this, names), folderId: folderId(this, folder) });
+});
+
+When('{string} moves the files {string} out of their folder', async function (this: OpenCMSWorld, actor: string, names: string) {
+  await this.sendInProject(actor, 'POST', '/assets/move', { assetIds: fileList(this, names), folderId: null });
+});
+
+When('{string} renames the folder {string} to {string}', async function (this: OpenCMSWorld, actor: string, name: string, to: string) {
+  const res = await this.sendInProject(actor, 'PATCH', `/asset-folders/${folderId(this, name)}`, { name: to });
+  if (res.status === 200) this.vars.set(`folder ${to}`, res.body.id);
+});
+
+When('{string} deletes the folder {string}', async function (this: OpenCMSWorld, actor: string, name: string) {
+  await this.sendInProject(actor, 'DELETE', `/asset-folders/${folderId(this, name)}`);
+});

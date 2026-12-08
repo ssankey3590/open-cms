@@ -55,7 +55,8 @@ and a range of cells, replacing a table or adding rows to it.
 
 Claude can find the project's [files](../04-assets/01-uploading-and-managing.md), give them titles
 and alt text, replace them, save them on your computer (images resized or converted if you ask)
-and, once you confirm, delete them. It can read and change [document
+and, once you confirm, delete them. It can sort them into [folders](../04-assets/02-folders.md):
+make, rename and delete folders, upload into one and move files between them. It can read and change [document
 templates](../03-documents/02-templates/01-designing-a-template.md), save a Word or
 [Markdown template](../03-documents/02-templates/04-markdown-templates.md)'s file on your computer,
 upload a new version of it, make a Markdown template from the starter file, and delete templates

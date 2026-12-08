@@ -72,6 +72,10 @@ function describe(e: AuditEntry): string {
     case 'asset.uploaded': return `uploaded "${d.filename}"`;
     case 'asset.replaced': return `replaced a file with "${d.filename}"`;
     case 'asset.deleted': return `deleted "${d.filename}"`;
+    case 'asset.moved': return d.to ? `moved "${d.filename}" to the folder "${d.to}"` : `took "${d.filename}" out of the folder "${d.from}"`;
+    case 'asset_folder.created': return `made the folder "${d.name}"`;
+    case 'asset_folder.renamed': return `renamed the folder "${d.from}" to "${d.to}"`;
+    case 'asset_folder.deleted': return `deleted the folder "${d.name}"`;
     default: return e.action;
   }
 }

@@ -92,6 +92,9 @@ A stale `version`: 409 `stale_version` (entries, content types, global fields, t
 | `GET P/assets?kind=&q=` · `GET P/assets/:id` · `PATCH {title?, alt?}` · `DELETE` | assets |
 | `POST P/assets` (raw file body; `Content-Type`, `X-Filename`) · `PUT P/assets/:id/file` | upload / replace |
 | `GET P/assets/:id/file` | the file |
+| `GET P/assets?folder=<id>\|none` · `POST P/assets?folder=<id>` | a folder's files / upload into a folder |
+| `POST P/assets/move {assetIds (≤ 100), folderId \| null}` | move files into a folder, or out of their folder → `{moved}` |
+| `GET P/asset-folders` → `{items: [{id, name, assets}], total, unfiled}` · `POST {name}` · `PATCH P/asset-folders/:id {name}` · `DELETE` | asset folders (409 `folder_exists`, `folder_not_empty`) |
 | `POST P/spreadsheets/read` (raw .xlsx / .csv / .tsv body; `X-Filename`) | `{sheets: [{name, rows, hidden?, truncated?}]}`: cells as text, for table fields; nothing is stored (400 `invalid_spreadsheet`) |
 | `POST P/spreadsheets/write?format=xlsx\|csv&name=…` (a table `{header, rows}` as a `text/plain` JSON body) | the file, as the app's "Export spreadsheet…" makes it (`name`: the sheet and file name); needs `entries.read`; nothing is stored |
 | `POST P/diagrams` (raw draw.io XML body) | `{id, width, height, url}`: the diagram drawn as documents print it (`url` is a public PNG); 400 if draw.io can't draw it, 503 if draw.io isn't installed |

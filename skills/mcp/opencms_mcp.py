@@ -188,8 +188,8 @@ TOOLS: list[dict] = [
     {"name": "opencms_update_entry", "description": "Save field values on an entry (merged into the current values unless replace is true).",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"), "fields": OBJ("field values"), "replace": {"type": "boolean"}},
                      "required": ["project", "entry_id", "fields"]}},
-    {"name": "opencms_upload_file", "description": "Upload a file on this machine to the project's assets; returns the asset id for file/image fields.",
-     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "path": S("file path")}, "required": ["project", "path"]}},
+    {"name": "opencms_upload_file", "description": "Upload a file on this machine to the project's assets (optionally into a folder: id or name); returns the asset id for file/image fields.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "path": S("file path"), "folder": S("asset folder (id or name)")}, "required": ["project", "path"]}},
     {"name": "opencms_create_template",
      "description": "Create a block document template for a content type; definition = {layout, theme, page} (see the 'templates' reference), or omit it to start from the default.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "name": S("template name"), "definition": OBJ("{layout, theme, page}")},
@@ -434,14 +434,26 @@ TOOLS: list[dict] = [
                     "entries using it, or change one: action update (title, alt: the description read out for an image), replace "
                     "(path: a new file of the same kind; entries using it get it), download (out_dir; images optionally resized with "
                     "width / height or converted with format) or delete (only once the user has confirmed; refused while published "
-                    "content uses it). To add a file, use opencms_upload_file.",
+                    "content uses it), or move (assets: a list of files, or asset: one; folder: id or name, or omit it to take them "
+                    "out of their folder). list takes folder too (a folder, or \"none\" for files in no folder). To add a file, use "
+                    "opencms_upload_file; folders themselves are opencms_asset_folders.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT,
-                     "action": S("default: list, or get when asset is given", enum=["list", "get", "update", "replace", "download", "delete"]),
-                     "asset": S("id, title or file name"), "search": S("list: words in titles or file names"),
+                     "action": S("default: list, or get when asset is given", enum=["list", "get", "update", "replace", "download", "delete", "move"]),
+                     "asset": S("id, title or file name"), "assets": {"type": "array", "items": {"type": "string"}, "description": "move: files (ids, titles or file names)"},
+                     "folder": S("list: only this folder (id or name, or none); move: into this folder"),
+                     "search": S("list: words in titles or file names"),
                      "kind": S("list", enum=["image", "document"]), "title": S("update"), "alt": S("update"),
                      "path": S("replace: the new file"), "out_dir": S("download: where to save it"),
                      "width": {"type": "integer"}, "height": {"type": "integer"},
                      "format": S("download: convert an image", enum=["jpeg", "png", "webp", "avif"])},
+                     "required": ["project"]}},
+    {"name": "opencms_asset_folders",
+     "description": "The project's asset folders (one level), by name, each with how many files it holds (assets), plus unfiled (files "
+                    "in no folder). action create (name), rename (folder: id or name; name) or delete (folder; only an empty one: move "
+                    "its files first with opencms_assets action move).",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "create", "rename", "delete"]),
+                     "folder": S("rename / delete: id or name"), "name": S("create / rename: the folder's name")},
                      "required": ["project"]}},
     {"name": "opencms_template",
      "description": "One document template (id or name): a block template's layout, theme and page (see the 'templates' reference), "
@@ -698,7 +710,12 @@ def call_tool(name: str, a: dict):
     if name == "opencms_assets":
         p, ref = pid(), a.get("asset")
         action = a.get("action") or ("get" if ref else "list")
-        if action == "list": return g.assets(p, a.get("search"), a.get("kind"))
+        if action == "list": return g.assets(p, a.get("search"), a.get("kind"), folder=a.get("folder"))
+        if action == "move":
+            refs = a.get("assets") or ([ref] if ref else [])
+            if not refs:
+                raise OpenCMSError(400, "Say which files: assets = their ids, titles or file names")
+            return g.move_assets(p, refs, a.get("folder"))
         if not ref:
             raise OpenCMSError(400, "Say which file: asset = its id, title or file name")
         if action == "get": return g.asset(p, ref)
@@ -708,6 +725,15 @@ def call_tool(name: str, a: dict):
         if action == "download":
             saved = g.download_asset(p, ref, local_path(a["out_dir"]) if a.get("out_dir") else None, a.get("width"), a.get("height"), a.get("format"))
             return {**saved, "path": shown_path(Path(saved["path"]))}
+        raise OpenCMSError(400, f"Unknown action {action}")
+    if name == "opencms_asset_folders":
+        p, action = pid(), a.get("action") or "list"
+        if action == "list": return g.folders(p)
+        if action == "create": return g.create_folder(p, a.get("name") or "")
+        if not a.get("folder"):
+            raise OpenCMSError(400, f"Say which folder to {action}: folder = its id or name")
+        if action == "rename": return g.rename_folder(p, a["folder"], a.get("name") or "")
+        if action == "delete": return g.delete_folder(p, a["folder"])
         raise OpenCMSError(400, f"Unknown action {action}")
     if name == "opencms_template":
         p, ref, action = pid(), a["template"], a.get("action") or "get"
@@ -817,7 +843,7 @@ def call_tool(name: str, a: dict):
     if name == "opencms_update_entry":
         return g.update_entry(pid(), a["entry_id"], a["fields"], merge=not a.get("replace"))
     if name == "opencms_upload_file":
-        return g.upload_asset(pid(), local_path(a["path"]))
+        return g.upload_asset(pid(), local_path(a["path"]), a.get("folder"))
     if name == "opencms_create_template":
         return g.create_template(pid(), a["content_type"], a["name"], a.get("definition"))
     if name == "opencms_upload_word_template":

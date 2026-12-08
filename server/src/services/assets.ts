@@ -165,6 +165,7 @@ export function assetDto(a: AssetDoc) {
     id, filename: a.filename, title: a.title, alt: a.alt, contentType: a.contentType, kind: a.kind, size: a.size,
     ...(a.width && { width: a.width, height: a.height }),
     version: a.version,
+    folderId: a.folderId?.toHexString() ?? null,
     fileUrl: `/api/projects/${a.projectId.toHexString()}/assets/${id}/file`,
     publicUrl: publicAssetUrl(a),
     createdAt: a.createdAt, updatedAt: a.updatedAt,

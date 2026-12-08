@@ -70,6 +70,7 @@ Feature: Claude Desktop's connector
       | opencms_delete          |
       | opencms_trash           |
       | opencms_assets          |
+      | opencms_asset_folders   |
       | opencms_template        |
       | opencms_environments    |
       | opencms_delivery_tokens |
@@ -571,6 +572,50 @@ Feature: Claude Desktop's connector
     Then the tool's result contains:
       """
       { "filename": "harbor.png", "usedBy": [] }
+      """
+
+  Scenario: Sorting files into folders with a tool
+    Given "Olive Owner" has uploaded the file "harbor.png"
+    When Claude Desktop calls the tool "opencms_asset_folders" with:
+      """
+      { "project": "Harbor Site", "action": "create", "name": "Photos" }
+      """
+    Then the tool's result contains:
+      """
+      { "name": "Photos", "assets": 0 }
+      """
+    When Claude Desktop calls the tool "opencms_assets" with:
+      """
+      { "project": "Harbor Site", "action": "move", "assets": ["harbor.png"], "folder": "Photos" }
+      """
+    Then the tool's result contains:
+      """
+      { "moved": 1 }
+      """
+    When Claude Desktop calls the tool "opencms_assets" with:
+      """
+      { "project": "Harbor Site", "folder": "Photos" }
+      """
+    Then the tool's result contains:
+      """
+      { "total": 1, "items": [{ "filename": "harbor.png" }] }
+      """
+    When Claude Desktop calls the tool "opencms_asset_folders" with:
+      """
+      { "project": "Harbor Site", "action": "delete", "folder": "Photos" }
+      """
+    Then the tool call fails saying "Move or delete its 1 file first"
+    When Claude Desktop calls the tool "opencms_asset_folders" with:
+      """
+      { "project": "Harbor Site", "action": "rename", "folder": "Photos", "name": "Harbor" }
+      """
+    And Claude Desktop calls the tool "opencms_asset_folders" with:
+      """
+      { "project": "Harbor Site" }
+      """
+    Then the tool's result contains:
+      """
+      { "unfiled": 0, "items": [{ "name": "Harbor", "assets": 1 }] }
       """
 
   Scenario: Doing one thing to many entries at once with a tool

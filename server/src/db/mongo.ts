@@ -1,6 +1,6 @@
 import { MongoClient, type ClientSession, type Db } from 'mongodb';
 import type {
-  AssetDoc,
+  AssetDoc, AssetFolderDoc,
   DiagramRenderDoc,
   AuditDoc, ContentTypeDoc, ContentTypeVersionDoc, DeliveryTokenDoc, DocumentTemplateDoc, EntryDoc, EntryVersionDoc, EnvironmentDoc, ExportDoc,
   GlobalFieldDoc, JobDoc, LoginFailureDoc, MigrationDoc, NotificationDoc, OrgSettingsDoc, PublishedEntryDoc, PersonalTokenDoc, ScheduledActionDoc, SessionDoc, TeamBlueprintDoc, TeamSectionDoc, WebhookDeliveryDoc, WebhookDoc, ProjectDoc, ProjectMemberDoc, TeamDoc, TeamMemberDoc, UserDoc,
@@ -53,6 +53,7 @@ export function collections(d: Db = getDb()) {
     webhooks: d.collection<WebhookDoc>('webhooks'),
     webhookDeliveries: d.collection<WebhookDeliveryDoc>('webhook_deliveries'),
     assets: d.collection<AssetDoc>('assets'),
+    assetFolders: d.collection<AssetFolderDoc>('asset_folders'),
     diagramRenders: d.collection<DiagramRenderDoc>('diagram_renders'),
     teamBlueprints: d.collection<TeamBlueprintDoc>('team_blueprints'),
     teamSections: d.collection<TeamSectionDoc>('team_sections'),

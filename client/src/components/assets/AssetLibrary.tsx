@@ -1,6 +1,6 @@
-import { useRef, useState, type DragEvent } from 'react';
+import { useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { ASSET_TYPES, acceptedAssetTypes, type AssetKind } from '@opencms/shared';
-import type { Asset, AssetList } from '../../types/api';
+import type { Asset, AssetFolder, AssetFolderList, AssetList } from '../../types/api';
 import { errorMessage, formatBytes, uploadFile } from '../../utils/api';
 import { useApi } from '../../utils/useApi';
 import { useDebounced } from '../../utils/useDebounced';
@@ -31,16 +31,22 @@ export function AssetThumb({ asset, size = 160 }: { asset: Asset; size?: number 
   );
 }
 
-// The project's assets as a grid, with search, a kind filter and uploading (button or
-// drag and drop). `onPick` is called with the asset clicked.
-export function AssetLibrary({ projectId, kind, canUpload, onPick, pickUploaded = false, reloadKey = 0 }: {
+// The project's assets as a grid, with search, kind and folder filters and uploading
+// (button or drag and drop; into the folder shown). `onPick` is called with the asset clicked.
+export function AssetLibrary({ projectId, kind, canUpload, onPick, pickUploaded = false, reloadKey = 0, folder: shownFolder, onFolderChange, folderActions }: {
   projectId: string;
   kind?: AssetKind;                 // only this kind (an "images only" field)
   canUpload: boolean;
   onPick: (a: Asset) => void;
   pickUploaded?: boolean;           // a single file uploaded here is picked at once (a field's picker)
   reloadKey?: number;               // change it to reload the list
+  folder?: string;                  // the folder shown ('' all, 'none', or an id), when the parent keeps it
+  onFolderChange?: (folder: string) => void;
+  folderActions?: (folder: AssetFolder | null) => ReactNode;   // buttons for the folder shown (the Assets tab's)
 }) {
+  const [ownFolder, setOwnFolder] = useState('');
+  const folder = shownFolder ?? ownFolder;
+  const setFolder = (f: string) => { (onFolderChange ?? setOwnFolder)(f); setOffset(0); };
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<AssetKind | ''>(kind ?? '');
   const [offset, setOffset] = useState(0);
@@ -50,19 +56,23 @@ export function AssetLibrary({ projectId, kind, canUpload, onPick, pickUploaded 
   const input = useRef<HTMLInputElement>(null);
   const q = useDebounced(search.trim(), 300);
 
-  const query = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset), ...(q && { q }), ...(filter && { kind: filter }) });
+  const query = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset), ...(q && { q }), ...(filter && { kind: filter }), ...(folder && { folder }) });
   const list = useApi<AssetList>(`/projects/${projectId}/assets?${query}&r=${reloadKey}`);
+  const folders = useApi<AssetFolderList>(`/projects/${projectId}/asset-folders?r=${reloadKey}`);
+  const current = folders.data?.items.find(f => f.id === folder) ?? null;
+  const uploadPath = `/projects/${projectId}/assets${current ? `?folder=${current.id}` : ''}`;
 
   async function upload(files: FileList | File[]) {
     setError('');
     const all = [...files];
     setUploading(n => n + all.length);
-    const results = await Promise.allSettled(all.map(f => uploadFile<Asset>(`/projects/${projectId}/assets`, f)));
+    const results = await Promise.allSettled(all.map(f => uploadFile<Asset>(uploadPath, f)));
     setUploading(n => n - all.length);
     const failed = results.flatMap((r, i) => (r.status === 'rejected' ? [`${all[i]!.name}: ${errorMessage(r.reason)}`] : []));
     if (failed.length) setError(failed.join(' · '));
     setOffset(0);
     list.reload();
+    folders.reload();
     const done = results.filter((r): r is PromiseFulfilledResult<Asset> => r.status === 'fulfilled').map(r => r.value);
     if (pickUploaded && done.length === 1 && all.length === 1 && (!kind || done[0]!.kind === kind)) onPick(done[0]!);
   }
@@ -93,6 +103,13 @@ export function AssetLibrary({ projectId, kind, canUpload, onPick, pickUploaded 
             <MenuItem value="document">Documents</MenuItem>
           </TextField>
         )}
+        <TextField select label="Folder" value={folders.data ? folder : ''} onChange={e => setFolder(e.target.value)} sx={{ minWidth: 180 }}
+          slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+          <MenuItem value="">All folders</MenuItem>
+          <MenuItem value="none">No folder ({folders.data?.unfiled ?? 0})</MenuItem>
+          {folders.data?.items.map(f => <MenuItem key={f.id} value={f.id}>{f.name} ({f.assets})</MenuItem>)}
+        </TextField>
+        {folderActions?.(current)}
         {canUpload && (
           <>
             <input ref={input} type="file" multiple hidden aria-label="Files to upload" accept={acceptedAssetTypes(kind)}
@@ -106,7 +123,7 @@ export function AssetLibrary({ projectId, kind, canUpload, onPick, pickUploaded 
       </Stack>
       <ErrorText>{error || list.error}</ErrorText>
       {list.loading && !list.data && <Loading />}
-      {list.data?.total === 0 && <Muted>{q || filter ? 'No files match.' : 'No files yet.'}</Muted>}
+      {list.data?.total === 0 && <Muted>{q || filter ? 'No files match.' : folder ? 'No files in this folder.' : 'No files yet.'}</Muted>}
 
       <Box component="ul" sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 1.5, listStyle: 'none', m: 0, p: 0 }}>
         {list.data?.items.map(a => (

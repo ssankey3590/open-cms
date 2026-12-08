@@ -11,7 +11,8 @@ mislabelled file is refused then. SVG and HTML files aren't accepted.
 
 ## Finding files
 
-Use **Search files** and **Show** (all, images or documents) to narrow the list.
+Use **Search files** and **Show** (all, images or documents) to narrow the list. To sort files into
+folders and show one folder at a time, see [Folders](02-folders.md).
 
 ## A file's details
 

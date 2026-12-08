@@ -66,6 +66,8 @@ python3 scripts/opencms.py upload "Demo Project" ./photo.png               # →
 python3 scripts/opencms.py assets "Demo Project" --search harbor           # files; asset <id|title|name> for one (and its uses)
 python3 scripts/opencms.py update-asset "Demo Project" photo.png --title "Harbor" --alt "Boats at the quay"
 python3 scripts/opencms.py download-asset "Demo Project" Harbor --width 800 --format webp --out ./   # also replace-asset, delete-asset
+python3 scripts/opencms.py create-folder "Demo Project" Logos             # folders: folders, rename-folder, delete-folder (empty ones only)
+python3 scripts/opencms.py move-assets "Demo Project" logo.png mark.png --folder Logos   # or --no-folder; upload --folder, assets --folder <name|none>
 python3 scripts/opencms.py template "Demo Project" "Press kit"             # layout (block) or placeholders (Word, Markdown); update-template
 python3 scripts/opencms.py download-word-template "Demo Project" "Brief (Word)" --out ./   # then replace-word-template; delete-template
 python3 scripts/opencms.py export "Demo Project" <entry id> --format md --out ./   # a zip: <entry>.md + <entry>_images/ (pictures, diagrams)

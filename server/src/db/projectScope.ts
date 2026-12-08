@@ -13,7 +13,7 @@ import type {
 } from 'mongodb';
 import { collections, getDb } from './mongo';
 import type {
-  AssetDoc,
+  AssetDoc, AssetFolderDoc,
   DiagramRenderDoc,
   AuditDoc, ContentTypeDoc, ContentTypeVersionDoc, DeliveryTokenDoc, DocumentTemplateDoc, EntryDoc, EntryVersionDoc, EnvironmentDoc, ExportDoc,
   GlobalFieldDoc, ProjectMemberDoc, PublishedEntryDoc, ScheduledActionDoc, WebhookDeliveryDoc, WebhookDoc,
@@ -66,6 +66,7 @@ export function forProject(projectId: ObjectId) {
     webhooks: scopedCollection<WebhookDoc>(c.webhooks, projectId),
     webhookDeliveries: scopedCollection<WebhookDeliveryDoc>(c.webhookDeliveries, projectId),
     assets: scopedCollection<AssetDoc>(c.assets, projectId),
+    assetFolders: scopedCollection<AssetFolderDoc>(c.assetFolders, projectId),
     diagramRenders: scopedCollection<DiagramRenderDoc>(c.diagramRenders, projectId),
     audit: scopedCollection<AuditDoc & Scoped>(c.auditLog as unknown as Collection<AuditDoc & Scoped>, projectId),
   };

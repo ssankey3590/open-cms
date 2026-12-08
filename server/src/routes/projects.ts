@@ -51,6 +51,7 @@ import templatesRouter from './templates';
 import environmentsRouter from './environments';
 import tokensRouter from './tokens';
 import webhooksRouter from './webhooks';
+import assetFoldersRouter from './assetFolders';
 import assetsRouter from './assets';
 import spreadsheetsRouter from './spreadsheets';
 import diagramsRouter from './diagrams';
@@ -522,6 +523,7 @@ project.use('/webhooks', webhooksRouter);
 // ── Assets ───────────────────────────────────────────────────────────────────
 
 project.use('/assets', assetsRouter);
+project.use('/asset-folders', assetFoldersRouter);
 
 // ── Audit log ────────────────────────────────────────────────────────────────
 

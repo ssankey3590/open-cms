@@ -454,6 +454,7 @@ export interface Asset {
   width?: number;
   height?: number;
   version: number;
+  folderId: string | null;  // its asset folder, or null: in no folder
   fileUrl: string;      // the API's file URL (logged-in users); add ?w=&h=&fit=&format= to resize
   publicUrl: string;    // signed URL anyone can load (what websites get)
   createdAt: string;
@@ -463,6 +464,10 @@ export interface Asset {
 export interface AssetDetail extends Asset { usedBy: { id: string; title: string }[]; publishedUses: number }
 
 export interface AssetList { items: Asset[]; total: number }
+
+export interface AssetFolder { id: string; name: string; assets: number; createdAt: string; updatedAt: string }
+
+export interface AssetFolderList { items: AssetFolder[]; total: number; unfiled: number }
 
 // GET /api/notifications (server/src/services/notifications.ts notificationDtos)
 export interface AppNotification {

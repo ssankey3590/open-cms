@@ -674,6 +674,56 @@ Feature: Claude's command line
       { "total": 0 }
       """
 
+  Scenario: Sorting the project's files into folders
+    Given "Olive Owner" has uploaded the file "harbor.png"
+    And "Olive Owner" has uploaded the file "pier.png"
+    And an image "logo.png" of 20 by 20 pixels on Claude's computer
+    When Claude runs `opencms.py create-folder "Harbor Site" Photos`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "name": "Photos", "assets": 0 }
+      """
+    When Claude runs `opencms.py create-folder "Harbor Site" Logos`
+    And Claude runs `opencms.py upload "Harbor Site" {folder}/logo.png --folder Logos`
+    Then the command succeeds
+    When Claude runs `opencms.py move-assets "Harbor Site" harbor.png pier.png --folder photos`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "moved": 2 }
+      """
+    When Claude runs `opencms.py folders "Harbor Site"`
+    Then the command's output contains:
+      """
+      { "unfiled": 0, "items": [{ "name": "Logos", "assets": 1 }, { "name": "Photos", "assets": 2 }] }
+      """
+    When Claude runs `opencms.py assets "Harbor Site" --folder Logos`
+    Then the command's output contains:
+      """
+      { "total": 1, "items": [{ "filename": "logo.png" }] }
+      """
+    When Claude runs `opencms.py delete-folder "Harbor Site" Photos`
+    Then the command fails with status 409 and code "folder_not_empty"
+    And the command's error contains:
+      """
+      { "error": "“Photos” still holds 2 files. Move or delete its 2 files first." }
+      """
+    When Claude runs `opencms.py move-assets "Harbor Site" harbor.png pier.png --no-folder`
+    And Claude runs `opencms.py rename-folder "Harbor Site" Photos "Harbor photos"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "name": "Harbor photos", "assets": 0 }
+      """
+    When Claude runs `opencms.py delete-folder "Harbor Site" "Harbor photos"`
+    Then the command succeeds
+    When Claude runs `opencms.py assets "Harbor Site" --folder none`
+    Then the command's output contains:
+      """
+      { "total": 2 }
+      """
+
   Scenario: Reading, changing and deleting a document template
     Given the project has a document template "Press kit" for "Press release"
     When Claude runs `opencms.py template "Harbor Site" "Press kit"`

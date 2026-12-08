@@ -24,6 +24,7 @@ export * from './richText';
 export * from './tables';
 export * from './diagrams';
 export * from './assets';
+export * from './assetFolders';
 export * from './locales';
 export * from './typegen';
 export * from './valuePaths';
