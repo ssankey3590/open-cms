@@ -1,12 +1,13 @@
 // Markdown exports and uploaded Markdown templates: checking a .md when it's uploaded,
 // filling it in with docxtemplater's text templater (the same placeholders and parser as
-// Word templates), and packing a Markdown file with its pictures into the zip people
-// download. The Markdown itself is made in @opencms/shared (markdown.ts).
+// Word templates), and making the file people download: the Markdown file alone, or a zip
+// of it with its pictures. The Markdown itself is made in @opencms/shared (markdown.ts).
 import TxtTemplater from 'docxtemplater/js/text.js';
 import PizZip from 'pizzip';
 import {
   DOCX_DELIMITERS,
   MARKDOWN_LIMITS,
+  MARKDOWN_TYPE,
   markdownTemplateTags,
   printMarkdownTag,
   readTag,
@@ -64,7 +65,14 @@ export function fillMarkdown(text: string, data: Record<string, unknown>): strin
   }
 }
 
-// The zip people download: the Markdown file, and its pictures in the media's folder.
+// What people download: the Markdown file alone when the document shows no pictures,
+// else a zip of it with its pictures.
+export function markdownExportFile(filename: string, markdown: string, media: MarkdownMedia): { file: Buffer; extension: 'md' | 'zip'; contentType: string } {
+  if (media.files.length === 0) return { file: Buffer.from(markdown, 'utf8'), extension: 'md', contentType: MARKDOWN_TYPE };
+  return { file: markdownZip(filename, markdown, media), extension: 'zip', contentType: 'application/zip' };
+}
+
+// The zip: the Markdown file, and its pictures in the media's folder.
 export function markdownZip(filename: string, markdown: string, media: MarkdownMedia): Buffer {
   const zip = new PizZip();
   zip.file(filename, markdown);

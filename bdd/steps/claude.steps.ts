@@ -478,10 +478,15 @@ Then('the Markdown in {string} Claude saved shows:', async function (this: OpenC
   const state = this.vars.get('claude') as Claude;
   const files = await readdir(state.work);
   assert.ok(files.includes(name), `No ${name} in Claude's folder: ${files.join(', ')}`);
-  const zip = await JSZip.loadAsync(await readFile(path.join(state.work, name)));
-  const md = zip.file(/\.md$/);
-  assert.equal(md.length, 1, `${name} holds ${md.length} Markdown files`);
-  const text = await md[0]!.async('string');
+  const saved = await readFile(path.join(state.work, name));
+  let text: string;
+  if (name.endsWith('.md')) {
+    text = saved.toString('utf8');
+  } else {
+    const md = (await JSZip.loadAsync(saved)).file(/\.md$/);
+    assert.equal(md.length, 1, `${name} holds ${md.length} Markdown files`);
+    text = await md[0]!.async('string');
+  }
   assert.ok(text.includes(expected), `${name}'s Markdown doesn't show:\n${expected}\n\nIt reads:\n${text}`);
 });
 

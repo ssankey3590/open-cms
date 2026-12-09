@@ -876,16 +876,35 @@ Feature: Claude's command line
       { "name": "Press kit (Word)", "kind": "docx" }
       """
 
-  Scenario: Exporting an entry as Markdown, its pictures in the zip beside it
+  Scenario: Exporting an entry as Markdown: the .md file, or a zip when it shows pictures
     Given the job worker is running
     And "Olive Owner" has created a "Press release" entry titled "Harbor opens"
     When Claude runs `opencms.py export "Harbor Site" {entry:Harbor opens} --format md --out {folder}`
     Then the command succeeds
     And the command's output contains:
       """
-      { "filename": "Harbor opens - Default.zip" }
+      { "filename": "Harbor opens - Default.md" }
       """
-    And Claude's folder has the file "Harbor opens - Default.zip"
+    And Claude's folder has the file "Harbor opens - Default.md"
+    Given the project has a content type "Gallery" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "photo", "displayName": "Photo", "type": "asset", "options": { "kind": "image" } }
+      ]
+      """
+    And "Olive Owner" has uploaded the file "harbor.png"
+    And "Olive Owner" has created a "Gallery" entry with:
+      """
+      { "title": "Harbor", "photo": "{var:harbor.png}" }
+      """
+    When Claude runs `opencms.py export "Harbor Site" {entry:Harbor} --format md --out {folder}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "filename": "Harbor - Default.zip" }
+      """
+    And Claude's folder has the file "Harbor - Default.zip"
 
   Scenario: Captioning images and diagrams, in their fields and in rich text
     Given the project has a content type "Gallery" with schema:
@@ -968,7 +987,7 @@ Feature: Claude's command line
     Then the command succeeds
     And the command's output contains:
       """
-      { "filename": "Harbor opens - Press notes.zip" }
+      { "filename": "Harbor opens - Press notes.md" }
       """
     Given a file "short.md" on Claude's computer containing:
       """
@@ -993,7 +1012,7 @@ Feature: Claude's command line
     Then the command succeeds
     When Claude runs `opencms.py export "Harbor Site" {entry:Harbor opens} --format md --template Numbered --out {folder}`
     Then the command succeeds
-    And the Markdown in "Harbor opens - Numbered.zip" Claude saved shows:
+    And the Markdown in "Harbor opens - Numbered.md" Claude saved shows:
       """
       # Chapter 2
 

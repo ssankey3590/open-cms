@@ -70,7 +70,7 @@ make, rename and delete folders, upload into one and move files between them. It
 templates](../03-documents/02-templates/01-designing-a-template.md), save a Word or
 [Markdown template](../03-documents/02-templates/04-markdown-templates.md)'s file on your computer,
 upload a new version of it, make a Markdown template from the starter file, and delete templates
-you no longer need. It exports entries as PDF, Word or Markdown (a zip with the pictures).
+you no longer need. It exports entries as PDF, Word or Markdown (the .md file, or a zip with the pictures when it has any).
 
 ## Flexible documents
 

@@ -652,12 +652,25 @@ async function markdownZip(world: OpenCMSWorld): Promise<Map<string, Buffer>> {
   return new Map(Object.values(zip.files).filter(f => !f.dir).map(f => [f.name, Buffer.from(f.asUint8Array())]));
 }
 
-// The zip's only .md file.
+// A Markdown export without pictures is the .md file itself.
+async function isSingleMarkdownFile(world: OpenCMSWorld): Promise<boolean> {
+  return String((await currentExport(world)).filename).endsWith('.md');
+}
+
+// The export's Markdown: the file itself, or the zip's only .md file.
 async function markdownText(world: OpenCMSWorld): Promise<string> {
+  if (await isSingleMarkdownFile(world)) return (await exportFile(world, 'md')).toString('utf8');
   const files = [...(await markdownZip(world)).entries()].filter(([name]) => name.endsWith('.md'));
   assert.equal(files.length, 1, `The zip holds ${files.length} Markdown files`);
   return files[0]![1].toString('utf8');
 }
+
+// Not a zip: the Markdown text alone.
+Then('the export is a single Markdown file', async function (this: OpenCMSWorld) {
+  assert.ok(await isSingleMarkdownFile(this), `The export is named ${String((await currentExport(this)).filename)}`);
+  const file = await exportFile(this, 'md');
+  assert.notEqual(file.subarray(0, 2).toString('latin1'), 'PK', 'The export is a zip');
+});
 
 // A path per row.
 Then('the exported zip holds the files:', async function (this: OpenCMSWorld, table: DataTable) {
