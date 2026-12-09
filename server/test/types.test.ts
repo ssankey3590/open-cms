@@ -88,10 +88,10 @@ describe('TypeScript types', () => {
     const full = (await as.post('/entries', {
       contentType: 'article',
       fields: {
-        title: 'Hello', summary: 'Hi', rating: 4, featured: true, day: '2026-10-30', state: 'live', author: person, related: [person], hero: img.id, files: [img.id],
-        body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Hi', marks: [{ type: 'bold' }] }] }, { type: 'image', attrs: { assetId: img.id, alt: '' } }] },
+        title: 'Hello', summary: 'Hi', rating: 4, featured: true, day: '2026-10-30', state: 'live', author: person, related: [person], hero: { assetId: img.id, caption: 'The hero' }, files: [img.id],
+        body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Hi', marks: [{ type: 'bold' }] }] }, { type: 'image', attrs: { assetId: img.id, alt: '', caption: 'Inline' } }] },
         prices: { header: ['Item', 'Price'], rows: [['Tea', '2.50']] },
-        flow: { xml: '<mxfile><diagram id="d"><mxGraphModel><root><mxCell id="0"/></root></mxGraphModel></diagram></mxfile>' },
+        flow: { xml: '<mxfile><diagram id="d"><mxGraphModel><root><mxCell id="0"/></root></mxGraphModel></diagram></mxfile>', caption: 'The flow' },
         address: { city: 'Oslo' }, contacts: [{ email: 'a@b.co' }], sections: [{ _block: 'quote', text: 'Q' }, { _block: 'picture', image: img.id }],
       },
     })).body.id;

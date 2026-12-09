@@ -30,8 +30,8 @@ Markdown templates use the same placeholders as [Word templates](03-word-templat
 | `{{#stage=Live}}…{{/stage=Live}}` | Shown only for that value (a choice's label) |
 | `{{#$block=quote}}…{{/$block=quote}}` | Inside a modular blocks loop: only for that block type |
 | `{{#budget.rows}}…{{/budget.rows}}` | A table field's rows: `{{c1}}`, `{{c2}}`… are a row's cells, `{{#cells}}{{.}}{{/cells}}` all of them, `{{#budget.header}}{{.}}{{/budget.header}}` the column names |
-| `{{photo}}`, `{{flow}}` | An image field's picture or a diagram field's, saved in the images folder (put it on a line of its own) |
-| `{{body}}` | A rich text field, with its formatting as Markdown and its pictures and diagrams in the images folder |
+| `{{photo}}`, `{{flow}}` | An image field's picture or a diagram field's, saved in the images folder (put it on a line of its own); with a caption, a `<figure>` holding the picture and its `<figcaption>` |
+| `{{body}}` | A rich text field, with its formatting as Markdown and its pictures and diagrams in the images folder (captioned ones as figures) |
 | `{{summary}}` | A text field holding Markdown, with its formatting (HTML in it stays text) |
 | `{{$title}}`, `{{$locale}}`, `{{$date}}` | The entry's title, the language code, and the export date |
 

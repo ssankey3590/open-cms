@@ -48,6 +48,7 @@ Feature: Claude Desktop's connector
       | opencms_copy_field      |
       | opencms_markdown_field  |
       | opencms_unique_field    |
+      | opencms_set_caption     |
       | opencms_import_table    |
       | opencms_export_table    |
       | opencms_export_entries  |
@@ -411,6 +412,56 @@ Feature: Claude Desktop's connector
       """
     Then the tool call succeeds
     And the Word file "press-release.docx" the tool saved mentions "{{title}}"
+
+  Scenario: Captioning an image and a diagram with tools
+    Given the project has a content type "Gallery" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "photo", "displayName": "Photo", "type": "asset", "options": { "kind": "image" } },
+        { "uid": "flow", "displayName": "Flow", "type": "diagram" },
+        { "uid": "body", "displayName": "Body", "type": "rich_text" }
+      ]
+      """
+    And "Olive Owner" has uploaded the file "harbor.png"
+    And "Olive Owner" has created a "Gallery" entry with:
+      """
+      { "title": "Harbor", "photo": "{var:harbor.png}",
+        "body": { "type": "doc", "content": [{ "type": "image", "attrs": { "assetId": "{var:harbor.png}", "alt": "Pier" } }] } }
+      """
+    When Claude Desktop calls the tool "opencms_set_caption" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor}", "field": "photo", "caption": "The new pier" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "field": "photo", "caption": "The new pier" }
+      """
+    When Claude Desktop calls the tool "opencms_set_caption" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor}", "field": "body", "number": 1, "caption": "At dawn" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_import_diagram" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor}", "field": "flow", "caption": "Boarding",
+        "xml": "<mxfile><diagram id=\"d\" name=\"Page-1\"><mxGraphModel><root><mxCell id=\"0\"/></root></mxGraphModel></diagram></mxfile>" }
+      """
+    Then the tool call succeeds
+    And the entry "Harbor" holds:
+      """
+      {
+        "photo": { "assetId": "{var:harbor.png}", "caption": "The new pier" },
+        "flow": { "caption": "Boarding" },
+        "body": { "type": "doc", "content": [{ "type": "image", "attrs": { "assetId": "{var:harbor.png}", "alt": "Pier", "caption": "At dawn" } }] }
+      }
+      """
+    When Claude Desktop calls the tool "opencms_set_caption" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor}", "field": "title", "caption": "Nope" }
+      """
+    Then the tool call fails saying "isn't an image, diagram or rich text field"
 
   Scenario: Making a Markdown template and exporting an entry with it, with tools
     Given the job worker is running

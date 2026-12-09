@@ -216,6 +216,60 @@ Feature: Markdown templates
       ![Flow](Harbor%20opens_images/diagram-1.png)
       """
 
+  Scenario: Pictures and diagrams with a caption fill in as figures
+    Given the project has an image asset "harbor.png" of 40 by 30 pixels
+    And the project has a content type "Page" with fields:
+      | uid   | name  | type      | required | options           |
+      | title | Title | text      | yes      |                   |
+      | photo | Photo | asset     |          | {"kind": "image"} |
+      | body  | Body  | rich_text |          |                   |
+      | flow  | Flow  | diagram   |          |                   |
+    And "Eddie Editor" has created a "Page" entry with:
+      """
+      {
+        "title": "Harbor opens",
+        "photo": { "assetId": "{var:harbor.png}", "caption": "The new pier" },
+        "body": { "type": "doc", "content": [
+          { "type": "image", "attrs": { "assetId": "{var:harbor.png}", "alt": "The pier", "caption": "At dawn" } }
+        ] },
+        "flow": { "xml": "<mxGraphModel><root><mxCell id=\"0\"/></root></mxGraphModel>", "caption": "How boarding works" }
+      }
+      """
+    And a Markdown file "Page.md" with:
+      """
+      {{photo}}
+
+      {{body}}
+
+      {{flow}}
+      """
+    And the project has the Markdown template "Web page" for "Page" from "Page.md"
+    When "Eddie Editor" exports the entry "Harbor opens" as Markdown with the template "Web page"
+    And the job worker runs
+    Then the exported Markdown reads:
+      """
+      <figure>
+
+      ![harbor](Harbor%20opens_images/image-1.png)
+
+      <figcaption>The new pier</figcaption>
+      </figure>
+
+      <figure>
+
+      ![The pier](Harbor%20opens_images/image-1.png)
+
+      <figcaption>At dawn</figcaption>
+      </figure>
+
+      <figure>
+
+      ![Flow](Harbor%20opens_images/diagram-1.png)
+
+      <figcaption>How boarding works</figcaption>
+      </figure>
+      """
+
   Scenario: Placeholders that match no field are warned about, and print nothing
     Given a Markdown file "Brief.md" with:
       """

@@ -161,13 +161,13 @@ describe('diagram fields', () => {
     const get = (path: string) => api().get(`/v1/delivery${path}`).set('Authorization', `Bearer ${token}`);
 
     const delivered = (await get(`/content-types/process/entries/${id}`)).body.entry.fields.flow;
-    expect(delivered).toEqual({ xml: xml('Start'), image: { url: expect.stringContaining(`/${fields.flow.id}/`), width: 120, height: 80 } });
+    expect(delivered).toEqual({ xml: xml('Start'), caption: '', image: { url: expect.stringContaining(`/${fields.flow.id}/`), width: 120, height: 80 } });
     expect((await api().get(delivered.image.url)).status).toBe(200);
     const q = await get(`/content-types/process/entries?where=${encodeURIComponent('{"flow":"x"}')}`);
     expect(q.body.error).toBe('"flow" is a diagram, which can\'t be queried');
 
     const gql = await api().post('/v1/delivery/graphql').set('Authorization', `Bearer ${token}`)
-      .send({ query: '{ processList { items { fields { flow { xml image { url width height } } } } } }' });
+      .send({ query: '{ processList { items { fields { flow { xml caption image { url width height } } } } } }' });
     expect(gql.body.errors).toBeUndefined();
     expect(gql.body.data.processList.items).toEqual([{ fields: { flow: delivered } }]);
   });
@@ -237,7 +237,7 @@ describe('diagrams in rich text', () => {
 
     const delivered = (await api().get(`/v1/delivery/content-types/article/entries/${id}`).set('Authorization', `Bearer ${token}`)).body.entry.fields.body;
     const renderId = fields.body.content[1].attrs.id as string;
-    expect(delivered.content[1]).toEqual({ type: 'diagram', attrs: { xml: xml('Start'), image: { url: expect.stringContaining(`/${renderId}/`), width: 120, height: 80 } } });
+    expect(delivered.content[1]).toEqual({ type: 'diagram', attrs: { xml: xml('Start'), caption: '', image: { url: expect.stringContaining(`/${renderId}/`), width: 120, height: 80 } } });
     expect((await api().get(delivered.content[1].attrs.image.url)).status).toBe(200);
 
     const gql = await api().post('/v1/delivery/graphql').set('Authorization', `Bearer ${token}`).send({ query: '{ articleList { items { fields { body } } } }' });

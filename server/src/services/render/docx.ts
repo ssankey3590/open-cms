@@ -174,7 +174,7 @@ export async function renderDocx(doc: DocumentIR, options: DocxOptions): Promise
         return richBlocks(b.blocks, depth, true);
       case 'image': {
         const p = b.src && b.width && b.height ? picture(b.src, b.width, b.height, b.alt, 100) : null;
-        return p ? [p] : [];
+        return p ? [p, ...(b.caption ? [paragraphFor({ kind: 'paragraph', style: 'caption', text: b.caption })] : [])] : [];
       }
       case 'list': {
         const instance = b.ordered ? ++orderedLists : 0;

@@ -103,14 +103,13 @@ describe('renderMarkdown', () => {
       { kind: 'picture', assetId: ASSET_ID, src: PNG, width: 40, height: 30, alt: 'The [pier]', widthPercent: 100, caption: 'At dawn' },
       { kind: 'picture', assetId: DIAGRAM_ID, src: PNG, width: 40, height: 30, alt: '', widthPercent: 100 },
       { kind: 'picture', assetId: ASSET_ID, src: PNG, width: 40, height: 30, alt: 'Again', widthPercent: 50 },
-      { kind: 'image', svg: '<svg/>', width: 10, height: 10, alt: 'Context diagram' },
+      { kind: 'image', svg: '<svg/>', width: 10, height: 10, alt: 'Context diagram', caption: 'Figure 1\nSystem' },
     ], media);
     expect(out).toBe([
-      '![The \\[pier\\]](Harbor%20opens_images/image-1.png)',
-      '*At dawn*',
+      '<figure>\n\n![The \\[pier\\]](Harbor%20opens_images/image-1.png)\n\n<figcaption>At dawn</figcaption>\n</figure>',
       '![Diagram](Harbor%20opens_images/diagram-1.png)',
       '![Again](Harbor%20opens_images/image-1.png)',
-      '![Context diagram](Harbor%20opens_images/diagram-2.svg)',
+      '<figure>\n\n![Context diagram](Harbor%20opens_images/diagram-2.svg)\n\n<figcaption>Figure 1<br>System</figcaption>\n</figure>',
     ].join('\n\n') + '\n');
     expect(media.files).toEqual([
       { path: 'Harbor opens_images/image-1.png', src: PNG },

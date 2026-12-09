@@ -17,6 +17,7 @@ import { isRichTextEmpty, richTextDiagrams, richTextImages, sanitizeRichText } f
 import { TABLE_LIMITS, isTableEmpty, matchesColumns, type TableValue } from './tables';
 import { DEFAULT_PATTERN_MESSAGE, matchesTextPattern } from './textPattern';
 import { cleanDiagramValue, isDiagramValue, type DiagramValue } from './diagrams';
+import { assetIdOf, cleanAssetValue } from './captions';
 
 export type EntryValues = Record<string, unknown>;
 
@@ -96,7 +97,7 @@ function scalarSchema(f: FieldDef, opts: EntryValidatorOptions): z.ZodMiniType {
     case 'reference':
       return z.string().check(z.regex(ENTRY_ID_PATTERN, 'Choose an entry'));
     case 'asset':
-      return z.string().check(z.regex(ENTRY_ID_PATTERN, 'Choose a file'));
+      throw new Error('fieldSchema handles files');
     case 'boolean':
       return z.boolean();
     case 'group':
@@ -227,7 +228,35 @@ function diagramSchema(required: boolean): z.ZodMiniType {
   }));
 }
 
+// A file: its asset id, or { assetId, caption } (captions.ts), saved as the id alone when
+// the caption is empty. Empty is '' (a draft's list may hold items not chosen yet).
+function assetSchema(f: Extract<FieldDef, { type: 'asset' }>, opts: EntryValidatorOptions): z.ZodMiniType {
+  const required = !!f.required && !opts.partial;
+  const one = (v: unknown, ctx: { issues: z.core.$ZodRawIssue[] }, path: number[] = []) => {
+    const r = cleanAssetValue(v);
+    if ('error' in r) ctx.issues.push({ code: 'custom', message: r.error, path, input: v });
+    return 'error' in r ? v : r.value;
+  };
+  if (f.multiple) {
+    const list = z.pipe(
+      z.array(z.unknown()).check(
+        z.maxLength(SCHEMA_LIMITS.maxListItems, `At most ${SCHEMA_LIMITS.maxListItems} items`),
+        ...(required ? [z.minLength(1, 'Required')] : []),
+      ),
+      z.transform((items: unknown[], ctx) => items.map((v, i) => (opts.partial && isEmpty(v) ? v : one(v, ctx, [i])))),
+    );
+    // A missing list is the same as an empty one.
+    return required ? z.pipe(z.transform((v: unknown) => v ?? []), list) : z.optional(list);
+  }
+  return z.pipe(z.unknown(), z.transform((v: unknown, ctx) => {
+    if (!isEmpty(v)) return one(v, ctx);
+    if (required) ctx.issues.push({ code: 'custom', message: 'Required', input: v });
+    return v;
+  }));
+}
+
 function fieldSchema(f: FieldDef, opts: EntryValidatorOptions): z.ZodMiniType {
+  if (f.type === 'asset') return assetSchema(f, opts);
   if (f.type === 'blocks') return blocksSchema(f, opts, !!f.required && !opts.partial);
   if (f.type === 'rich_text') return richTextSchema(!!f.required && !opts.partial);
   if (f.type === 'table') return tableSchema(f, opts);
@@ -319,7 +348,8 @@ export function collectAssets(schema: FieldDef[], values: EntryValues, prefix = 
     const items = f.multiple ? (Array.isArray(v) ? v : []) : [v];
     items.forEach((item, i) => {
       const at = f.multiple ? `${path}.${i}` : path;
-      if (f.type === 'asset' && typeof item === 'string' && ENTRY_ID_PATTERN.test(item)) out.push({ path: at, id: item, imagesOnly: f.options?.kind === 'image' });
+      const assetId = f.type === 'asset' ? assetIdOf(item) : null;
+      if (assetId) out.push({ path: at, id: assetId, imagesOnly: f.type === 'asset' && f.options?.kind === 'image' });
       // Images in rich text are image assets too.
       if (f.type === 'rich_text') richTextImages(item).forEach(id => out.push({ path: at, id, imagesOnly: true }));
       if (f.type === 'group' && isPlainObject(item)) out.push(...collectAssets(f.fields, item, at));

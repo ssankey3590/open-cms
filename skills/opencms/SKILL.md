@@ -94,6 +94,7 @@ python3 scripts/opencms.py render-diagram "Demo Project" ./flow.drawio --out flo
 python3 scripts/opencms.py import-diagram "Demo Project" <entry id> process_flow ./flow.drawio   # → diagram field
 python3 scripts/opencms.py import-diagram "Demo Project" <entry id> body ./flow.drawio   # → end of a rich text field (--replace N)
 python3 scripts/opencms.py export-diagram "Demo Project" <entry id> process_flow --out ./   # diagram field → .drawio
+python3 scripts/opencms.py set-caption "Demo Project" <entry id> hero "The new pier at dawn"   # printed under the picture (--number N in lists and rich text)
 python3 scripts/opencms.py print-as-table "Demo Project" sdp revision_history   # a group list → a table in Word / PDF
 python3 scripts/opencms.py markdown-field "Demo Project" sdp summary   # text holds Markdown: previewed, printed formatted (--off)
 python3 scripts/opencms.py unique-field "Demo Project" product sku    # no two entries may share a value (--off)
@@ -210,6 +211,11 @@ The `api` command reaches every endpoint the app uses (see `reference/api.md`). 
   `import-diagram` from a `.drawio` file, after checking the picture with `render-diagram --out`;
   offer a flowchart when content describes a process (**opencms-diagrams** skill). `export-diagram`
   saves one as a `.drawio` file.
+- **Pictures have captions.** Images (in image fields and rich text) and diagrams take a one-line
+  caption printed under them in documents (Markdown: a `<figure>` with a `<figcaption>`) and sent to
+  websites. When a source document has a figure caption ("Figure 3: Harbor layout"), set it with
+  `set-caption` (or `import-diagram --caption`) rather than typing it as a paragraph; see
+  "Captions" in `reference/content-model.md`.
 
 ## Reference
 

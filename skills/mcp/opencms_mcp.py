@@ -279,8 +279,16 @@ TOOLS: list[dict] = [
                     "or in place of the text's diagram number `replace`), and save the entry. Returns the rendered PNG's path too.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"), "field": S("diagram or rich text field uid (group.uid inside a group)"),
                      "xml": S("draw.io XML (<mxfile>…</mxfile>)"), "path": S("or a .drawio file's path"),
-                     "replace": {"type": "integer", "minimum": 1, "description": "rich text only: replace the text's diagram number N (1 is the first)"}},
+                     "replace": {"type": "integer", "minimum": 1, "description": "rich text only: replace the text's diagram number N (1 is the first)"},
+                     "caption": S("the caption printed under it (a replaced diagram keeps its own unless given; \"\" removes it)")},
                      "required": ["project", "entry_id", "field"]}},
+    {"name": "opencms_set_caption",
+     "description": "Set the caption printed under a picture (in documents, and sent to websites) and save the entry: an image or file field's image, "
+                    "a diagram field's diagram, or a picture in a rich text field (its images and diagrams, counted in order). \"\" removes the caption.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
+                     "field": S("image, file, diagram or rich text field uid (group.uid inside a group)"), "caption": S("the caption (\"\" removes it)"),
+                     "number": {"type": "integer", "minimum": 1, "description": "a list of images, or rich text: which picture (default 1)"}},
+                     "required": ["project", "entry_id", "field", "caption"]}},
     {"name": "opencms_export_diagram",
      "description": "Save an entry's diagram field, or one of the diagrams in a rich text field, as a .drawio file on this machine (the saved draw.io XML, "
                     "as \"Export .drawio file\" makes it), to open in draw.io or diagrams.net; returns the file's path.",
@@ -961,10 +969,12 @@ def call_tool(name: str, a: dict):
         if name == "opencms_render_diagram":
             result = g.render_diagram(pid(), source, png)
         else:
-            result = g.import_diagram(pid(), a["entry_id"], a["field"], source, png, a.get("replace"))
+            result = g.import_diagram(pid(), a["entry_id"], a["field"], source, png, a.get("replace"), a.get("caption"))
         if result.get("png"):
             result["png"] = shown_path(Path(result["png"]))
         return result
+    if name == "opencms_set_caption":
+        return g.set_caption(pid(), a["entry_id"], a["field"], a["caption"], a.get("number"))
     if name == "opencms_export_diagram":
         out = local_path(a["out_dir"]) if a.get("out_dir") else EXPORT_DIR
         out.mkdir(parents=True, exist_ok=True)

@@ -822,6 +822,69 @@ Feature: Claude's command line
       """
     And Claude's folder has the file "Harbor opens - Default.zip"
 
+  Scenario: Captioning images and diagrams, in their fields and in rich text
+    Given the project has a content type "Gallery" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "photo", "displayName": "Photo", "type": "asset", "options": { "kind": "image" } },
+        { "uid": "shots", "displayName": "Shots", "type": "asset", "multiple": true, "options": { "kind": "image" } },
+        { "uid": "flow", "displayName": "Flow", "type": "diagram" },
+        { "uid": "body", "displayName": "Body", "type": "rich_text" }
+      ]
+      """
+    And "Olive Owner" has uploaded the file "harbor.png"
+    And a draw.io diagram with a box "Start", remembered as "start"
+    And "Olive Owner" has created a "Gallery" entry with:
+      """
+      { "title": "Harbor", "photo": "{var:harbor.png}", "shots": ["{var:harbor.png}", "{var:harbor.png}"],
+        "body": { "type": "doc", "content": [
+          { "type": "image", "attrs": { "assetId": "{var:harbor.png}", "alt": "Pier" } },
+          { "type": "diagram", "attrs": { "xml": "{var:start}" } }
+        ] } }
+      """
+    And a file "boarding.drawio" on Claude's computer containing:
+      """
+      <mxfile><diagram id="d" name="Page-1"><mxGraphModel><root><mxCell id="0"/></root></mxGraphModel></diagram></mxfile>
+      """
+    When Claude runs `opencms.py set-caption "Harbor Site" {entry:Harbor} photo "The new pier"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "field": "photo", "caption": "The new pier" }
+      """
+    When Claude runs `opencms.py set-caption "Harbor Site" {entry:Harbor} shots "The ferry" --number 2`
+    And Claude runs `opencms.py set-caption "Harbor Site" {entry:Harbor} body "How boarding works" --number 2`
+    And Claude runs `opencms.py import-diagram "Harbor Site" {entry:Harbor} flow {folder}/boarding.drawio --caption "Boarding"`
+    Then every command succeeds
+    And the entry "Harbor" holds:
+      """
+      {
+        "photo": { "assetId": "{var:harbor.png}", "caption": "The new pier" },
+        "shots": ["{var:harbor.png}", { "assetId": "{var:harbor.png}", "caption": "The ferry" }],
+        "flow": { "caption": "Boarding" },
+        "body": { "type": "doc", "content": [
+          { "type": "image", "attrs": { "assetId": "{var:harbor.png}", "alt": "Pier" } },
+          { "type": "diagram", "attrs": { "xml": "{var:start}", "caption": "How boarding works" } }
+        ] }
+      }
+      """
+    When Claude runs `opencms.py import-diagram "Harbor Site" {entry:Harbor} body {folder}/boarding.drawio --replace 1`
+    And Claude runs `opencms.py set-caption "Harbor Site" {entry:Harbor} photo ""`
+    Then every command succeeds
+    And the entry "Harbor" holds:
+      """
+      { "photo": "{var:harbor.png}", "body": { "content": [{ "type": "image" }, { "type": "diagram", "attrs": { "caption": "How boarding works" } }] } }
+      """
+    When Claude runs `opencms.py set-caption "Harbor Site" {entry:Harbor} shots "Nope" --number 3`
+    Then the command fails with status 400
+    And the command's error contains:
+      """
+      { "error": "The entry's \"shots\" has 2 pictures: there's no picture 3" }
+      """
+    When Claude runs `opencms.py set-caption "Harbor Site" {entry:Harbor} title "Nope"`
+    Then the command fails with status 400
+
   Scenario: Making a Markdown template from the starter file, filling it in, and replacing it
     Given the job worker is running
     And "Olive Owner" has created a "Press release" entry with:

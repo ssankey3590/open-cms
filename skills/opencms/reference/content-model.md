@@ -37,9 +37,9 @@ Every field has `uid`, `displayName` and `type`; optional on all: `helpText` (�
 | `date` | `options: { min?, max? }` (`"YYYY-MM-DD"`) | `"2026-10-30"` | |
 | `select` | `options: { choices: [{ "value": "live", "label": "Live" }] }` (1–200) | the choice's `value` | `multiple` → list of values, each once |
 | `reference` | `refTo: ["author"]` (content type uids, 1–10) | an entry id `"6720…"` | must exist in the project |
-| `asset` | `options: { kind?: "image" }` | an asset id (from `upload`) | |
+| `asset` | `options: { kind?: "image" }` | an asset id (from `upload`), or `{ "assetId": "…", "caption": "…" }` | a caption is printed under the picture; see Captions |
 | `table` | `options: { columns?: ["Item", "Price"], maxRows? (≤ 1000) }` | `{ "header": ["Item", "Price"], "rows": [["Tea", "2.50"]] }` or `null` | can't be `multiple`; see below |
-| `diagram` | none | `{ "xml": "<mxfile>…</mxfile>" }` or `null` | a draw.io diagram; can't be `multiple`; see below |
+| `diagram` | none | `{ "xml": "<mxfile>…</mxfile>", "caption"?: "…" }` or `null` | a draw.io diagram; can't be `multiple`; see below |
 | `group` | `fields: [ … ]` (≥ 1), `printAs?: "table"` | `{ "subfield": value, … }` | `required` only with `multiple`; `printAs`: see below |
 | `blocks` | `blocks: [{ "uid", "displayName", "type": "group", "fields": [ … ], "titleField"? }]` (1–20), or `library: true` | `[{ "_block": "quote", "text": "…" }, …]` | always a list; no blocks inside blocks; `library`: see Flexible documents |
 | `global_field` | `globalFieldUid: "address"`, `printAs?: "table"` | like a group | the global field must exist |
@@ -134,12 +134,24 @@ like `constructor`). Unknown keys are refused.
 
 ProseMirror JSON: `{ "type": "doc", "content": [ blocks ] }`. Blocks: `paragraph`, `heading`
 (`attrs.level` 2–4), `bulletList` / `orderedList` (of `listItem`, each holding blocks),
-`blockquote`, `image` (`attrs: { "assetId": "<asset id>", "alt": "…" }`), `diagram` (`attrs: { "xml":
-"<mxfile>…</mxfile>" }`, a draw.io diagram like a diagram field's value: the server draws it on save
-and adds `id`, `width` and `height`; at most 20 per field). Inline: `text` (with `marks`: `bold`,
+`blockquote`, `image` (`attrs: { "assetId": "<asset id>", "alt": "…", "caption"?: "…" }`), `diagram`
+(`attrs: { "xml": "<mxfile>…</mxfile>", "caption"?: "…" }`, a draw.io diagram like a diagram field's
+value: the server draws it on save and adds `id`, `width` and `height`; at most 20 per field). Inline: `text` (with `marks`: `bold`,
 `italic`, `underline`, `strike`, `code`, `link` with `attrs.href` http(s) or mailto) and
 `hardBreak`. Anything else is refused; `null` means empty (no text, images or diagrams).
 `import-diagram` / `export-diagram` work on rich text fields too (see the **opencms-diagrams** skill).
+
+## Captions
+
+Every picture can have a caption: one line of text (at most 500 characters, spaces trimmed),
+printed under it in PDF, Word and Markdown documents (in Markdown as a `<figure>` with a
+`<figcaption>`) and sent with it to websites. An image or file field's value becomes
+`{ "assetId": "<asset id>", "caption": "The new pier" }`; with an empty caption it's saved as the id
+alone. Diagram values and rich text `image` / `diagram` attributes take a `"caption"` of their own.
+`set-caption <project> <entry> <field> "The new pier" [--number N]` sets one without rewriting the
+value (`--number`: which image of a list, or which picture of a rich text field, counting images
+and diagrams in order; `""` removes it), and `import-diagram … --caption "…"` captions an imported
+diagram. The Delivery API gives each asset and diagram a `caption` (`""` when none).
 
 ## Tables
 
@@ -164,7 +176,7 @@ draw.io can't draw is refused (400 `invalid_entry` naming the field). `null` mea
 `render-diagram <project> flow.drawio --out flow.png` shows the picture first, and
 `export-diagram <project> <entry> <field> --out ./` saves the field's diagram as a `.drawio` file. The
 **opencms-diagrams** skill explains the XML. Diagram fields can't be queried in the Delivery API,
-which returns `{ "xml", "image": { "url", "width", "height" } }`.
+which returns `{ "xml", "caption", "image": { "url", "width", "height" } }`.
 
 ## Flexible documents
 

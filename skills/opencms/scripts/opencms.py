@@ -18,6 +18,7 @@ Configuration, first match wins:
   python3 opencms.py import-diagram <project> <entry id> process_flow flow.drawio --out flow.png
   python3 opencms.py export-diagram <project> <entry id> process_flow --out ./out/
   python3 opencms.py import-diagram <project> <entry id> body flow.drawio        # a rich text field: adds it at the end
+  python3 opencms.py set-caption <project> <entry id> hero "The new pier at dawn"
 
 Every command prints JSON. On an error it prints {"error", "status", "details"}
 to stderr and exits 1; details carry validation issues to fix. When OpenCMS asks
@@ -1616,10 +1617,11 @@ class OpenCMS:
         return r
 
     def import_diagram(self, pid: str, eid: str, field: str, file: str | Path, out: str | Path | None = None,
-                       replace: int | None = None) -> dict:
+                       replace: int | None = None, caption: str | None = None) -> dict:
         """Puts a .drawio file in an entry's diagram field (a uid, or group.uid) and saves the entry.
         In a rich text field, the diagram is added at the end of the text, or replaces the text's
-        diagram number `replace` (1 is the first), as the editor's draw.io button does."""
+        diagram number `replace` (1 is the first), as the editor's draw.io button does. A diagram
+        that's replaced keeps its caption unless `caption` gives another ("" removes it)."""
         cur = self.entry(pid, eid)
         f = diagram_target(cur, field)
         xml = read_diagram(file)
@@ -1630,16 +1632,19 @@ class OpenCMS:
             if replace is not None:
                 if not 1 <= replace <= len(nodes):
                     raise OpenCMSError(400, f'The entry\'s "{field}" has {len(nodes)} diagram(s): there\'s no diagram {replace} to replace')
-                nodes[replace - 1]["attrs"] = {"xml": xml}
+                old = nodes[replace - 1].get("attrs") or {}
+                nodes[replace - 1]["attrs"] = with_caption({"xml": xml}, old.get("caption") if caption is None else caption)
                 number = replace
             else:
-                doc.setdefault("content", []).append({"type": "diagram", "attrs": {"xml": xml}})
+                doc.setdefault("content", []).append({"type": "diagram", "attrs": with_caption({"xml": xml}, caption)})
                 number = len(nodes) + 1
             fields = set_path(dict(cur["fields"]), field, doc)
         else:
             if replace is not None:
                 raise OpenCMSError(400, f'"{field}" is a diagram field: it holds one diagram, which an import replaces (leave out replace)')
-            fields = set_path(dict(cur["fields"]), field, {"xml": xml})
+            old = get_path(cur["fields"], field)
+            kept = old.get("caption") if isinstance(old, dict) and caption is None else caption
+            fields = set_path(dict(cur["fields"]), field, with_caption({"xml": xml}, kept))
         saved = self.put(f"/projects/{pid}/entries/{eid}", {"fields": fields, "version": cur["version"]})
         value = get_path(saved["fields"], field)
         diagram = rich_diagrams(value)[number - 1]["attrs"] if number else value
@@ -1650,6 +1655,44 @@ class OpenCMS:
         picture = saved.get("diagrams", {}).get(diagram["id"])
         if out and picture:
             result["png"] = self.save_picture(picture["url"], out)
+        return result
+
+    def set_caption(self, pid: str, eid: str, field: str, caption: str, number: int | None = None) -> dict:
+        """Sets the caption printed under a picture and saves the entry: an image or file field's image
+        (a uid, or group.uid; in a list, its picture `number`, 1 is the first), a diagram field's
+        diagram, or picture `number` of a rich text field (its images and diagrams, in order).
+        "" removes the caption. Returns {entry, version, field, number?, caption}."""
+        cur = self.entry(pid, eid)
+        f = find_field(cur["contentType"]["schema"], field)
+        if not f or f.get("type") not in ("asset", "diagram", "rich_text"):
+            raise OpenCMSError(400, f'"{field}" isn\'t an image, diagram or rich text field of this entry\'s content type ({cur["contentType"]["uid"]})')
+        value = copy.deepcopy(get_path(cur["fields"], field))
+        listed = f["type"] == "rich_text" or (f["type"] == "asset" and f.get("multiple"))
+        if number is not None and not listed:
+            raise OpenCMSError(400, f'"{field}" holds one picture (leave out number)')
+        n = number or 1
+        if f["type"] == "diagram":
+            if not isinstance(value, dict) or not value.get("xml"):
+                raise OpenCMSError(400, f'The entry\'s "{field}" has no diagram to caption')
+            value = with_caption(value, caption)
+        elif f["type"] == "rich_text":
+            pictures = rich_pictures(value)
+            if not 1 <= n <= len(pictures):
+                raise OpenCMSError(400, f'The entry\'s "{field}" has {len(pictures)} picture(s): there\'s no picture {n}')
+            pictures[n - 1]["attrs"] = with_caption(dict(pictures[n - 1].get("attrs") or {}), caption)
+        else:
+            items = value if f.get("multiple") else [value]
+            items = [x for x in (items or []) if x]
+            if not 1 <= n <= len(items):
+                raise OpenCMSError(400, f'The entry\'s "{field}" has {len(items)} pictures: there\'s no picture {n}' if listed
+                                   else f'The entry\'s "{field}" has no image to caption')
+            asset_id = items[n - 1]["assetId"] if isinstance(items[n - 1], dict) else items[n - 1]
+            items[n - 1] = {"assetId": asset_id, "caption": caption} if caption.strip() else asset_id
+            value = items if f.get("multiple") else items[0]
+        saved = self.put(f"/projects/{pid}/entries/{eid}", {"fields": set_path(dict(cur["fields"]), field, value), "version": cur["version"]})
+        result = {"entry": eid, "version": saved["version"], "field": field, "caption": " ".join(caption.split())}
+        if listed:
+            result["number"] = n
         return result
 
     def export_diagram(self, pid: str, eid: str, field: str, out: str | Path | None = None, number: int | None = None) -> dict:
@@ -1811,6 +1854,28 @@ def rich_diagrams(doc) -> list[dict]:
                 walk(n.get("content"))
     if isinstance(doc, dict):
         walk(doc.get("content"))
+    return out
+
+
+def rich_pictures(doc) -> list[dict]:
+    """The image and diagram nodes of a rich text document, in order (the objects themselves)."""
+    out: list[dict] = []
+    def walk(nodes):
+        for n in nodes or []:
+            if isinstance(n, dict):
+                if n.get("type") in ("image", "diagram"):
+                    out.append(n)
+                walk(n.get("content"))
+    if isinstance(doc, dict):
+        walk(doc.get("content"))
+    return out
+
+
+def with_caption(value: dict, caption: str | None) -> dict:
+    """A diagram value or a rich text picture's attributes with `caption` (none when it's empty)."""
+    out = {k: v for k, v in value.items() if k != "caption"}
+    if caption and caption.strip():
+        out["caption"] = caption
     return out
 
 
@@ -2298,7 +2363,12 @@ def main(argv: list[str] | None = None) -> int:
     cmd("import-diagram", "put a .drawio file in an entry's diagram field, or add it to a rich text field, and save it", pid, (("entry",), {}),
         (("field",), {"help": "the diagram or rich text field's uid (group.uid inside a group)"}), (("file",), {}),
         (("--out",), {"help": "save the rendered PNG here"}),
-        (("--replace",), {"type": int, "help": "rich text: replace the text's diagram number N (1 is the first) instead of adding one at the end"}))
+        (("--replace",), {"type": int, "help": "rich text: replace the text's diagram number N (1 is the first) instead of adding one at the end"}),
+        (("--caption",), {"help": "the caption printed under it (a replaced diagram keeps its own unless given; \"\" removes it)"}))
+    cmd("set-caption", "set the caption printed under an image, a diagram, or a picture in rich text, and save the entry", pid, (("entry",), {}),
+        (("field",), {"help": "the image, file, diagram or rich text field's uid (group.uid inside a group)"}),
+        (("caption",), {"help": "the caption (\"\" removes it)"}),
+        (("--number",), {"type": int, "help": "a list of images, or rich text: which picture (default 1; rich text counts images and diagrams)"}))
     cmd("export-diagram", "save an entry's diagram field, or a diagram in a rich text field, as a .drawio file", pid, (("entry",), {}),
         (("field",), {"help": "the diagram or rich text field's uid (group.uid inside a group)"}), (("--out",), {"help": "file or folder"}),
         (("--number",), {"type": int, "help": "rich text: which of the text's diagrams (default 1)"}))
@@ -2518,7 +2588,8 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "import-entries":
                 result = g.import_entries(project(), args.content_type, args.file, args.update, args.preview, args.skip_problems)
             elif c == "render-diagram": result = g.render_diagram(project(), args.file, args.out)
-            elif c == "import-diagram": result = g.import_diagram(project(), args.entry, args.field, args.file, args.out, args.replace)
+            elif c == "import-diagram": result = g.import_diagram(project(), args.entry, args.field, args.file, args.out, args.replace, args.caption)
+            elif c == "set-caption": result = g.set_caption(project(), args.entry, args.field, args.caption, args.number)
             elif c == "export-diagram": result = g.export_diagram(project(), args.entry, args.field, args.out, args.number)
             elif c == "blueprints": result = g.blueprints(project())
             elif c == "install-blueprint": result = g.install_blueprint(project(), args.blueprint)

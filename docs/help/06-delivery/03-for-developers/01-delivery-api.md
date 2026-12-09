@@ -19,6 +19,8 @@ curl -H "Authorization: Bearer gdt_…" https://cms.example.com/v1/delivery/cont
   three links deep.
 - **Languages**: `locale=fr-fr` returns translated values, falling back for anything not translated.
 - **Files and images** come with public URLs. Images resize through the URL, such as `?w=400&format=webp`.
+  Each comes with the `caption` the entry gives it (`""` when none); so do diagrams, and images in
+  rich text that have one.
 - **Documents**: published entries can also be rendered as PDF, Word or Markdown (a zip) through the API.
 
 Requests are limited per token (600 a minute by default).

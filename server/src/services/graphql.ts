@@ -148,7 +148,7 @@ const JSONScalar = new GraphQLScalarType({
 const AssetFit = new GraphQLEnumType({ name: 'AssetFit', values: { cover: {}, contain: {}, inside: {} } });
 const AssetFormat = new GraphQLEnumType({ name: 'AssetFormat', values: { webp: {}, jpeg: {}, png: {} } });
 
-const AssetType = new GraphQLObjectType<ReturnType<typeof deliveryAsset>>({
+const AssetType = new GraphQLObjectType<ReturnType<typeof deliveryAsset> & { caption?: string }>({
   name: 'Asset',
   fields: {
     id: { type: nn(GraphQLID) },
@@ -160,6 +160,7 @@ const AssetType = new GraphQLObjectType<ReturnType<typeof deliveryAsset>>({
     size: { type: nn(GraphQLInt), description: 'Bytes' },
     width: { type: GraphQLInt, description: 'Images only, in pixels' },
     height: { type: GraphQLInt },
+    caption: { type: nn(GraphQLString), description: 'The caption an entry gives the file (empty outside an entry)', resolve: a => a.caption ?? '' },
     url: {
       type: nn(GraphQLString),
       description: 'Public URL. Images can be resized and converted on the way.',
@@ -187,6 +188,7 @@ const DiagramType = new GraphQLObjectType({
   description: 'A draw.io diagram',
   fields: {
     xml: { type: nn(GraphQLString), description: 'The draw.io XML (what a .drawio file holds)' },
+    caption: { type: nn(GraphQLString), description: 'Printed under the picture (empty when none)' },
     image: { type: DiagramImageType, description: 'The rendered picture; null if it couldn’t be drawn' },
   },
 });

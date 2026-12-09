@@ -52,6 +52,11 @@ text, edit the rich text JSON yourself (`G entry`, then save the field with the 
 belongs; only `xml` matters). `G export-diagram … body --number N` saves one as a file. The MCP
 tools take `replace` and `number` the same way.
 
+A diagram can have a **caption**, printed under its picture: `--caption "How boarding works"` on
+`import-diagram` (a replaced diagram keeps its own otherwise), or `G set-caption "<project>" <entry
+id> process_flow "How boarding works"` later (in rich text, `--number N` counts its images and
+diagrams). In the value it's `"caption"` beside `"xml"`.
+
 If there's no diagram field for this, propose one (show the user the field and where it goes), then
 `G update-content-type "<project>" <uid> '{"schema": [...]}'` with it added. Adding an optional
 field isn't a breaking change. Place it in the form step where it belongs (`formLayout`).

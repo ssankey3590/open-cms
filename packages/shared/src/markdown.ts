@@ -11,6 +11,7 @@
 import { formatValue, withImages, type DocNode, type DocumentImages, type DocumentIR, type ReferenceTitles } from './document';
 import { DOCX_BLOCK_TAG, docxData, printTag, type DocxTag } from './docxTemplates';
 import { isDiagramValue } from './diagrams';
+import { assetIdOf, captionOf } from './captions';
 import type { FieldDef } from './fields';
 import { isMarkdownField, markdownFieldDoc } from './markdownText';
 import { isRichTextDoc, isRichTextEmpty, richTextToIR, type RichBlockIR, type TextRunIR } from './richText';
@@ -84,6 +85,14 @@ const linkPart = (s: string) => encodeURIComponent(s).replace(/\(/g, '%28').repl
 
 const altText = (s: string) => s.replace(/\s+/g, ' ').trim().replace(/[\\[\]]/g, m => `\\${m}`);
 const picture = (alt: string, link: string) => `![${altText(alt)}](${link})`;
+
+// A picture with a caption is a <figure> holding it and its <figcaption>; the blank lines
+// around the picture let Markdown viewers read it as Markdown inside the HTML. The caption
+// is written as typed, a line break as <br>. Without a caption, the picture alone.
+function figure(alt: string, link: string, caption = ''): string {
+  if (!caption) return picture(alt, link);
+  return `<figure>\n\n${picture(alt, link)}\n\n<figcaption>${caption.split(/\r?\n/).join('<br>')}</figcaption>\n</figure>`;
+}
 
 // ── Escaping ────────────────────────────────────────────────────────────────────────
 
@@ -168,7 +177,7 @@ function richBlocks(blocks: RichBlockIR[], media: MarkdownMedia): string[] {
         return body ? [body.split('\n').map(l => (l ? `> ${l}` : '>')).join('\n')] : [];
       }
       case 'image':
-        return b.src ? [picture(b.alt || (isDiagramId(b.assetId) ? 'Diagram' : ''), media.add(b.assetId, b.src))] : [];
+        return b.src ? [figure(b.alt || (isDiagramId(b.assetId) ? 'Diagram' : ''), media.add(b.assetId, b.src), b.caption)] : [];
     }
   });
 }
@@ -221,9 +230,9 @@ function nodes(list: DocNode[], media: MarkdownMedia, all: DocNode[]): string[] 
       }
       case 'picture': {
         const alt = n.alt || (isDiagramId(n.assetId) ? 'Diagram' : '');
-        return [picture(alt, media.add(n.assetId, n.src)), ...(n.caption ? [wrap(escapeMarkdown(n.caption), '*')] : [])];
+        return [figure(alt, media.add(n.assetId, n.src), n.caption)];
       }
-      case 'image': return [picture(n.alt, media.svg(n.svg)), ...(n.caption ? [wrap(escapeMarkdown(n.caption), '*')] : [])];
+      case 'image': return [figure(n.alt, media.svg(n.svg), n.caption)];
       case 'table': return [table(n.header, n.rows, !!n.labelColumn)];
       case 'cover': return [...nodes(n.nodes, media, all), '---'];
       case 'toc': {
@@ -275,12 +284,13 @@ export function markdownData(
 ): Record<string, unknown> {
   return docxData(schema, values, refs, system, (f, v) => {
     if (f.type === 'asset') {
-      const img = typeof v === 'string' ? images[v] : undefined;
-      return img ? new MarkdownText(() => picture(img.alt, media.add(v as string, img.src))) : formatValue(v, { ...f, multiple: false } as FieldDef, refs);
+      const id = assetIdOf(v);
+      const img = id ? images[id] : undefined;
+      return img ? new MarkdownText(() => figure(img.alt, media.add(id!, img.src), captionOf(v))) : formatValue(v, { ...f, multiple: false } as FieldDef, refs);
     }
     if (f.type === 'diagram') {
       const img = isDiagramValue(v) && v.id ? images[v.id] : undefined;
-      return img ? new MarkdownText(() => picture(f.displayName, media.add((v as { id: string }).id, img.src))) : '';
+      return img ? new MarkdownText(() => figure(f.displayName, media.add((v as { id: string }).id, img.src), captionOf(v))) : '';
     }
     if (f.type === 'rich_text') {
       return isRichTextDoc(v) && !isRichTextEmpty(v) ? new MarkdownText(() => richTextMarkdown(withImages(richTextToIR(v), images), media)) : '';

@@ -9,6 +9,7 @@
 import { BLOCK_KEY, type BlockDef, type FieldDef } from './fields';
 import type { EntryValues } from './entries';
 import { richTextPlain } from './richText';
+import { assetIdOf, captionOf } from './captions';
 
 export const CHANGE_KINDS = ['changed', 'added', 'removed'] as const;
 export type ChangeKind = (typeof CHANGE_KINDS)[number];
@@ -52,9 +53,9 @@ function oneText(field: FieldDef, value: unknown, names: ChangeNames): string {
     case 'select': return field.options.choices.find(c => c.value === value)?.label ?? String(value);
     case 'boolean': return value === true ? 'Yes' : value === false ? 'No' : String(value);
     case 'reference': return names.refs?.[String(value)] ?? 'Missing entry';
-    case 'asset': return names.assets?.[String(value)] ?? 'Missing file';
+    case 'asset': return withCaption(names.assets?.[assetIdOf(value) ?? ''] ?? 'Missing file', value);
     case 'rich_text': return richTextPlain(value);
-    case 'diagram': return 'Diagram';
+    case 'diagram': return withCaption('Diagram', value);
     case 'table': {
       if (!isObject(value)) return '';
       const rows = [value.header, ...(Array.isArray(value.rows) ? value.rows : [])];
@@ -62,6 +63,12 @@ function oneText(field: FieldDef, value: unknown, names: ChangeNames): string {
     }
     default: return rawText(value);
   }
+}
+
+// A picture's name, and its caption when it has one.
+function withCaption(name: string, value: unknown): string {
+  const caption = captionOf(value);
+  return caption ? `${name} — ${caption}` : name;
 }
 
 function rawText(value: unknown): string {

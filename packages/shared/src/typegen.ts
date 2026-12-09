@@ -56,11 +56,15 @@ export interface Asset {
   height?: number;
   /** Public URL; add ?w=, ?h=, ?fit=, ?format= to resize or convert images. */
   url: string;
+  /** The caption the entry gives the file, printed under the picture ('' when none). */
+  caption: string;
 }
 
 /** A draw.io diagram: its XML, and the rendered picture (null if it couldn't be drawn). */
 export interface Diagram {
   xml: string;
+  /** Printed under the picture ('' when none). */
+  caption: string;
   image: DiagramImage | null;
 }
 
@@ -96,7 +100,7 @@ export type RichTextBlock =
   | { type: 'bulletList'; content: RichTextListItem[] }
   | { type: 'orderedList'; attrs: { start: number }; content: RichTextListItem[] }
   | { type: 'blockquote'; content: RichTextBlock[] }
-  | { type: 'image'; attrs: { assetId: string; alt: string; url?: string; width?: number; height?: number } }
+  | { type: 'image'; attrs: { assetId: string; alt: string; caption?: string; url?: string; width?: number; height?: number } }
   /** A draw.io diagram, delivered like a diagram field's value. */
   | { type: 'diagram'; attrs: Diagram };
 

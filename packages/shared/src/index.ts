@@ -26,6 +26,7 @@ export * from './delivery';
 export * from './richText';
 export * from './tables';
 export * from './diagrams';
+export * from './captions';
 export * from './assets';
 export * from './assetFolders';
 export * from './locales';

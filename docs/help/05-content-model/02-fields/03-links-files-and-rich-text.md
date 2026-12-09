@@ -15,12 +15,16 @@ A **file / image** field holds files from the project's [asset library](../../04
 there or straight from the field. Turn on **Images only** to accept only images. Images appear in
 exported documents.
 
+In an image field, each image has a **Caption** box under it: one line of text, printed under the
+picture in exported documents and sent with it to websites. Leave it empty for no caption.
+
 ## Rich text
 
 A **rich text** field holds formatted text: headings, bold and italic, bulleted and numbered lists,
 quotes, links, images from the asset library and draw.io diagrams. Links can only go to web pages
 and email addresses. In documents, a rich text field keeps its formatting, and its images and
-diagrams print as pictures.
+diagrams print as pictures. Each image and diagram in the text has its own **Caption** box under
+it, printed under the picture.
 
 You can also format with Markdown as you type: `**bold**`, `*italics*`, `# ` at the start of a
 line for a heading, `- ` for a list and `> ` for a quote turn into formatting. Markdown pasted as

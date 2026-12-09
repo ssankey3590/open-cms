@@ -2,7 +2,8 @@ Feature: Markdown exports
   Any entry can also be exported as Markdown, from the default template or a template designed
   in the editor. The download is a zip file holding the entry's Markdown file and, beside it, a
   folder of the pictures and diagrams the document shows, which the Markdown links to. Values
-  are written as text: what someone typed never turns into Markdown formatting.
+  are written as they were typed, with no escape characters added. A picture with a caption is
+  written as a figure, so Markdown viewers show the caption under it.
 
   Background:
     Given a project "Field Guide" with members:
@@ -99,6 +100,85 @@ Feature: Markdown exports
       """
     And the exported zip's "Harbor opens_images/image-1.png" is a PNG of 40 by 30 pixels
     And the exported zip's "Harbor opens_images/diagram-1.png" is a PNG of 240 by 160 pixels
+
+  Scenario: Pictures and diagrams with a caption are written as figures
+    Given the project has a content type "Process" with fields:
+      | uid   | name  | type    | required |
+      | title | Title | text    | yes      |
+      | flow  | Flow  | diagram |          |
+    And "Eddie Editor" has created a "Process" entry with:
+      """
+      { "title": "Boarding", "flow": { "xml": "<mxGraphModel><root><mxCell id=\"0\"/></root></mxGraphModel>", "caption": "How boarding works" } }
+      """
+    And "Eddie Editor" has created a "Page" entry with:
+      """
+      {
+        "title": "Harbor opens",
+        "photo": { "assetId": "{var:harbor.png}", "caption": "The new pier" },
+        "body": { "type": "doc", "content": [
+          { "type": "image", "attrs": { "assetId": "{var:harbor.png}", "alt": "The pier at dawn", "caption": "At dawn" } },
+          { "type": "image", "attrs": { "assetId": "{var:harbor.png}", "alt": "Again" } }
+        ] }
+      }
+      """
+    When "Eddie Editor" exports the entry "Harbor opens" as Markdown
+    And the job worker runs
+    Then the exported Markdown shows:
+      """
+      ## Photo
+
+      <figure>
+
+      ![harbor](Harbor%20opens_images/image-1.png)
+
+      <figcaption>The new pier</figcaption>
+      </figure>
+
+      ## Body
+
+      <figure>
+
+      ![The pier at dawn](Harbor%20opens_images/image-1.png)
+
+      <figcaption>At dawn</figcaption>
+      </figure>
+
+      ![Again](Harbor%20opens_images/image-1.png)
+      """
+    When "Eddie Editor" exports the entry "Boarding" as Markdown
+    And the job worker runs
+    Then the exported Markdown shows:
+      """
+      ## Flow
+
+      <figure>
+
+      ![Diagram](Boarding_images/diagram-1.png)
+
+      <figcaption>How boarding works</figcaption>
+      </figure>
+      """
+
+  Scenario: A template's caption makes a figure too
+    Given the project has a document template "Poster" for "Page" with layout:
+      """
+      [{ "type": "image", "path": "photo", "caption": "Front of {{title}}" }]
+      """
+    And "Eddie Editor" has created a "Page" entry with:
+      """
+      { "title": "Harbor opens", "photo": "{var:harbor.png}" }
+      """
+    When "Eddie Editor" exports the entry "Harbor opens" as Markdown with the template "Poster"
+    And the job worker runs
+    Then the exported Markdown reads:
+      """
+      <figure>
+
+      ![harbor](Harbor%20opens_images/image-1.png)
+
+      <figcaption>Front of Harbor opens</figcaption>
+      </figure>
+      """
 
   Scenario: Rich text keeps its formatting
     Given "Eddie Editor" has created a "Page" entry with:

@@ -4,8 +4,10 @@
 // can only ever contain what the renderers know how to escape.
 //
 // Besides text, a document can hold pictures: images (project assets, by id) and draw.io
-// diagrams, whose node's attributes are a diagram field's value ({ xml, id, width, height };
-// the server renders them on save like diagram fields, see collectDiagrams).
+// diagrams, whose node's attributes are a diagram field's value ({ xml, caption, id, width,
+// height }; the server renders them on save like diagram fields, see collectDiagrams). Both
+// can have a caption (captions.ts).
+import { captionOf, cleanCaption } from './captions';
 import { cleanDiagramValue, type DiagramValue } from './diagrams';
 
 export interface RichTextMark { type: 'bold' | 'italic' | 'underline' | 'strike' | 'code' | 'link'; attrs?: { href: string } }
@@ -114,7 +116,9 @@ export function sanitizeRichText(input: unknown): { doc: RichTextDoc } | { error
         const attrs = isObject(n.attrs) ? n.attrs : {};
         if (typeof attrs.assetId !== 'string' || !ASSET_ID.test(attrs.assetId)) return fail('An image in the rich text has no file');
         const alt = typeof attrs.alt === 'string' ? attrs.alt.slice(0, 500) : '';
-        return { type: 'image', attrs: { assetId: attrs.assetId, alt } };
+        const caption = cleanCaption(attrs.caption);
+        if ('error' in caption) return fail(`An image in the rich text: ${caption.error}`);
+        return { type: 'image', attrs: { assetId: attrs.assetId, alt, ...(caption.caption && { caption: caption.caption }) } };
       }
       case 'diagram': {
         if (++diagrams > RICH_TEXT_LIMITS.maxDiagrams) fail(`Rich text can hold at most ${RICH_TEXT_LIMITS.maxDiagrams} diagrams`);
@@ -171,7 +175,9 @@ export type RichBlockIR =
   | { type: 'quote'; blocks: RichBlockIR[] }
   // The renderer gets src and size from the document's images (resolveDocument); without them it's left out.
   // A diagram is an image too, named by its render id (like a diagram field's picture node).
-  | { type: 'image'; assetId: string; alt: string; src?: string; width?: number; height?: number };
+  | { type: 'image'; assetId: string; alt: string; caption?: string; src?: string; width?: number; height?: number };
+
+const withCaption = (attrs: unknown) => { const caption = captionOf(attrs); return caption ? { caption } : {}; };
 
 export function richTextToIR(doc: RichTextDoc): RichBlockIR[] {
   const runs = (nodes: RichTextNode[] = []): TextRunIR[] => nodes.map(n => {
@@ -190,8 +196,8 @@ export function richTextToIR(doc: RichTextDoc): RichBlockIR[] {
       case 'orderedList':
         return { type: 'list', ordered: n.type === 'orderedList', start: Number(n.attrs?.start) || 1, items: (n.content ?? []).map(i => blocks(i.content)) };
       case 'blockquote': return { type: 'quote', blocks: blocks(n.content) };
-      case 'image': return { type: 'image', assetId: String(n.attrs?.assetId ?? ''), alt: String(n.attrs?.alt ?? '') };
-      case 'diagram': return { type: 'image', assetId: typeof n.attrs?.id === 'string' ? n.attrs.id : '', alt: '' };
+      case 'image': return { type: 'image', assetId: String(n.attrs?.assetId ?? ''), alt: String(n.attrs?.alt ?? ''), ...withCaption(n.attrs) };
+      case 'diagram': return { type: 'image', assetId: typeof n.attrs?.id === 'string' ? n.attrs.id : '', alt: '', ...withCaption(n.attrs) };
       default: return { type: 'paragraph', runs: runs(n.content) };
     }
   });

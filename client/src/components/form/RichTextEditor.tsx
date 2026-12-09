@@ -11,7 +11,7 @@ import { EditorContent, Node, NodeViewWrapper, ReactNodeViewRenderer, useEditor,
 import { NodeSelection } from '@tiptap/pm/state';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import StarterKit from '@tiptap/starter-kit';
-import { SAFE_HREF, isRichTextDoc, pastedMarkdown, type DiagramValue } from '@opencms/shared';
+import { SAFE_HREF, isRichTextDoc, pastedMarkdown } from '@opencms/shared';
 import { AssetLibrary } from '../assets/AssetLibrary';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -34,11 +34,23 @@ import UndoIcon from '@mui/icons-material/Undo';
 import { visuallyHidden } from '../../theme';
 import { Dialog } from '../ui';
 import { useAssets, type AssetSource } from './assetContext';
-import { DRAWIO_FILE_ACCEPT, renderDiagram, useDiagrams, type DiagramSource } from './diagramContext';
+import { DRAWIO_FILE_ACCEPT, renderDiagram, useDiagrams, type DiagramSource, type RenderedDiagram } from './diagramContext';
 import { DiagramExportButton, DiagramPicture, DrawioEditor, DrawioIcon } from './drawio';
+import { CaptionField } from './CaptionField';
 
-// An image is one of the project's assets, stored by id (and alt text); the editor shows
-// it through the assets API. Pasted <img>s without an asset id aren't taken in.
+// A picture's caption, kept in HTML (copy and paste between editors) as data-caption.
+const captionAttribute = {
+  default: '',
+  parseHTML: (el: HTMLElement) => el.getAttribute('data-caption') ?? '',
+  renderHTML: (a: Record<string, unknown>) => (a.caption ? { 'data-caption': a.caption } : {}),
+};
+
+// Events in a node view's own controls (buttons, the caption box) are theirs; ProseMirror
+// handles the rest (selecting and dragging the node).
+const ownControls = ({ event }: { event: Event }) => event.target instanceof Element && !!event.target.closest('[data-picture-controls]');
+
+// An image is one of the project's assets, stored by id (with alt text and a caption); the
+// editor shows it through the assets API. Pasted <img>s without an asset id aren't taken in.
 const AssetImage = Node.create<{ src: (assetId: string) => string | null }>({
   name: 'image',
   group: 'block',
@@ -51,6 +63,7 @@ const AssetImage = Node.create<{ src: (assetId: string) => string | null }>({
     return {
       assetId: { default: null, parseHTML: el => el.getAttribute('data-asset-id'), renderHTML: a => ({ 'data-asset-id': a.assetId }) },
       alt: { default: '', parseHTML: el => el.getAttribute('alt') ?? '', renderHTML: a => ({ alt: a.alt }) },
+      caption: captionAttribute,
     };
   },
   parseHTML() {
@@ -60,13 +73,34 @@ const AssetImage = Node.create<{ src: (assetId: string) => string | null }>({
     const src = this.options.src(String(node.attrs.assetId));
     return ['img', { ...HTMLAttributes, ...(src && { src }), class: 'rich-image' }];
   },
+  addNodeView() {
+    return ReactNodeViewRenderer(ImageView, { stopEvent: ownControls });
+  },
 });
 
 // What node views need from their editor. They render inside EditorContent (as portals),
 // so they see this, and the form's diagram source, as React context.
 const EditorInfo = createContext<{ label: string; editable: boolean }>({ label: '', editable: false });
 
-// A draw.io diagram: its attributes are a diagram field's value ({ xml, id, width, height }),
+// An image in the text: the picture, and its caption under it.
+function ImageView({ node, updateAttributes, selected, extension }: ReactNodeViewProps) {
+  const { label, editable } = useContext(EditorInfo);
+  const src = (extension.options as { src: (assetId: string) => string | null }).src(String(node.attrs.assetId));
+  const alt = typeof node.attrs.alt === 'string' ? node.attrs.alt : '';
+  return (
+    <NodeViewWrapper>
+      <Stack spacing={0.5} sx={{ my: 1, p: 0.5, borderRadius: 1, outline: selected ? '2px solid' : 'none', outlineColor: 'primary.main' }}>
+        {src && <img src={src} alt={alt} className="rich-image" />}
+        <Box data-picture-controls>
+          <CaptionField name={`${label} image${alt ? ` “${alt}”` : ''}: caption`} value={typeof node.attrs.caption === 'string' ? node.attrs.caption : ''}
+            disabled={!editable} onChange={caption => updateAttributes({ caption })} />
+        </Box>
+      </Stack>
+    </NodeViewWrapper>
+  );
+}
+
+// A draw.io diagram: its attributes are a diagram field's value ({ xml, caption, id, width, height }),
 // which the server renders and checks on save like a diagram field's. In HTML (copy and
 // paste between editors) it's a <div data-xml>.
 const Diagram = Node.create({
@@ -85,6 +119,7 @@ const Diagram = Node.create({
       id: { default: null, parseHTML: el => el.getAttribute('data-diagram-id'), renderHTML: a => (a.id ? { 'data-diagram-id': a.id } : {}) },
       width: number('width'),
       height: number('height'),
+      caption: captionAttribute,
     };
   },
   parseHTML() {
@@ -94,16 +129,12 @@ const Diagram = Node.create({
     return ['div', HTMLAttributes];
   },
   addNodeView() {
-    // The buttons under the picture handle their own events; ProseMirror handles the rest
-    // (selecting and dragging the diagram).
-    return ReactNodeViewRenderer(DiagramView, {
-      stopEvent: ({ event }) => event.target instanceof Element && !!event.target.closest('[data-diagram-controls]'),
-    });
+    return ReactNodeViewRenderer(DiagramView, { stopEvent: ownControls });
   },
 });
 
-// A diagram in the text: its picture, and buttons to edit it in draw.io, replace it with a
-// .drawio file, export it, or remove it (read-only editors offer the export only).
+// A diagram in the text: its picture and caption, and buttons to edit it in draw.io, replace
+// it with a .drawio file, export it, or remove it (read-only editors offer the export only).
 function DiagramView({ node, updateAttributes, deleteNode, selected }: ReactNodeViewProps) {
   const { label, editable } = useContext(EditorInfo);
   const source = useDiagrams();
@@ -140,7 +171,11 @@ function DiagramView({ node, updateAttributes, deleteNode, selected }: ReactNode
         my: 1, p: 0.5, borderRadius: 1, outline: selected ? '2px solid' : 'none', outlineColor: 'primary.main',
       }}>
         <DiagramPicture image={id ? source?.known[id] : undefined} alt={`${label} (diagram)`} />
-        <Stack direction="row" spacing={1} useFlexGap data-diagram-controls sx={{ flexWrap: 'wrap' }}>
+        <Box data-picture-controls>
+          <CaptionField name={`${name}: caption`} value={typeof node.attrs.caption === 'string' ? node.attrs.caption : ''}
+            disabled={!editable} onChange={caption => updateAttributes({ caption })} />
+        </Box>
+        <Stack direction="row" spacing={1} useFlexGap data-picture-controls sx={{ flexWrap: 'wrap' }}>
           {canEdit && <Button size="small" variant="outlined" disabled={busy} onClick={() => { setError(''); setEditing(true); }}>Edit diagram</Button>}
           {canEdit && (
             <Button size="small" variant="outlined" component="label" disabled={busy}>
@@ -341,7 +376,7 @@ function NewDiagram({ editor, label, source, button }: { editor: Editor; label: 
   const placed = useRef<PMNode | null>(null);
   const name = `${label} diagram`;
 
-  function place(value: Required<DiagramValue>) {
+  function place(value: RenderedDiagram) {
     const { state, view } = editor;
     const before = placed.current;
     let at = -1;

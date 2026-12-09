@@ -101,7 +101,7 @@ function richHtml(blocks: RichBlockIR[], imageOrigin?: string): string {
         return `<${tag}${start}>${b.items.map(i => `<li>${richHtml(i, imageOrigin)}</li>`).join('')}</${tag}>`;
       }
       case 'quote': return `<blockquote>${richHtml(b.blocks, imageOrigin)}</blockquote>`;
-      case 'image': return b.src ? imgHtml(b.src, b.alt, 100, undefined, imageOrigin) : '';
+      case 'image': return b.src ? imgHtml(b.src, b.alt, 100, b.caption, imageOrigin) : '';
     }
   }).join('');
 }
