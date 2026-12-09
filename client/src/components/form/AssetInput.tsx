@@ -10,7 +10,7 @@ import Typography from '@mui/material/Typography';
 import CloseIcon from '@mui/icons-material/Close';
 import { Dialog } from '../ui';
 import { useAssets } from './assetContext';
-import { CaptionField } from './CaptionField';
+import { CAPTIONED_PICTURE_WIDTH, CaptionField } from './CaptionField';
 
 interface Chosen { id: string; caption: string }
 
@@ -38,7 +38,7 @@ export function AssetInput({ field, value, onChange, disabled }: {
     onChange(field.multiple ? values : values[0] ?? '');
   };
   const canAdd = !disabled && (field.multiple || items.length === 0);
-  const width = imagesOnly ? 224 : 160;
+  const width = imagesOnly ? CAPTIONED_PICTURE_WIDTH : 160;
 
   return (
     <Stack spacing={1}>

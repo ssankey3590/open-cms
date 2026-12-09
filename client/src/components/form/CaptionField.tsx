@@ -2,6 +2,10 @@ import { CAPTION_MAX_LENGTH } from '@opencms/shared';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
+// The width of a picture with its caption box under it: an image's card, and the least a
+// diagram's takes (a wider diagram's caption box is as wide as the diagram).
+export const CAPTIONED_PICTURE_WIDTH = 224;
+
 // A picture's caption (captions.ts in shared): one line of text, printed under the picture
 // in documents. `name` is the box's accessible name (several pictures can be on a page);
 // a read-only form shows the caption as text.
