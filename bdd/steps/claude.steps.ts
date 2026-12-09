@@ -262,6 +262,13 @@ Then('the command\'s error names the field {string}', function (this: OpenCMSWor
   assert.ok(typeof message === 'string' && message.length > 0, `No message for "${field}": ${describeRun(run)}`);
 });
 
+Then('the command\'s output {string} has {int} item(s)', function (this: OpenCMSWorld, key: string, count: number) {
+  const run = lastRun(this);
+  const value = valueAt(output(run), key);
+  assert.ok(Array.isArray(value), `"${key}" isn't a list: ${describeRun(run)}`);
+  assert.equal(value.length, count, describeRun(run));
+});
+
 Then('the command\'s output {string} is remembered as {string}', function (this: OpenCMSWorld, key: string, name: string) {
   const run = lastRun(this);
   const value = valueAt(output(run), key);

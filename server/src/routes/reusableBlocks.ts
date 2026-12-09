@@ -17,6 +17,7 @@ import {
   checkContentTypeSchema, checkFormLayout, loadContentTypeUids, loadGlobalFieldMap, loadReusableVersions, parseUid, requireAcknowledgement,
 } from '../services/schemas';
 import { teamSectionBlocks } from '../services/sections';
+import { mayRemoveFromTemplates, removalOf, removeFieldsFromTemplates, templateFieldUsesIn } from '../services/templateFieldRemoval';
 
 // Mounted at /api/projects/:projectId/reusable-blocks (after loadProject). Block types
 // defined once for the project (shared/reusableBlocks.ts). Saving one makes a new version
@@ -237,17 +238,21 @@ router.get('/:uid/updates', canRead, async (req: Request<{ uid: string }>, res: 
 const applyBody = z.object({
   contentTypes: z.array(z.string().regex(UID_PATTERN)).min(1).max(200).optional(),   // omitted: all on an older version
   acknowledgeBreakingChanges: z.boolean().optional(),
+  // Also take the removed fields out of those content types' block templates (templates.manage).
+  removeFromTemplates: z.boolean().optional(),
 });
 
 // POST /reusable-blocks/:uid/apply — gives the latest version to the content types, all in
 // one transaction, each as a content type save (new version, moved values). Changes that
 // could affect entries need acknowledgeBreakingChanges (409 breaking_changes, listed per
-// content type); one the new version would make invalid refuses it all (400 invalid_update).
+// content type, with the removed fields their templates print); one the new version would
+// make invalid refuses it all (400 invalid_update).
 router.post('/:uid/apply', canApply, async (req: Request<{ uid: string }>, res: Response) => {
   const uid = parseUid(req.params.uid);
   const body = parseBody(applyBody, req.body);
   const repos = forProject(req.project!._id);
   const actor: ObjectId = req.user!.id;
+  const canEditTemplates = mayRemoveFromTemplates(req.access!.permissions, body.removeFromTemplates);
 
   const result = await withTransaction(async session => {
     const block = await loadBlock(repos, uid, session);
@@ -255,10 +260,14 @@ router.post('/:uid/apply', canApply, async (req: Request<{ uid: string }>, res: 
     const problems = updates.filter(u => u.problem).map(u => `${u.ct.title}: ${u.problem}`);
     if (problems.length) throw badRequest(`The latest version would make content types invalid. ${problems.join('. ')}`, { code: 'invalid_update', problems });
     const changes: SchemaChange[] = updates.flatMap(u => u.plan!.changes.map(c => ({ ...c, path: `${u.ct.title} › ${c.path}` })));
-    requireAcknowledgement(changes, body.acknowledgeBreakingChanges, { usedBy: updates.map(u => ({ uid: u.ct.uid, title: u.ct.title })) });
+    if (changes.some(c => c.breaking) && !body.acknowledgeBreakingChanges) {
+      const templateFields = canEditTemplates ? await templateFieldUsesIn(repos, updates.map(u => removalOf(u.plan!))) : [];
+      requireAcknowledgement(changes, false, { usedBy: updates.map(u => ({ uid: u.ct.uid, title: u.ct.title })), templateFields });
+    }
 
     for (const u of updates) {
       await saveContentType(repos, u.plan!, actor, 'reusable_block_updated', session, { reusableBlock: { uid, version: block.version } });
+      if (body.removeFromTemplates) await removeFieldsFromTemplates(repos, removalOf(u.plan!), actor, session);
     }
     await recordAudit({
       projectId: repos.projectId, actorId: actor, action: 'reusable_block.applied', target: target('reusable_block', uid),

@@ -315,13 +315,19 @@ class OpenCMS:
     def create_global_field(self, pid: str, definition: dict) -> dict:
         return self.post(f"/projects/{pid}/global-fields", definition)
 
-    def update_global_field(self, pid: str, uid: str, changes: dict, acknowledge: bool = False) -> dict:
+    def update_global_field(self, pid: str, uid: str, changes: dict, acknowledge: bool = False, remove_from_templates: bool = False) -> dict:
+        """Saves changes (title, description, schema, moves); every content type using it gets them. A save that removes fields
+        those content types' block templates print lists them in the 409's details.templateFields (contentType, path,
+        entriesWithValue, templates); remove_from_templates=True (with acknowledge, templates.manage) also takes them out of
+        those templates. Ask the user first."""
         cur = self.get(f"/projects/{pid}/global-fields/{uid}")
         body = {k: cur.get(k) for k in ("title", "description", "schema")}
         body.update(changes)
         body["version"] = cur["version"]
         if acknowledge:
             body["acknowledgeBreakingChanges"] = True
+        if remove_from_templates:
+            body["removeFromTemplates"] = True
         return self.put(f"/projects/{pid}/global-fields/{uid}", body)
 
     # ── Reusable blocks: block types defined once, offered by many blocks fields ─
@@ -380,11 +386,16 @@ class OpenCMS:
         title, uses, changes: [{path, message, breaking}], entryCount, problem?}]}. Changes nothing."""
         return self.get(f"/projects/{pid}/reusable-blocks/{uid}/updates")
 
-    def apply_reusable_block(self, pid: str, uid: str, content_types: list[str] | None = None, acknowledge: bool = False) -> dict:
+    def apply_reusable_block(self, pid: str, uid: str, content_types: list[str] | None = None, acknowledge: bool = False,
+                             remove_from_templates: bool = False) -> dict:
         """Gives the latest version to the content types named (default: all using an older one), each with a new version;
         fields the block's versions moved take their values along. Changes that could affect entries need acknowledge=True
-        (409 breaking_changes lists them: show them to the user first). Returns {version, updated: [{uid, title, version}]}."""
+        (409 breaking_changes lists them, and in details.templateFields the removed fields those content types' block
+        templates print: show them to the user first); remove_from_templates=True (templates.manage) also takes those out of
+        the templates. Returns {version, updated: [{uid, title, version}]}."""
         body: dict = {"acknowledgeBreakingChanges": True} if acknowledge else {}
+        if remove_from_templates:
+            body["removeFromTemplates"] = True
         if content_types:
             body["contentTypes"] = content_types
         return self.post(f"/projects/{pid}/reusable-blocks/{uid}/apply", body)
@@ -2214,11 +2225,13 @@ def main(argv: list[str] | None = None) -> int:
     cmd("reusable-block-updates", "what the latest version would change in each content type using an older one", pid, (("uid",), {}))
     cmd("apply-reusable-block", "give the latest version to content types (default: all using an older one)", pid, (("uid",), {}),
         (("--content-types",), {"help": "comma-separated uids"}),
-        (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"}))
+        (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"}),
+        (("--remove-from-templates",), {"action": "store_true", "help": "also take removed fields out of the document templates that print them"}))
     cmd("create-global-field", "from JSON {title, uid?, description?, schema}", pid, (("definition",), {"help": "JSON, @file or -"}))
     cmd("global-field", "one global field with its schema", pid, (("uid",), {}))
     cmd("update-global-field", "save changes (JSON with any of title, description, schema); content types using it get them too", pid,
-        (("uid",), {}), (("changes",), {"help": "JSON, @file or -"}), (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"}))
+        (("uid",), {}), (("changes",), {"help": "JSON, @file or -"}), (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"}),
+        (("--remove-from-templates",), {"action": "store_true", "help": "also take removed fields out of the document templates that print them"}))
     team = (("team",), {"help": "team id, slug or name"})
     ack = (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"})
     cmd("sections", "a team's sections (the pages of flexible documents)", team)
@@ -2507,8 +2520,9 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "add-reusable-block": result = g.add_reusable_block(project(), args.content_type, args.blocks_field, args.block, args.as_uid, args.name)
             elif c == "reusable-block-updates": result = g.reusable_block_updates(project(), args.uid)
             elif c == "apply-reusable-block":
-                result = g.apply_reusable_block(project(), args.uid, [x.strip() for x in (args.content_types or "").split(",") if x.strip()] or None, args.acknowledge)
-            elif c == "update-global-field": result = g.update_global_field(project(), args.uid, read_json(args.changes), args.acknowledge)
+                result = g.apply_reusable_block(project(), args.uid, [x.strip() for x in (args.content_types or "").split(",") if x.strip()] or None, args.acknowledge,
+                                                args.remove_from_templates)
+            elif c == "update-global-field": result = g.update_global_field(project(), args.uid, read_json(args.changes), args.acknowledge, args.remove_from_templates)
             elif c == "content-type-from-entry":
                 result = g.content_type_from_entry(project(), args.entry, args.title, args.uid, not args.no_copy)
             elif c == "delete-team": result = g.delete_team(g.find_team(args.team)["id"], args.confirm)

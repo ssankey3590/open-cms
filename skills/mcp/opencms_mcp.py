@@ -357,12 +357,15 @@ TOOLS: list[dict] = [
     {"name": "opencms_global_fields",
      "description": "A project's global fields (reusable groups of fields), one with its schema (uid), or change them: action create "
                     "(definition = {title, uid?, description?, schema}) or update (changes = any of title, description, schema; every "
-                    "content type using it gets the change, so breaking changes need acknowledge after the user agrees). Read the "
+                    "content type using it gets the change, so breaking changes need acknowledge after the user agrees; removed fields "
+                    "those content types' block templates print are listed in details.templateFields: ask the user whether to also "
+                    "take them out of those templates, remove_from_templates). Read the "
                     "'content-model' reference before writing a schema.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT,
                      "action": S("default list", enum=["list", "create", "update"]), "uid": S("the global field (update; or to read one)"),
                      "definition": OBJ("create: the global field"), "changes": OBJ("update: the changes"),
-                     "acknowledge": {"type": "boolean", "description": "update: confirm changes that affect existing entries"}},
+                     "acknowledge": {"type": "boolean", "description": "update: confirm changes that affect existing entries"},
+                     "remove_from_templates": {"type": "boolean", "description": "update: also remove removed fields from the document templates that print them"}},
                      "required": ["project"]}},
     {"name": "opencms_translate_entry",
      "description": "Save an entry's translation into one of the project's languages (see opencms_languages): fields = the translatable "
@@ -401,7 +404,8 @@ TOOLS: list[dict] = [
                     "uid path; optional as_uid, name), updates (uid: what the latest version would change in each content type using an "
                     "older one) and apply (uid, content_types: default all on an older version; gives them the latest version, values of "
                     "moved fields move along; changes that could affect entries fail with 409 breaking_changes until acknowledge is true: "
-                    "show them to the user first).",
+                    "show them to the user first, with details.templateFields, the removed fields their block templates print, which "
+                    "remove_from_templates also takes out of those templates if the user wants).",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT,
                      "action": S("default list", enum=["list", "get", "create", "update", "delete", "add_to_content_type", "updates", "apply"]),
                      "uid": S("the reusable block's uid"), "definition": OBJ("create: {title, uid?, description?, titleField?, fields}"),
@@ -409,7 +413,8 @@ TOOLS: list[dict] = [
                      "content_type": S("add_to_content_type: the content type's uid"), "blocks_field": S("add_to_content_type: the blocks field's uid path"),
                      "as_uid": S("add_to_content_type: the block type's uid (default: the block's)"), "name": S("add_to_content_type: its name (default: the block's title)"),
                      "content_types": {"type": "array", "items": {"type": "string"}, "description": "apply: content type uids (default: all on an older version)"},
-                     "acknowledge": {"type": "boolean", "description": "apply: confirm changes that could affect existing entries"}},
+                     "acknowledge": {"type": "boolean", "description": "apply: confirm changes that could affect existing entries"},
+                     "remove_from_templates": {"type": "boolean", "description": "apply: also remove removed fields from the document templates that print them"}},
                      "required": ["project"]}},
     {"name": "opencms_bulk",
      "description": "Do one thing to many entries at once (at most 100), as the app's selection toolbar does: action publish or "
@@ -715,7 +720,7 @@ def call_tool(name: str, a: dict):
     if name == "opencms_global_fields":
         action, p = a.get("action") or "list", pid()
         if action == "create": return g.create_global_field(p, a["definition"])
-        if action == "update": return g.update_global_field(p, a["uid"], a["changes"], bool(a.get("acknowledge")))
+        if action == "update": return g.update_global_field(p, a["uid"], a["changes"], bool(a.get("acknowledge")), bool(a.get("remove_from_templates")))
         return g.global_field(p, a["uid"]) if a.get("uid") else g.global_fields(p)
     if name == "opencms_translate_entry":
         return g.translate_entry(pid(), a["entry_id"], a["locale"], a["fields"])
@@ -743,7 +748,7 @@ def call_tool(name: str, a: dict):
         if action == "add_to_content_type":
             return g.add_reusable_block(p, a.get("content_type") or "", a.get("blocks_field") or "", a["uid"], a.get("as_uid"), a.get("name"))
         if action == "updates": return g.reusable_block_updates(p, a["uid"])
-        if action == "apply": return g.apply_reusable_block(p, a["uid"], a.get("content_types"), bool(a.get("acknowledge")))
+        if action == "apply": return g.apply_reusable_block(p, a["uid"], a.get("content_types"), bool(a.get("acknowledge")), bool(a.get("remove_from_templates")))
         raise OpenCMSError(400, f"Unknown action {action}")
     if name == "opencms_bulk":
         if not a.get("entry_ids") and not a.get("content_type"):

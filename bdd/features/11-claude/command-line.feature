@@ -855,6 +855,69 @@ Feature: Claude's command line
       { "version": 3, "layout": [{ "type": "heading", "text": "{{title}}" }] }
       """
 
+  Scenario: Removing fields from the templates when updating to a reusable block's version or saving a global field
+    Given the project has a reusable block "Quote" with fields:
+      """
+      [{ "uid": "text", "displayName": "Text", "type": "text" }, { "uid": "author", "displayName": "Author", "type": "text" }]
+      """
+    And the project has a content type "Story" with the reusable block "Quote" as a block type
+    And the project has a document template "Story kit" for "Story" with layout:
+      """
+      [{ "type": "heading", "level": 1, "text": "{{title}}" }, { "type": "repeat", "path": "body", "alias": "b", "children": [{ "type": "text", "text": "{{b.text}}" }, { "type": "text", "text": "{{b.author}}" }] }]
+      """
+    And "Olive Owner" has created a "Story" entry with:
+      """
+      { "title": "Launch", "body": [{ "_block": "quote", "text": "We did it", "author": "Ann" }] }
+      """
+    And "Olive Owner" has saved the reusable block "Quote" with fields:
+      """
+      [{ "uid": "text", "displayName": "Text", "type": "text" }]
+      """
+    And the project has a global field "Contact" with schema:
+      """
+      [{ "uid": "name", "displayName": "Name", "type": "text" }, { "uid": "phone", "displayName": "Phone", "type": "text" }]
+      """
+    And the project has a content type "Person" with schema:
+      """
+      [{ "uid": "title", "displayName": "Title", "type": "text", "required": true }, { "uid": "contact", "displayName": "Contact", "type": "global_field", "globalFieldUid": "contact" }]
+      """
+    And the project has a document template "Card" for "Person" with layout:
+      """
+      [{ "type": "heading", "level": 1, "text": "{{title}}" }, { "type": "text", "text": "{{contact.name}}" }, { "type": "text", "text": "{{contact.phone}}" }]
+      """
+    And "Olive Owner" has created a "Person" entry with:
+      """
+      { "title": "Ann", "contact": { "name": "Ann Lee", "phone": "555 0100" } }
+      """
+    When Claude runs `opencms.py apply-reusable-block "Harbor Site" quote`
+    Then the command fails with status 409 and code "breaking_changes"
+    And the command's error contains:
+      """
+      { "details": { "templateFields": [{ "contentType": { "uid": "story" }, "field": ["body", "quote", "author"], "path": "Story › Body › Quote › Author", "entriesWithValue": 1, "templates": [{ "name": "Story kit" }] }] } }
+      """
+    When Claude runs `opencms.py apply-reusable-block "Harbor Site" quote --acknowledge --remove-from-templates`
+    Then the command succeeds
+    When Claude runs `opencms.py template "Harbor Site" "Story kit"`
+    Then the command's output contains:
+      """
+      { "version": 3, "layout": [{ "type": "heading" }, { "type": "repeat", "children": [{ "type": "text", "text": "{{b.text}}" }] }] }
+      """
+    And the command's output "layout.1.children" has 1 items
+    When Claude runs `opencms.py update-global-field "Harbor Site" contact '{"schema": [{"uid": "name", "displayName": "Name", "type": "text"}]}'`
+    Then the command fails with status 409 and code "breaking_changes"
+    And the command's error contains:
+      """
+      { "details": { "templateFields": [{ "contentType": { "uid": "person" }, "path": "Person › Contact › Phone", "entriesWithValue": 1, "templates": [{ "name": "Card" }] }] } }
+      """
+    When Claude runs `opencms.py update-global-field "Harbor Site" contact '{"schema": [{"uid": "name", "displayName": "Name", "type": "text"}]}' --acknowledge --remove-from-templates`
+    Then the command succeeds
+    When Claude runs `opencms.py template "Harbor Site" "Card"`
+    Then the command's output contains:
+      """
+      { "version": 3, "layout": [{ "type": "heading" }, { "type": "text", "text": "{{contact.name}}" }] }
+      """
+    And the command's output "layout" has 2 items
+
   Scenario: Saving a Word template's file, and replacing it
     Given a Word file "kit.docx" with the paragraphs:
       """

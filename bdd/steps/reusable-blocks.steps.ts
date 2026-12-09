@@ -125,6 +125,13 @@ When('{string} confirms the update', async function (this: OpenCMSWorld, actor: 
   await this.send(actor, 'POST', update.path, { ...update.body, acknowledgeBreakingChanges: true });
 });
 
+// The confirmation's "Also remove these fields from the document templates".
+When('{string} confirms the update and removes the fields from the templates', async function (this: OpenCMSWorld, actor: string) {
+  const update = this.vars.get(LAST_UPDATE) as Update | undefined;
+  if (!update) throw new Error('No content type has been updated to a reusable block’s version in this scenario');
+  await this.send(actor, 'POST', update.path, { ...update.body, acknowledgeBreakingChanges: true, removeFromTemplates: true });
+});
+
 // ── The team library ────────────────────────────────────────────────────────────────
 
 Then('the {string} content type of project {string} uses no reusable blocks', async function (this: OpenCMSWorld, uid: string, project: string) {

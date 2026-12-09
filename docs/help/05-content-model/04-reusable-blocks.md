@@ -30,6 +30,11 @@ in each one; changes that could affect existing entries are marked **May affect 
 the content types to update and select **Update selected**; you're asked to confirm changes that
 could affect entries. Each content type gets a new version, as when you save it.
 
+When the new version removes fields that those content types' document templates print, and
+entries still hold values in them, the confirmation can also take them out of the templates: tick
+**Also remove these fields from the document templates** before **Update anyway** (see
+[Removing fields from document templates too](01-content-types.md#removing-fields-from-document-templates-too)).
+
 You can also update one content type from its builder: select the block type and choose **Use
 version …**, then save the content type.
 

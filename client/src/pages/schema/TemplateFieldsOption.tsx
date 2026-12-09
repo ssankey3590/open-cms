@@ -20,7 +20,7 @@ export function TemplateFieldsOption({ fields, checked, onChange }: {
       />
       <Box component="ul" sx={{ m: 0, pl: 3 }}>
         {fields.map(f => (
-          <li key={f.field.join('.')}>
+          <li key={`${f.contentType?.uid ?? ''}:${f.field.join('.')}`}>
             <strong>{f.path}</strong> in {f.templates.map(t => `"${t.name}"`).join(', ')}{' '}
             <Typography component="span" variant="body2" color="text.secondary">
               ({f.entriesWithValue === 0 ? 'no entries have a value' : `${f.entriesWithValue} entr${f.entriesWithValue === 1 ? 'y has' : 'ies have'} a value`})

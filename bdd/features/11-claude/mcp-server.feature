@@ -1003,6 +1003,83 @@ Feature: Claude Desktop's connector
       { "version": 3, "layout": [{ "type": "heading" }, { "type": "table", "columns": [{ "header": "Name" }] }] }
       """
 
+  Scenario: Removing fields from the templates when updating to a reusable block's version or saving a global field, with tools
+    Given the project has a reusable block "Quote" with fields:
+      """
+      [{ "uid": "text", "displayName": "Text", "type": "text" }, { "uid": "author", "displayName": "Author", "type": "text" }]
+      """
+    And the project has a content type "Story" with the reusable block "Quote" as a block type
+    And the project has a document template "Story kit" for "Story" with layout:
+      """
+      [{ "type": "heading", "level": 1, "text": "{{title}}" }, { "type": "repeat", "path": "body", "alias": "b", "children": [{ "type": "text", "text": "{{b.text}}" }, { "type": "text", "text": "{{b.author}}" }] }]
+      """
+    And "Olive Owner" has created a "Story" entry with:
+      """
+      { "title": "Launch", "body": [{ "_block": "quote", "text": "We did it", "author": "Ann" }] }
+      """
+    And "Olive Owner" has saved the reusable block "Quote" with fields:
+      """
+      [{ "uid": "text", "displayName": "Text", "type": "text" }]
+      """
+    And the project has a global field "Contact" with schema:
+      """
+      [{ "uid": "name", "displayName": "Name", "type": "text" }, { "uid": "phone", "displayName": "Phone", "type": "text" }]
+      """
+    And the project has a content type "Person" with schema:
+      """
+      [{ "uid": "title", "displayName": "Title", "type": "text", "required": true }, { "uid": "contact", "displayName": "Contact", "type": "global_field", "globalFieldUid": "contact" }]
+      """
+    And the project has a document template "Card" for "Person" with layout:
+      """
+      [{ "type": "heading", "level": 1, "text": "{{title}}" }, { "type": "text", "text": "{{contact.name}}" }, { "type": "text", "text": "{{contact.phone}}" }]
+      """
+    And "Olive Owner" has created a "Person" entry with:
+      """
+      { "title": "Ann", "contact": { "name": "Ann Lee", "phone": "555 0100" } }
+      """
+    When Claude Desktop calls the tool "opencms_reusable_blocks" with:
+      """
+      { "project": "Harbor Site", "action": "apply", "uid": "quote" }
+      """
+    Then the tool call fails with:
+      """
+      { "status": 409, "details": { "code": "breaking_changes", "templateFields": [{ "path": "Story › Body › Quote › Author", "entriesWithValue": 1 }] } }
+      """
+    When Claude Desktop calls the tool "opencms_reusable_blocks" with:
+      """
+      { "project": "Harbor Site", "action": "apply", "uid": "quote", "acknowledge": true, "remove_from_templates": true }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_template" with:
+      """
+      { "project": "Harbor Site", "template": "Story kit" }
+      """
+    Then the tool's result contains:
+      """
+      { "version": 3, "layout": [{ "type": "heading" }, { "type": "repeat", "children": [{ "text": "{{b.text}}" }] }] }
+      """
+    When Claude Desktop calls the tool "opencms_global_fields" with:
+      """
+      { "project": "Harbor Site", "action": "update", "uid": "contact", "changes": { "schema": [{ "uid": "name", "displayName": "Name", "type": "text" }] } }
+      """
+    Then the tool call fails with:
+      """
+      { "status": 409, "details": { "code": "breaking_changes", "templateFields": [{ "path": "Person › Contact › Phone", "entriesWithValue": 1 }] } }
+      """
+    When Claude Desktop calls the tool "opencms_global_fields" with:
+      """
+      { "project": "Harbor Site", "action": "update", "uid": "contact", "acknowledge": true, "remove_from_templates": true, "changes": { "schema": [{ "uid": "name", "displayName": "Name", "type": "text" }] } }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_template" with:
+      """
+      { "project": "Harbor Site", "template": "Card" }
+      """
+    Then the tool's result contains:
+      """
+      { "version": 3, "layout": [{ "type": "heading" }, { "type": "text", "text": "{{contact.name}}" }] }
+      """
+
   Scenario: Changing and deleting a template with a tool
     Given the project has a document template "Press kit" for "Press release"
     When Claude Desktop calls the tool "opencms_template" with:

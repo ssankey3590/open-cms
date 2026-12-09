@@ -97,7 +97,7 @@ When('{string} confirms the changes', async function (this: OpenCMSWorld, actor:
 // The confirmation's "Also remove these fields from the document templates".
 When('{string} confirms the changes and removes the fields from the templates', async function (this: OpenCMSWorld, actor: string) {
   const save = this.vars.get(LAST_SAVE) as Save | undefined;
-  if (!save) throw new Error('No content type has been saved in this scenario');
+  if (!save) throw new Error('No content type or global field has been saved in this scenario');
   await sendSave(this, { ...save, actor, body: { ...save.body, acknowledgeBreakingChanges: true, removeFromTemplates: true } });
 });
 

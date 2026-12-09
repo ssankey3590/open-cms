@@ -67,6 +67,9 @@ same save: the blocks that print them go (with a heading just before that names 
 their placeholders, table columns and rows are taken out of other text. Word and Markdown
 templates only print the content type's current fields, so they need nothing.
 
+Saving a global field and updating content types to a reusable block's latest version can remove
+fields too, so their confirmations offer the same for each content type they change.
+
 You need the right to manage document templates for this option.
 
 ## Deleting

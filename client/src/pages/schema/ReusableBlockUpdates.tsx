@@ -10,6 +10,7 @@ import { Card, CheckboxField, Dialog, ErrorText, Loading, Muted } from '../../co
 import type { BreakingChangesDetails, ReusableBlock, ReusableBlockUpdates as Updates } from '../../types/api';
 import { ApiError, api, errorCode, errorMessage } from '../../utils/api';
 import { useApi } from '../../utils/useApi';
+import { TemplateFieldsOption } from './TemplateFieldsOption';
 
 // The content types using a reusable block, and updating those on an older version to the
 // latest: what it would change in each (breaking changes marked), then the ones picked,
@@ -23,6 +24,7 @@ export function ReusableBlockUpdates({ path, block, canApply, onApplied }: {
   const updates = useApi<Updates>(`${path}/updates`);
   const [picked, setPicked] = useState<Set<string> | null>(null);
   const [breaking, setBreaking] = useState<BreakingChangesDetails | null>(null);
+  const [removeFromTemplates, setRemoveFromTemplates] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
@@ -41,8 +43,10 @@ export function ReusableBlockUpdates({ path, block, canApply, onApplied }: {
     setBusy(true);
     setError('');
     try {
+      // Offered (and ticked) only when removed fields with data are still in templates.
+      const fromTemplates = acknowledgeBreakingChanges && removeFromTemplates && !!breaking?.templateFields?.some(f => f.entriesWithValue > 0);
       const result = await api<{ updated: { title: string; version: number }[] }>(`${path}/apply`, 'POST', {
-        contentTypes: [...chosen], ...(acknowledgeBreakingChanges && { acknowledgeBreakingChanges: true }),
+        contentTypes: [...chosen], ...(acknowledgeBreakingChanges && { acknowledgeBreakingChanges: true }), ...(fromTemplates && { removeFromTemplates: true }),
       });
       setBreaking(null);
       setPicked(null);
@@ -50,8 +54,10 @@ export function ReusableBlockUpdates({ path, block, canApply, onApplied }: {
       updates.reload();
       onApplied();
     } catch (err) {
-      if (errorCode(err) === 'breaking_changes') setBreaking((err as ApiError).details as BreakingChangesDetails);
-      else setError(errorMessage(err));
+      if (errorCode(err) === 'breaking_changes') {
+        setBreaking((err as ApiError).details as BreakingChangesDetails);
+        setRemoveFromTemplates(false);
+      } else setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -125,6 +131,9 @@ export function ReusableBlockUpdates({ path, block, canApply, onApplied }: {
         <Box component="ul" sx={{ pl: 2.5, my: 0, '& > li + li': { mt: 0.5 } }}>
           {breaking?.changes.map((c, i) => <li key={i}><strong>{c.path}</strong>: {c.message}</li>)}
         </Box>
+        {breaking?.templateFields && (
+          <TemplateFieldsOption fields={breaking.templateFields} checked={removeFromTemplates} onChange={setRemoveFromTemplates} />
+        )}
       </Dialog>
     </Card>
   );

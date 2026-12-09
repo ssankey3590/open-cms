@@ -229,10 +229,11 @@ export interface BreakingChangesDetails {
   changes: SchemaChange[];
   usedBy?: { uid: string; title: string }[];   // global fields, reusable block updates
   entryCount?: number;                         // content types
-  templateFields?: TemplateFieldUse[];         // content types: removed fields the templates print
+  templateFields?: TemplateFieldUse[];         // removed fields the content types' templates print
 }
-// A removed field that block templates print (the content type save's confirmation).
+// A removed field that block templates print (the confirmation of saves that remove fields).
 export interface TemplateFieldUse {
+  contentType?: { uid: string; title: string };   // saves that change several content types
   field: string[];
   path: string;
   entriesWithValue: number;

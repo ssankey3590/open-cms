@@ -164,7 +164,8 @@ The `api` command reaches every endpoint the app uses (see `reference/api.md`). 
   changes. Show the user the list; only then rerun with `--acknowledge`. When removed fields are
   still printed by document templates, `details.templateFields` names them (with `entriesWithValue`
   and the templates): ask whether to take them out of the templates too, and if so add
-  `--remove-from-templates`.
+  `--remove-from-templates`. The same goes for `update-global-field` and `apply-reusable-block`
+  (each entry there names its `contentType`).
 - **Ask before deleting or publishing.** Deleting entries, content types or templates, and
   publishing to production, change what other people and websites see. A deleted entry goes to
   the Trash for 30 days (`restore-entry` brings it back); `delete-entry --forever` and

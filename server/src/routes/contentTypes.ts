@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { CUSTOMIZABLE_ROLES, MAX_FIELD_MOVES, UID_PATTERN, toUid, type FieldDef } from '@opencms/shared';
 import { collections, withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
-import { HttpError, conflict, forbidden, notFound } from '../http/errors';
+import { HttpError, conflict, notFound } from '../http/errors';
 import { parseBody } from '../http/validate';
 import { requireAnyPermission, requirePermission } from '../middleware/access';
 import { recordAudit, target } from '../services/audit';
@@ -21,7 +21,7 @@ import {
 import { teamSectionBlocks } from '../services/sections';
 import { contentTypeReach, planContentTypeSave, saveContentType, staleContentType } from '../services/contentTypeSaves';
 import { notTrashed } from '../services/entries';
-import { removeFieldsFromTemplates, templateFieldUses } from '../services/templateFieldRemoval';
+import { mayRemoveFromTemplates, removalOf, removeFieldsFromTemplates, templateFieldUses } from '../services/templateFieldRemoval';
 
 // Mounted at /api/projects/:projectId/content-types (after loadProject).
 const router = Router({ mergeParams: true });
@@ -131,17 +131,16 @@ router.put('/:uid', canManage, async (req: Request<{ uid: string }>, res: Respon
   const schema = checkContentTypeSchema(body.schema, body.titleField, globalFields, await loadContentTypeUids(repos), await teamSectionBlocks(req.project!.teamId), reusable);
   const formLayout = checkFormLayout(body.formLayout ?? current.formLayout ?? { steps: [] }, schema);
   const plan = await planContentTypeSave(repos, current, { title: body.title, description: body.description, titleField: body.titleField, schema, formLayout }, body.moves, globalFields);
-  const canEditTemplates = req.access!.permissions.has('templates.manage');
-  if (body.removeFromTemplates && !canEditTemplates) throw forbidden('Taking fields out of document templates needs the right to manage templates');
+  const canEditTemplates = mayRemoveFromTemplates(req.access!.permissions, body.removeFromTemplates);
   if (plan.changes.some(c => c.breaking) && !body.acknowledgeBreakingChanges) {
     // Removed fields the templates print, which the confirmation can take out of them.
-    const templateFields = canEditTemplates ? await templateFieldUses(repos, plan) : [];
+    const templateFields = canEditTemplates ? await templateFieldUses(repos, removalOf(plan)) : [];
     requireAcknowledgement(plan.changes, false, { ...await contentTypeReach(repos, uid), templateFields });
   }
 
   await withTransaction(async session => {
     await saveContentType(repos, plan, req.user!.id, 'updated', session);
-    if (body.removeFromTemplates) await removeFieldsFromTemplates(repos, plan, req.user!.id, session);
+    if (body.removeFromTemplates) await removeFieldsFromTemplates(repos, removalOf(plan), req.user!.id, session);
   });
   res.json(contentTypeDto((await repos.contentTypes.findOne({ uid }))!));
 });
