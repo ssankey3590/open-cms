@@ -23,7 +23,7 @@ const downloadUrl = (projectId: string, e: DocumentExport) => `/api/projects/${p
 
 // Export ▾ → Export PDF / Word / Markdown, with the template (and language) the file is
 // made from: the one shown, chosen in the document view or the Preview (`hint` says where).
-// A Markdown export is a zip: the .md file and a folder of its pictures.
+// A Markdown export is the .md file, or a zip of it and a folder of its pictures when it shows any.
 export function ExportMenu({ templateName, templateKind, localeName, hint, onExport }: {
   templateName: string | null;   // null while the templates load
   templateKind?: TemplateKind;   // Word and Markdown templates make only their own kind of file
@@ -64,7 +64,7 @@ export function ExportMenu({ templateName, templateKind, localeName, hint, onExp
           <MenuItem key={format} disabled={templateName === null || !formats.includes(format)} onClick={() => pick(format)}>
             <ListItemText
               primary={`Export ${FORMAT_LABEL[format]}`}
-              secondary={!formats.includes(format) ? `${fileKind} templates make ${fileKind} files only` : format === 'md' ? 'A zip with the pictures' : undefined}
+              secondary={!formats.includes(format) ? `${fileKind} templates make ${fileKind} files only` : format === 'md' ? 'A zip when it has pictures' : undefined}
             />
           </MenuItem>
         ))}

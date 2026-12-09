@@ -349,11 +349,11 @@ Feature: The Delivery API
     And the website follows the link "{var:render status}"
     Then the response contains:
       """
-      { "render": { "status": "done", "format": "md", "filename": "Mug - Default.zip" } }
+      { "render": { "status": "done", "format": "md", "filename": "Mug - Default.md" } }
       """
     And the response's "render.fileUrl" is remembered as "render file"
     When the website follows the link "{var:render file}"
-    Then the response has the header "Content-Type" containing "application/zip"
+    Then the response has the header "Content-Type" containing "text/markdown"
 
   Scenario: A render is only visible to the token that asked for it
     Given a delivery token "Other site" for the "production" environment

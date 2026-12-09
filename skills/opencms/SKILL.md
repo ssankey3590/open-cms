@@ -79,7 +79,7 @@ python3 scripts/opencms.py create-folder "Demo Project" Logos             # fold
 python3 scripts/opencms.py move-assets "Demo Project" logo.png mark.png --folder Logos   # or --no-folder; upload --folder, assets --folder <name|none>
 python3 scripts/opencms.py template "Demo Project" "Press kit"             # layout (block) or placeholders (Word, Markdown); update-template
 python3 scripts/opencms.py download-word-template "Demo Project" "Brief (Word)" --out ./   # then replace-word-template; delete-template
-python3 scripts/opencms.py export "Demo Project" <entry id> --format md --out ./   # a zip: <entry>.md + <entry>_images/ (pictures, diagrams)
+python3 scripts/opencms.py export "Demo Project" <entry id> --format md --out ./   # a .md; with pictures, a zip: <entry>.md + <entry>_images/
 python3 scripts/opencms.py starter-markdown-file "Demo Project" brief ./brief.md   # every placeholder; then upload-markdown-template
 python3 scripts/opencms.py upload-markdown-template "Demo Project" brief "Brief notes" ./brief.md   # also download-/replace-markdown-template
 python3 scripts/opencms.py import-table "Demo Project" <entry id> budget ./costs.xlsx   # spreadsheet → table field

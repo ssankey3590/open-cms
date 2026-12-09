@@ -15,6 +15,7 @@ import {
   OUTPUT_FORMAT_EXTENSIONS,
   fileSafeName,
   markdownData,
+  MARKDOWN_TYPE,
   markdownExportNames,
   renderHtml,
   renderMarkdown,
@@ -34,7 +35,7 @@ import { loadContentTypeContext, notTrashed, type ContentTypeContext } from './e
 import { registerJob } from './jobs';
 import { renderDocx } from './render/docx';
 import { fillDocx } from './docxTemplates';
-import { fillMarkdown, markdownZip } from './markdownTemplates';
+import { fillMarkdown, markdownExportFile } from './markdownTemplates';
 import { htmlToPdf, svgToPng } from './render/pdf';
 import { getStore } from './storage';
 import { imagesForDocument } from './assets';
@@ -47,8 +48,13 @@ export const DEFAULT_TEMPLATE_NAME = 'Default';
 export const CONTENT_TYPES: Record<OutputFormat, string> = {
   pdf: 'application/pdf',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  md: 'application/zip',   // the .md file and its pictures
+  md: 'application/zip',   // the .md file and its pictures; without pictures, see exportContentType
 };
+
+// A Markdown export without pictures is the .md file alone (its name ends in .md).
+export function exportContentType(exp: Pick<ExportDoc, 'format' | 'filename'>): string {
+  return exp.format === 'md' && exp.filename?.endsWith('.md') ? MARKDOWN_TYPE : CONTENT_TYPES[exp.format];
+}
 
 export function defaultTemplateFor(ctx: ContentTypeContext): DocumentTemplateDef {
   return defaultTemplate(ctx.doc.title, ctx.doc.titleField, ctx.resolved);
@@ -82,9 +88,9 @@ export function templateDto(t: DocumentTemplateDoc, schema: FieldDef[] | null) {
 }
 
 // A file name that is safe in Content-Disposition and on every file system.
-export function exportFilename(title: string, templateName: string, format: OutputFormat): string {
+export function exportFilename(title: string, templateName: string, extension: string): string {
   const base = fileSafeName(`${title || 'Untitled'} - ${templateName}`) || 'document';
-  return `${base}.${OUTPUT_FORMAT_EXTENSIONS[format]}`;
+  return `${base}.${extension}`;
 }
 
 export function exportDto(e: ExportDoc, names: Map<string, string>) {
@@ -179,6 +185,8 @@ async function runExport(payload: Record<string, unknown>) {
       ...await diagramImagesForDocument(repos, collectDiagrams(ctx.resolved, values).map(d => d.value)),
     });
     let file: Buffer;
+    let extension = OUTPUT_FORMAT_EXTENSIONS[exp.format];
+    let contentType = CONTENT_TYPES[exp.format];
     if (exp.format === 'md') {
       if (template.docx) throw new ExportProblem('Word templates make Word files only.');
       const images = await documentImages();
@@ -195,7 +203,7 @@ async function runExport(payload: Record<string, unknown>) {
       } else {
         markdown = renderMarkdown(resolveDocument(template.def, ctx.resolved, values, 'md', entry.title, refs, images), media);
       }
-      file = markdownZip(names.file, markdown, media);
+      ({ file, extension, contentType } = markdownExportFile(names.file, markdown, media));
     } else if (template.markdown) {
       throw new ExportProblem('Markdown templates make Markdown files only.');
     } else if (template.docx) {
@@ -210,11 +218,11 @@ async function runExport(payload: Record<string, unknown>) {
     } else {
       file = await renderDocument(template.def, ctx, values, exp.format, entry.title, refs, await documentImages());
     }
-    const objectKey = `projects/${projectId.toHexString()}/exports/${exportId.toHexString()}.${OUTPUT_FORMAT_EXTENSIONS[exp.format]}`;
-    await getStore().put(objectKey, file, CONTENT_TYPES[exp.format]);
+    const objectKey = `projects/${projectId.toHexString()}/exports/${exportId.toHexString()}.${extension}`;
+    await getStore().put(objectKey, file, contentType);
     await repos.exports.updateOne({ _id: exportId }, {
       $set: {
-        status: 'done', objectKey, filename: exportFilename(exp.locale ? `${entry.title} (${exp.locale})` : entry.title, template.name, exp.format), size: file.length,
+        status: 'done', objectKey, filename: exportFilename(exp.locale ? `${entry.title} (${exp.locale})` : entry.title, template.name, extension), size: file.length,
         entryVersion: entry.version, completedAt: new Date(),
       },
       $unset: { error: '' },

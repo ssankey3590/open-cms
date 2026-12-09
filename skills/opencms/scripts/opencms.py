@@ -1396,7 +1396,7 @@ class OpenCMS:
         return self.upload(f"/projects/{pid}/templates/docx", file, DOCX_TYPE, query={"contentType": content_type, "name": name})
 
     def upload_markdown_template(self, pid: str, content_type: str, name: str, file: str | Path) -> dict:
-        """A .md with the same {{placeholders}} as Word templates; it makes Markdown exports (a zip with its pictures)."""
+        """A .md with the same {{placeholders}} as Word templates; it makes Markdown exports (the .md, or a zip with its pictures)."""
         return self.upload(f"/projects/{pid}/templates/markdown", file, MARKDOWN_TYPE, query={"contentType": content_type, "name": name})
 
     def _template_id(self, pid: str, ref: str) -> str:
@@ -1466,7 +1466,8 @@ class OpenCMS:
     def export(self, pid: str, eid: str, fmt: str = "docx", template: str | None = None, locale: str | None = None,
                out: str | Path | None = None, wait: float = 120) -> dict:
         """Exports an entry as PDF, Word or Markdown (fmt pdf, docx or md), waits for it, and saves the file. Returns
-        {path, filename, size}. A Markdown export is a zip: "<entry>.md" and a "<entry>_images/" folder of its pictures."""
+        {path, filename, size}. A Markdown export is a .md file when the document shows no pictures, else a zip:
+        "<entry>.md" and a "<entry>_images/" folder of its pictures. The filename says which."""
         entry = self.entry(pid, eid)
         template_id = self.find_template(pid, entry["contentType"]["uid"], template)
         exp = self.post(f"/projects/{pid}/entries/{eid}/exports", {"format": fmt, "templateId": template_id, **({"locale": locale} if locale else {})})
@@ -2329,7 +2330,7 @@ def main(argv: list[str] | None = None) -> int:
     cmd("download-markdown-template", "save a Markdown template's .md", pid, (("template",), {}), (("--out",), {"help": "file or folder"}))
     cmd("replace-markdown-template", "replace a Markdown template's .md", pid, (("template",), {}), (("file",), {}))
     cmd("starter-markdown-file", "download a .md with every placeholder of a content type", pid, (("content_type",), {}), (("out",), {}))
-    cmd("export", "export an entry and save the file (md: a zip with the .md and its pictures)", pid, (("entry",), {}),
+    cmd("export", "export an entry and save the file (md: the .md, or a zip with its pictures when it shows any)", pid, (("entry",), {}),
         (("--format",), {"choices": ["docx", "pdf", "md"], "default": "docx"}),
         (("--template",), {"help": "template id or name (default: the generated one)"}), (("--locale",), {}), (("--out",), {"help": "file or folder"}))
     table_args = ((("--sheet",), {"help": "sheet name or number (default: the first with data)"}),

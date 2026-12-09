@@ -27,7 +27,7 @@ const KINDS = {
   },
   markdown: {
     accept: '.md,.markdown,text/markdown,text/plain',
-    makes: 'Exports from it are Markdown files: a zip with the .md file and a folder of its pictures.',
+    makes: 'Exports from it are Markdown files: the .md file, or a zip of it and a folder of its pictures when it fills any in.',
     intro: <>Type these in the Markdown file. A line holding only {'{{#…}}'} or {'{{/…}}'} tags is removed from the result, so
       list items and table rows repeat cleanly. Values are written as text; rich text keeps its formatting, and images and
       diagrams become pictures in the images folder.</>,

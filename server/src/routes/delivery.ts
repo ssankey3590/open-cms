@@ -14,7 +14,7 @@ import { forProject } from '../db/projectScope';
 import type { ExportDoc } from '../db/schema';
 import { HttpError, badRequest, notFound } from '../http/errors';
 import { parseBody, parseId } from '../http/validate';
-import { CONTENT_TYPES, checkFormat, templateFormats, templateForExport } from '../services/documents';
+import { checkFormat, exportContentType, templateFormats, templateForExport } from '../services/documents';
 import { parseInclude, resolveIncludes } from '../services/deliveryInclude';
 import { QueryError, parseOrder, parseWhere } from '../services/deliveryQuery';
 import { loadContentTypeContext } from '../services/entries';
@@ -299,7 +299,7 @@ router.get('/renders/:id/file', async (req: Request<{ id: string }>, res: Respon
   const file = await getStore().get(exp.objectKey);
   const filename = exp.filename ?? `document.${OUTPUT_FORMAT_EXTENSIONS[exp.format]}`;
   res.set({
-    'Content-Type': CONTENT_TYPES[exp.format],
+    'Content-Type': exportContentType(exp),
     'Content-Disposition': `attachment; filename="${filename.replace(/[^\x20-\x7e]|"/g, '_')}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
     'X-Content-Type-Options': 'nosniff',
   });

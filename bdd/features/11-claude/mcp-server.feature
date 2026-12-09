@@ -487,7 +487,7 @@ Feature: Claude Desktop's connector
     Then the tool call succeeds
     And the tool's result contains:
       """
-      { "filename": "Harbor opens - Press notes.zip" }
+      { "filename": "Harbor opens - Press notes.md" }
       """
     When Claude Desktop calls the tool "opencms_template" with:
       """
@@ -498,6 +498,31 @@ Feature: Claude Desktop's connector
       """
       { "filename": "press-release.md" }
       """
+
+  Scenario: A Markdown export with pictures is saved as a zip
+    Given the job worker is running
+    And the project has a content type "Gallery" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "photo", "displayName": "Photo", "type": "asset", "options": { "kind": "image" } }
+      ]
+      """
+    And "Olive Owner" has uploaded the file "harbor.png"
+    And "Olive Owner" has created a "Gallery" entry with:
+      """
+      { "title": "Harbor", "photo": "{var:harbor.png}" }
+      """
+    When Claude Desktop calls the tool "opencms_export_entry" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor}", "format": "md", "out_dir": "{folder}" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "filename": "Harbor - Default.zip" }
+      """
+    And Claude's folder has the file "Harbor - Default.zip"
 
   Scenario: Numbering a template's headings with tools
     Given the job worker is running
@@ -519,7 +544,7 @@ Feature: Claude Desktop's connector
       { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "format": "md", "template": "Numbered", "out_dir": "{folder}" }
       """
     Then the tool call succeeds
-    And the Markdown in "Harbor opens - Numbered.zip" Claude saved shows:
+    And the Markdown in "Harbor opens - Numbered.md" Claude saved shows:
       """
       ## Part 4.i Harbor opens
       """

@@ -38,13 +38,17 @@ caption, if the template's **Image or diagram** block has one.
 
 ## Markdown
 
-A Markdown export downloads as a **zip file** named like the others (for example
-`Harbor opens - Default.zip`). Inside are:
+A Markdown export named like the others downloads as one of two things:
 
-- `Harbor opens.md`: the document as Markdown, named after the entry;
-- `Harbor opens_images/`: the pictures and diagrams it shows, as `image-1.png`, `diagram-1.png` and
-  so on, each saved once however often it appears. The Markdown links to them there, so keep the
-  folder beside the file.
+- When the document shows no pictures or diagrams, it's just the **Markdown file** (for example
+  `Harbor opens - Default.md`). That counts the template's choices: if the entry has images but
+  the template leaves them out, or the image fields are empty, there are no pictures to save.
+- When it shows pictures or diagrams, it's a **zip file** (for example
+  `Harbor opens - Default.zip`). Inside are:
+  - `Harbor opens.md`: the document as Markdown, named after the entry;
+  - `Harbor opens_images/`: the pictures and diagrams it shows, as `image-1.png`, `diagram-1.png`
+    and so on, each saved once however often it appears. The Markdown links to them there, so keep
+    the folder beside the file.
 
 Headings, lists, tables and the formatting in rich text (bold, italic, links, quotes) become their
 Markdown equivalents. What people typed is written exactly as they typed it, with no escape

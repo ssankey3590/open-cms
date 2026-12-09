@@ -9,7 +9,7 @@ import { HttpError, notFound } from '../http/errors';
 import { parseBody, parseId } from '../http/validate';
 import { requirePermission } from '../middleware/access';
 import { recordAudit, target } from '../services/audit';
-import { CONTENT_TYPES, checkFormat, exportDto, templateForExport } from '../services/documents';
+import { checkFormat, exportContentType, exportDto, templateForExport } from '../services/documents';
 import { loadContentTypeContext, loadEntry, userNames } from '../services/entries';
 import { enqueueJob } from '../services/jobs';
 import { projectLocales, requireLocale } from '../services/locales';
@@ -86,7 +86,7 @@ router.get('/exports/:exportId/download', canRead, async (req: Request<{ exportI
   const file = await getStore().get(exp.objectKey);
   const filename = exp.filename ?? `document.${OUTPUT_FORMAT_EXTENSIONS[exp.format]}`;
   res.set({
-    'Content-Type': CONTENT_TYPES[exp.format],
+    'Content-Type': exportContentType(exp),
     'Content-Length': String(file.length),
     // ASCII fallback plus the exact UTF-8 name (RFC 6266).
     'Content-Disposition': `attachment; filename="${filename.replace(/[^\x20-\x7e]|"/g, '_')}"; filename*=UTF-8''${encodeURIComponent(filename)}`,

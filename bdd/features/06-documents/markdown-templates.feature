@@ -1,7 +1,8 @@
 Feature: Markdown templates
   A Markdown template is a .md file with the same {{placeholders}} as Word templates. It's
   filled in when an entry is exported, and makes Markdown exports only: a zip with the
-  Markdown file and a folder of its pictures. Values are written as text; rich text keeps its
+  Markdown file and a folder of its pictures, or just the Markdown file when the template fills
+  in no pictures. Values are written as text; rich text keeps its
   formatting as Markdown, and image, diagram and rich text pictures become pictures in the
   folder. A line holding only a {{#…}} or {{/…}} tag disappears from the result, so lists and
   tables repeat cleanly.
@@ -104,9 +105,8 @@ Feature: Markdown templates
     And the project has the Markdown template "Markdown brief" for "Brief" from "Brief.md"
     When "Eddie Editor" exports the entry "Roof" as Markdown with the template "Markdown brief"
     And the job worker runs
-    Then the export is named "Roof - Markdown brief.zip"
-    And the exported zip holds the files:
-      | Roof.md |
+    Then the export is named "Roof - Markdown brief.md"
+    And the export is a single Markdown file
     And the exported Markdown reads:
       """
       # Roof
@@ -214,6 +214,30 @@ Feature: Markdown templates
       ![The pier](Harbor%20opens_images/image-1.png)
 
       ![Flow](Harbor%20opens_images/diagram-1.png)
+      """
+
+  Scenario: A template that fills in no pictures makes a single Markdown file
+    Given the project has an image asset "harbor.png" of 40 by 30 pixels
+    And the project has a content type "Page" with fields:
+      | uid   | name  | type  | required | options           |
+      | title | Title | text  | yes      |                   |
+      | photo | Photo | asset |          | {"kind": "image"} |
+    And "Eddie Editor" has created a "Page" entry with:
+      """
+      { "title": "Harbor opens", "photo": "{var:harbor.png}" }
+      """
+    And a Markdown file "Title.md" with:
+      """
+      # {{title}}
+      """
+    And the project has the Markdown template "Title only" for "Page" from "Title.md"
+    When "Eddie Editor" exports the entry "Harbor opens" as Markdown with the template "Title only"
+    And the job worker runs
+    Then the export is named "Harbor opens - Title only.md"
+    And the export is a single Markdown file
+    And the exported Markdown reads:
+      """
+      # Harbor opens
       """
 
   Scenario: Pictures and diagrams with a caption fill in as figures
