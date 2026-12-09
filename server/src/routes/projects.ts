@@ -43,6 +43,7 @@ import { projectLocales } from '../services/locales';
 import { projectTypes } from '../services/types';
 import contentTypesRouter from './contentTypes';
 import globalFieldsRouter from './globalFields';
+import reusableBlocksRouter from './reusableBlocks';
 import entriesRouter from './entries';
 import trashRouter from './trash';
 import scheduledRouter from './scheduled';
@@ -470,6 +471,7 @@ project.put('/locales', requirePermission('settings.manage'), async (req: Reques
 
 project.use('/content-types', contentTypesRouter);
 project.use('/global-fields', globalFieldsRouter);
+project.use('/reusable-blocks', reusableBlocksRouter);
 
 // GET /api/projects/:projectId/sections — the team's sections as the block types a
 // library blocks field gets (the builder's preview; saves fill them in on the server)

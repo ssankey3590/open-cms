@@ -30,6 +30,7 @@ and role permissions per project.
 | **Form** | Generated from the schema, split into steps | Entry editor |
 | **Entry** | Field values for one content type, with history and workflow | Entry |
 | **Global field** | A reusable group of fields | Global Field |
+| **Reusable block** | A block type defined once, offered by many modular blocks fields, versioned | Modular block in a Global Field |
 | **Document template** | How an entry prints as PDF / Word | (no direct equivalent) |
 | **Assets** | Uploaded files and images | Assets |
 | **Environments**, **publishing**, **Delivery API** | Published copies for websites and apps | Same |
@@ -115,7 +116,7 @@ entries.read            entries.create          entries.update.own     entries.u
 entries.delete.own      entries.delete.any      entries.submit_review  entries.approve
 entries.publish.own     entries.publish.any     entries.unpublish.own  entries.unpublish.any
 exports.create
-content_types.manage    global_fields.manage    templates.manage
+content_types.manage    global_fields.manage    reusable_blocks.manage  templates.manage
 assets.upload           assets.delete.any
 environments.manage     tokens.manage           webhooks.manage
 settings.manage         members.manage          audit.read
@@ -134,7 +135,7 @@ roles.manage            ← Project Owner only, can't be granted to other roles
 | entries.update.any / delete.any / approve | | | | ✓ | ✓ | ✓ | ✓ |
 | entries.publish / unpublish (any) | | | | | ✓ | ✓ | ✓ |
 | assets.upload | | | ✓ | ✓ | ✓ | ✓ | ✓ |
-| content_types / global_fields / templates.manage | | | | | | ✓ | ✓ |
+| content_types / global_fields / reusable_blocks / templates.manage | | | | | | ✓ | ✓ |
 | environments / tokens / webhooks / members.manage | | | | | | ✓ | ✓ |
 | roles.manage | | | | | | | ✓ |
 
@@ -207,6 +208,7 @@ at schema validation. A pattern must match the whole value.
 - **References** store entry ids; `refTo` lists the content types they may link to.
 - **Modular blocks** are a list of `{ _block: <block type uid>, …fields }`, each item validated against its own block type; no blocks inside blocks. Items of a block type later removed stay in drafts but block review and publishing.
 - **Flexible documents** are content types with a top-level blocks field marked `library`: its block types are the team's **sections**, and writers add pages (one section each) as they write. See *Flexible documents* below.
+- **Reusable blocks** are block types defined once for the project and offered by the blocks fields of many content types, each at a version. See *Reusable blocks* below.
 - **Rich text** is stored as ProseMirror (TipTap) JSON, never HTML, and rebuilt from an allowlist on every save. Besides text it holds images (assets by id) and draw.io diagrams (`diagram` nodes whose attributes are a diagram field's value, rendered on save like one).
 - **Tables** are `{ header: string[], rows: string[][] }` of plain text (`tables.ts`). Columns are the editor's to change unless the field fixes them (`options.columns`); a fixed-column table must match them before review. Spreadsheets are read on the server (`POST /projects/:id/spreadsheets/read`: .xlsx through pizzip, CSV / TSV), so the import dialog, the Claude skills and the MCP server get the same cells; nothing is stored. Documents print them through a `tableField` template block.
 - **Diagrams** are draw.io diagrams, stored as their XML (`diagrams.ts`). The draw.io webapp is bundled with the server (not diagrams.net): the editor runs in a sandboxed frame with its own origin, and the server renders each distinct diagram once to a PNG with draw.io's export page in Chromium, offline. Values carry the render's id and size, so documents (as an image), Word templates (`{{field}}`), previews and the Delivery API (`{ xml, image }`) show the same picture.
@@ -222,6 +224,21 @@ fields and takes the rest as **pages** the writer adds, each one of the team's s
 - **Writers pick, they don't model.** The entry editor lists the fixed steps, then each page by its title (the section's `titleField`), with add, move and remove; a page is a block item. Adding a new kind of page is a section change, for team admins.
 - **A page is a page.** The generated template starts each page on a new page under its title (`pageBreakBefore`), with content blocks (rich text, tables, pictures) and no field headings.
 - **From flexible to fixed.** Once a kind of document has settled, an entry's shape becomes a fixed content type (`fixedShapeOf` in `sections.ts`): the fixed fields as they are, one group per page (named after it, without the page title), one form step per page, and optionally a draft copy of the entry (with its fixed fields' translations). The original stays as it is.
+
+### Reusable blocks
+
+Global fields keep one group in step everywhere it's used, at once. A block type that many content
+types offer (a media panel: an image, a caption, a diagram) is better shared without that: editing
+it shouldn't change the forms of every content type, or invalidate their entries, before anyone has
+looked. So reusable blocks are **versioned, with explicit updates**.
+
+- **Project-level** (`reusable_blocks`: uid, title, description, optional `titleField`, `fields`, `version`; every version, with the field moves its save made, in `reusable_block_versions`), through `forProject`. Their fields are a block type's (`validateSchema(..., { isBlock: true })`): no blocks, no global fields (one level deep, like a global field), nothing translatable or unique. Changed with `reusable_blocks.manage`.
+- **Copied in at a version.** A content type's block type that uses one carries `source: { uid, version }` (`BlockDef`) and holds that version's fields and title field, which the server puts in on every content type save (`withReusableBlocks`, after the team's sections), whatever the save sent; an unknown version is an issue at `…blocks.N.source`. Its name, uid and help text are the content type's own. Everything that reads schemas (validation, templates, the Delivery API, GraphQL, types) sees an ordinary block type.
+- **Saving one changes no content type.** It makes a new version. `GET /reusable-blocks/:uid` lists where each content type uses it, at which version; `GET …/updates` shows, per content type on an older version, what the latest would change (`changes`, the content type save's diff) or the `problem` that keeps it from being updated.
+- **Updating is a content type save.** `POST …/apply { contentTypes?, acknowledgeBreakingChanges? }` (`content_types.manage`) gives the latest version to the content types named (default: all on an older one) in one transaction, each through the same save as `PUT /content-types/:uid` (`services/contentTypeSaves.ts`: new version, `reusable_block_updated` snapshot, unique keys, search), with the usual breaking-change confirmation across them all and 400 `invalid_update` if one would become invalid. The builder can do the same for one content type by moving the block type's `source` to the latest version and saving.
+- **Moves follow across versions.** Each version stores the moves its save made, from the block's fields. A content type save that moves a use to a later version makes every version's moves in between, composed (`composeMoves`: a field moved twice goes straight to its last place, one moved back doesn't move, a field in a group that moved follows it), at the place of the use, for the fields its entries can have (`reusableBlockMoves`), through the same value moves as any save.
+- **One project's.** A content type saved to the team library takes its reusable blocks along as ordinary block types (`withoutBlockSources`), and so does installing one. Pasting a reusable block in the builder makes a block type of its own.
+- **Left out, for now:** reusable blocks inside reusable blocks (a block can't hold blocks at all), and updating content types automatically.
 
 ### Entries
 
@@ -440,7 +457,7 @@ fallback, then the default. Delivery `where` filters match default-locale values
 |---|---|
 | Org | `users`, `teams`, `team_members`, `sessions`, `personal_tokens`, `login_failures` (a single org is implicit for now; add `organizations` and `orgId` when a second org is needed) |
 | Team | `team_blueprints` (the team library), `team_sections` (the pages of flexible documents) |
-| Project | `projects` (includes `roleOverrides` and `customRoles`), `project_members`, `content_types`, `content_type_versions`, `global_fields`, `entries`, `entry_versions`, `entry_comments`, `document_templates`, `assets`, `exports`, `environments`, `published_entries`, `delivery_tokens`, `webhooks`, `webhook_deliveries`, `audit_log` |
+| Project | `projects` (includes `roleOverrides` and `customRoles`), `project_members`, `content_types`, `content_type_versions`, `global_fields`, `reusable_blocks`, `reusable_block_versions`, `entries`, `entry_versions`, `entry_comments`, `document_templates`, `assets`, `exports`, `environments`, `published_entries`, `delivery_tokens`, `webhooks`, `webhook_deliveries`, `audit_log` |
 | System | `jobs`, `migrations` |
 
 Assets, export files and uploaded Word templates are stored in Garage (S3). Mongo holds only

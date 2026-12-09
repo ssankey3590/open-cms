@@ -107,10 +107,16 @@ export interface GroupField extends BaseField {
   fields: FieldDef[];
   printAs?: PrintAs;
 }
+// Where a block type comes from when it's one of the project's reusable blocks
+// (reusableBlocks.ts): the block and the version of it the content type was given.
+export interface BlockSource { uid: string; version: number }
+
 // One block type of a modular blocks field: shaped like a group, so the builder's
 // field tree treats it as one, but never required or multiple itself. `titleField`
 // names a single-line text field of the block that labels each block (a page's title).
-export type BlockDef = Omit<GroupField, 'required' | 'multiple' | 'printAs'> & { titleField?: string };
+// `source`: a reusable block's; its fields and titleField are then that version's,
+// which the server puts in on every save (withReusableBlocks).
+export type BlockDef = Omit<GroupField, 'required' | 'multiple' | 'printAs'> & { titleField?: string; source?: BlockSource };
 
 // Always a list. Each item is `{ _block: <block uid>, ...that block's fields }`
 // (field uids start with a letter, so `_block` can't clash with one).
@@ -263,6 +269,7 @@ export const fieldDefSchema: z.ZodMiniType<FieldDef> = z.lazy(() =>
       blocks: z.array(z.strictObject({
         uid: uidSchema, displayName: base.displayName, helpText: base.helpText, type: z.literal('group'), fields: z.array(fieldDefSchema),
         titleField: z.optional(uidSchema),
+        source: z.optional(z.strictObject({ uid: uidSchema, version: z.int().check(z.positive()) })),
       })).check(z.maxLength(SCHEMA_LIMITS.maxBlockTypes)),
       library: z.optional(z.boolean()),
     }),
@@ -289,6 +296,10 @@ export interface ValidateSchemaOptions {
   // every project of the team, so nothing that belongs to one project (global fields,
   // references) and no blocks.
   isSection?: boolean;
+  // The fields of one of the project's reusable blocks (reusableBlocks.ts): they sit in a
+  // block type wherever they're used, so no blocks, nothing translatable or unique, and
+  // no global fields (kept one level deep, like a global field's).
+  isBlock?: boolean;
 }
 
 export function validateSchema(input: unknown, opts: ValidateSchemaOptions = {}): { schema: FieldDef[] | null; issues: SchemaIssue[] } {
@@ -321,7 +332,7 @@ export function validateSchema(input: unknown, opts: ValidateSchemaOptions = {})
       if (f.multiple && f.type === 'boolean') {
         issues.push({ path: at('multiple'), message: 'A checkbox cannot hold multiple values' });
       }
-      if (f.localized && (path.length > 0 || opts.isSection)) {
+      if (f.localized && (path.length > 0 || opts.isSection || opts.isBlock)) {
         issues.push({ path: at('localized'), message: 'Only top-level fields can be translatable; make the group translatable instead' });
       }
       if (f.multiple && f.type === 'rich_text') {
@@ -338,7 +349,7 @@ export function validateSchema(input: unknown, opts: ValidateSchemaOptions = {})
       }
       if ((f.type === 'text' || f.type === 'number') && f.unique) {
         // Entries carry one key per unique field's value (uniqueFields.ts), checked by the content type.
-        const message = path.length > 0 || opts.isSection || opts.isGlobalField ? 'Only top-level fields of a content type can be unique'
+        const message = path.length > 0 || opts.isSection || opts.isBlock || opts.isGlobalField ? 'Only top-level fields of a content type can be unique'
           : f.multiple ? 'A unique field holds one value'
           : f.localized ? 'A unique field can’t be translatable'
           : f.type === 'text' && f.options?.markdown ? 'Markdown text can’t be unique'
@@ -443,6 +454,8 @@ export function validateSchema(input: unknown, opts: ValidateSchemaOptions = {})
             issues.push({ path: at('globalFieldUid'), message: 'A section is shared by the team’s projects, so it can’t use one project’s global fields' });
           } else if (opts.isGlobalField) {
             issues.push({ path: at('globalFieldUid'), message: 'A global field cannot contain another global field' });
+          } else if (opts.isBlock) {
+            issues.push({ path: at('globalFieldUid'), message: 'A reusable block can’t contain a global field' });
           } else if (!opts.globalFields?.[f.globalFieldUid]) {
             issues.push({ path: at('globalFieldUid'), message: `Global field "${f.globalFieldUid}" does not exist` });
           }
@@ -451,8 +464,9 @@ export function validateSchema(input: unknown, opts: ValidateSchemaOptions = {})
     });
   };
 
-  // A section's fields sit inside a block type (depth 2) wherever it's used.
-  walk(parsed.data, [], opts.isSection ? 2 : 1, !!opts.isSection);
+  // A section's or reusable block's fields sit inside a block type (depth 2) wherever it's used.
+  const asBlock = !!(opts.isSection || opts.isBlock);
+  walk(parsed.data, [], asBlock ? 2 : 1, asBlock);
   if (total > SCHEMA_LIMITS.maxFields) {
     issues.push({ path: [], message: `A schema can have at most ${SCHEMA_LIMITS.maxFields} fields` });
   }

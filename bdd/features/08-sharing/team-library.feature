@@ -165,3 +165,14 @@ Feature: The team library
     Then the request succeeds with status 204
     And the library of team "Northwind" is empty
     And the project "Branch" has a content type "office" titled "Office" at version 1
+
+  Scenario: A content type's reusable blocks go to the library as ordinary block types
+    Given the project has a reusable block "Media panel" with fields:
+      """
+      [{ "uid": "caption", "displayName": "Caption", "type": "text" }]
+      """
+    And the project has a content type "Article" with the reusable block "Media panel" as a block type
+    And "Ada Admin" has saved the "Article" content type from "Head office" to the team library
+    When "Ada Admin" adds the library's "Article" content type to the project "Branch"
+    Then the request succeeds with status 201
+    And the "article" content type of project "Branch" uses no reusable blocks

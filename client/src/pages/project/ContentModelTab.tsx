@@ -40,6 +40,13 @@ export function ContentModelTab({ projectId, access }: { projectId: string; acce
         empty="No global fields yet. A global field is a reusable group of fields (an address, a contact) that content types can include."
         canCreate={can('global_fields.manage')}
       />
+      <SchemaList
+        projectId={projectId}
+        endpoint="reusable-blocks"
+        title="Reusable blocks"
+        empty="No reusable blocks yet. A reusable block is a block type (an image with a caption, a quote…) defined once, which the modular blocks fields of many content types can offer."
+        canCreate={can('reusable_blocks.manage')}
+      />
       <TemplateList projectId={projectId} canCreate={can('templates.manage')} />
       {(can('content_types.manage') || can('global_fields.manage')) && <Blueprints projectId={projectId} can={can} />}
     </Stack>
@@ -190,7 +197,7 @@ function Blueprints({ projectId, can }: { projectId: string; can: (p: string) =>
 
 function SchemaList({ projectId, endpoint, title, empty, canCreate }: {
   projectId: string;
-  endpoint: 'content-types' | 'global-fields';
+  endpoint: 'content-types' | 'global-fields' | 'reusable-blocks';
   title: string;
   empty: string;
   canCreate: boolean;
@@ -233,7 +240,7 @@ function SchemaList({ projectId, endpoint, title, empty, canCreate }: {
       </List>
       {canCreate && (
         <Stack component="form" onSubmit={e => void handleCreate(e)} direction="row" spacing={2} sx={formBelow}>
-          <TextField label={`New ${endpoint === 'content-types' ? 'content type' : 'global field'}`} value={name} onChange={e => setName(e.target.value)} placeholder="Name" required />
+          <TextField label={`New ${{ 'content-types': 'content type', 'global-fields': 'global field', 'reusable-blocks': 'reusable block' }[endpoint]}`} value={name} onChange={e => setName(e.target.value)} placeholder="Name" required />
           <Button type="submit" variant="contained" disabled={!name.trim()}>Create</Button>
           <ErrorText>{error}</ErrorText>
         </Stack>

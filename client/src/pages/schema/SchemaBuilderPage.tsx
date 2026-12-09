@@ -8,8 +8,10 @@ import {
   initialValues,
   normalizeFormLayout,
   resolveSchema,
+  reusableBlockType,
   toUid,
   validateFormLayout,
+  validateReusableBlock,
   validateSchema,
   validateSection,
   validateTitleField,
@@ -42,12 +44,12 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { Card, Dialog, ErrorText, Loading, Muted } from '../../components/ui';
-import type { BreakingChangesDetails, ContentType, GlobalField, InvalidSchemaDetails, LibraryItem, ProjectAccess, SchemaSummary, SchemaVersion, Team, TeamSection } from '../../types/api';
+import type { BreakingChangesDetails, ContentType, GlobalField, InvalidSchemaDetails, LibraryItem, ProjectAccess, ReusableBlock, SchemaSummary, SchemaVersion, Team, TeamSection } from '../../types/api';
 import { ApiError, api, errorCode, errorMessage } from '../../utils/api';
 import { isUnder, stepPaths } from '../../utils/entrySteps';
 import { useFieldClipboard } from '../../utils/fieldClipboard';
 import {
-  allUidChains, appendField, canMoveTo, dropMovesUnder, getField, issueTarget, moveField, moveFieldTo, pasteField, pasteProblem, pathKey, placeChoices, placeField, recordMove,
+  allUidChains, appendField, canMoveTo, dropMovesUnder, getField, inReusableBlock, issueTarget, moveField, moveFieldTo, pasteField, pasteProblem, pathKey, placeChoices, placeField, recordMove,
   removeField, renameInMoves, siblingsAt, uidChain, uniqueUid, updateField,
   type FieldPath,
 } from '../../utils/schemaTree';
@@ -55,16 +57,17 @@ import { useApi } from '../../utils/useApi';
 import { FieldSettings } from './FieldSettings';
 import { FieldTree } from './FieldTree';
 import { FormStepsEditor } from './FormStepsEditor';
+import { ReusableBlockUpdates } from './ReusableBlockUpdates';
 
-type Kind = 'content-type' | 'global-field' | 'section';
+type Kind = 'content-type' | 'global-field' | 'section' | 'reusable-block';
 // A section's `fields` are its schema here; its titleField is optional.
 type Doc =
   | ContentType
   | (GlobalField & { titleField?: undefined; formLayout?: undefined })
   | { uid: string; title: string; description: string; titleField?: string; schema: FieldDef[]; version: number; formLayout?: undefined; usedBy?: { uid: string; title: string }[] };
 
-const ENDPOINT: Record<Exclude<Kind, 'section'>, string> = { 'content-type': 'content-types', 'global-field': 'global-fields' };
-const KIND_LABEL: Record<Kind, string> = { 'content-type': 'Content type', 'global-field': 'Global field', section: 'Team section' };
+const ENDPOINT: Record<'content-type' | 'global-field', string> = { 'content-type': 'content-types', 'global-field': 'global-fields' };
+const KIND_LABEL: Record<Kind, string> = { 'content-type': 'Content type', 'global-field': 'Global field', section: 'Team section', 'reusable-block': 'Reusable block' };
 
 const sectionDoc = (s: TeamSection): Doc => ({
   uid: s.uid, title: s.title, description: s.description, schema: s.fields, version: s.version,
@@ -72,21 +75,28 @@ const sectionDoc = (s: TeamSection): Doc => ({
   ...(s.usedBy && { usedBy: s.usedBy.map(u => ({ uid: u.uid, title: `${u.projectName} › ${u.title}` })) }),
 });
 
+// A reusable block's `fields` are its schema here; its titleField is optional.
+const blockDoc = (b: ReusableBlock): Doc => ({
+  uid: b.uid, title: b.title, description: b.description, schema: b.fields, version: b.version,
+  ...(b.titleField && { titleField: b.titleField }),
+});
+
 // Loads the document, the project's global fields and the caller's permissions,
 // then hands off to Builder (re-mounted whenever a new version is loaded).
-export function SchemaBuilderPage({ kind }: { kind: Exclude<Kind, 'section'> }) {
+export function SchemaBuilderPage({ kind }: { kind: 'content-type' | 'global-field' }) {
   const { projectId, uid } = useParams<{ projectId: string; uid: string }>();
   const base = `/projects/${projectId}`;
   const doc = useApi<Doc>(`${base}/${ENDPOINT[kind]}/${uid}`);
   const globals = useApi<GlobalField[]>(`${base}/global-fields`);
   const access = useApi<ProjectAccess>(`${base}/me`);
   const contentTypes = useApi<SchemaSummary[]>(`${base}/content-types`);
-  // What a blocks field that uses the team's sections gets (content types only).
+  // What a blocks field that uses the team's sections gets, and the reusable blocks it can offer (content types only).
   const sections = useApi<BlockDef[]>(kind === 'content-type' ? `${base}/sections` : null);
+  const reusable = useApi<ReusableBlock[]>(kind === 'content-type' ? `${base}/reusable-blocks` : null);
 
   const back = { label: 'Content model', to: `/projects/${projectId}?tab=model` };
   // Full width (as is a team section's): the fields and the preview, side by side, each get room.
-  if (doc.loading || globals.loading || access.loading || contentTypes.loading || sections.loading) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
+  if (doc.loading || globals.loading || access.loading || contentTypes.loading || sections.loading || reusable.loading) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
   if (!doc.data || !globals.data || !access.data || !contentTypes.data) {
     return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{doc.error || globals.error || access.error || contentTypes.error || 'Not found'}</ErrorText></AppShell>;
   }
@@ -104,11 +114,56 @@ export function SchemaBuilderPage({ kind }: { kind: Exclude<Kind, 'section'> }) 
         globalFields={globals.data.filter(g => g.uid !== uid)}
         contentTypes={contentTypes.data.map(ct => ({ uid: ct.uid, title: ct.title }))}
         librarySections={sections.data ?? null}
+        reusableBlocks={reusable.data ?? []}
         canEdit={access.data.permissions.includes(permission)}
         canShare={access.data.isTeamAdmin}
         onSaved={d => doc.setData(d)}
         onReload={doc.reload}
       />
+    </AppShell>
+  );
+}
+
+// One of the project's reusable blocks: the same builder, for its fields, and the content
+// types using it, to update to its latest version.
+export function ReusableBlockBuilderPage() {
+  const { projectId, uid } = useParams<{ projectId: string; uid: string }>();
+  const base = `/projects/${projectId}`;
+  const block = useApi<ReusableBlock>(`${base}/reusable-blocks/${uid}`);
+  const access = useApi<ProjectAccess>(`${base}/me`);
+  const contentTypes = useApi<SchemaSummary[]>(`${base}/content-types`);
+
+  const back = { label: 'Content model', to: `/projects/${projectId}?tab=model` };
+  if (block.loading || access.loading || contentTypes.loading) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
+  if (!block.data || !access.data || !contentTypes.data) {
+    return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{block.error || access.error || contentTypes.error || 'Not found'}</ErrorText></AppShell>;
+  }
+
+  return (
+    <AppShell breadcrumbs={[back]} fullWidth>
+      <Builder
+        key={block.data.version}
+        kind="reusable-block"
+        docPath={`${base}/reusable-blocks/${uid}`}
+        afterDelete={`/projects/${projectId}?tab=model`}
+        projectId={projectId!}
+        saved={blockDoc(block.data)}
+        globalFields={[]}
+        contentTypes={contentTypes.data.map(ct => ({ uid: ct.uid, title: ct.title }))}
+        librarySections={null}
+        canEdit={access.data.permissions.includes('reusable_blocks.manage')}
+        canShare={false}
+        onSaved={() => block.reload()}
+        onReload={block.reload}
+      />
+      <Box sx={{ mt: 3 }}>
+        <ReusableBlockUpdates
+          path={`${base}/reusable-blocks/${uid}`}
+          block={block.data}
+          canApply={access.data.permissions.includes('content_types.manage')}
+          onApplied={block.reload}
+        />
+      </Box>
     </AppShell>
   );
 }
@@ -182,15 +237,16 @@ function newField(type: FieldType, taken: string[], globalFields: GlobalField[],
   }
 }
 
-function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, contentTypes, librarySections, canEdit, canShare, onSaved, onReload }: {
+function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, contentTypes, librarySections, reusableBlocks = [], canEdit, canShare, onSaved, onReload }: {
   kind: Kind;
-  docPath: string;                    // the API path of the content type, global field or section
+  docPath: string;                    // the API path of the content type, global field, reusable block or section
   afterDelete: string;                // where to go once it's deleted
   projectId?: string;                 // not for team sections
   saved: Doc;
   globalFields: GlobalField[];
   contentTypes: { uid: string; title: string }[];
   librarySections: BlockDef[] | null; // the team's sections, for a content type's blocks fields
+  reusableBlocks?: ReusableBlock[];   // the project's, for a content type's blocks fields
   canEdit: boolean;
   canShare: boolean;                  // team admins save to the team library
   onSaved: (d: Doc) => void;
@@ -199,6 +255,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
   const navigate = useNavigate();
   const isContentType = kind === 'content-type';
   const isSection = kind === 'section';
+  const isBlock = kind === 'reusable-block';
   const initial: Draft = {
     title: saved.title, description: saved.description, titleField: saved.titleField, schema: saved.schema,
     ...(isContentType && { formLayout: saved.formLayout ?? { steps: [] } }),
@@ -228,10 +285,11 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
   // Same checks the server runs, live.
   const issues = useMemo(() => {
     if (isSection) return validateSection(draft.schema, draft.titleField).issues;
+    if (isBlock) return validateReusableBlock(draft.schema, draft.titleField).issues;
     const result = validateSchema(draft.schema, isContentType ? { globalFields: globalMap } : { isGlobalField: true });
     if (result.schema && isContentType) return validateTitleField(result.schema, draft.titleField ?? '');
     return result.issues;
-  }, [draft.schema, draft.titleField, globalMap, isContentType, isSection]);
+  }, [draft.schema, draft.titleField, globalMap, isContentType, isSection, isBlock]);
   const allIssues = issues.length ? issues : serverIssues;
   const layoutIssues = useMemo(
     () => (draft.formLayout ? validateFormLayout(draft.formLayout, draft.schema).issues : []),
@@ -275,8 +333,8 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
     setError('');
     try {
       const common = { title: draft.title, description: draft.description, version: saved.version, ...(acknowledgeBreakingChanges && { acknowledgeBreakingChanges: true }) };
-      const updated = isSection
-        ? sectionDoc(await api<TeamSection>(docPath, 'PUT', {
+      const updated = isSection || isBlock
+        ? (isSection ? sectionDoc : blockDoc)(await api<TeamSection & ReusableBlock>(docPath, 'PUT', {
           ...common, titleField: draft.titleField ?? null, fields: draft.schema, ...(draft.moves?.length && { moves: draft.moves }),
         }))
         : await api<Doc>(docPath, 'PUT', {
@@ -333,7 +391,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
 
   // The title field is the first top-level field with that uid. Going by position
   // keeps a new field that briefly reuses the uid from being mistaken for it.
-  const titleIndex = isContentType || isSection ? draft.schema.findIndex(f => f.uid === draft.titleField) : -1;
+  const titleIndex = isContentType || isSection || isBlock ? draft.schema.findIndex(f => f.uid === draft.titleField) : -1;
   // Moves a field among its siblings (drag and drop, or "Place after") and keeps it selected.
   const place = (path: FieldPath, after: number) => {
     const placed = placeField(draft.schema, path, after);
@@ -393,6 +451,8 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
 
   const selectedField = selected ? getField(draft.schema, selected) : undefined;
   const selectedIsBlockType = !!selected && selected.length > 1 && getField(draft.schema, selected.slice(0, -1))?.type === 'blocks';
+  const selectedSource = selectedIsBlockType ? (selectedField as BlockDef | undefined)?.source : undefined;
+  const sourceDef = selectedSource && reusableBlocks.find(b => b.uid === selectedSource.uid);
   const isTitlePath = (path: FieldPath) => path.length === 1 && path[0] === titleIndex;
   const titleCandidates = draft.schema.filter(f => f.type === 'text' && !f.multiple);
 
@@ -433,7 +493,8 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
       )}
       {!canEdit && <Muted>You can view this schema but not change it.</Muted>}
       {isSection && <Muted>Writers add pages of this section to flexible documents in all the team’s projects. Each page starts on a new page when exported.</Muted>}
-      {'usedBy' in saved && saved.usedBy && saved.usedBy.length > 0 && (
+      {isBlock && <Muted>Modular blocks fields of the project’s content types offer this block. Saving makes a new version; content types keep theirs until you update them below.</Muted>}
+      {!isBlock && 'usedBy' in saved && saved.usedBy && saved.usedBy.length > 0 && (
         <Muted>Used by: {saved.usedBy.map(u => u.title).join(', ')}. Changes here update those content types too.</Muted>
       )}
 
@@ -446,11 +507,11 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
               {titleCandidates.map((f, i) => <MenuItem key={`${i}:${f.uid}`} value={f.uid}>{f.displayName}</MenuItem>)}
             </TextField>
           )}
-          {isSection && (
-            <TextField select label="Page title field (names each page)" value={draft.titleField ?? ''} disabled={!canEdit}
+          {(isSection || isBlock) && (
+            <TextField select label={isSection ? 'Page title field (names each page)' : 'Title field (names each block)'} value={draft.titleField ?? ''} disabled={!canEdit}
               onChange={e => setDraft(d => ({ ...d, titleField: e.target.value || undefined }))}
               slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
-              <MenuItem value="">None: pages are named after the section</MenuItem>
+              <MenuItem value="">{isSection ? 'None: pages are named after the section' : 'None: blocks are named after their block type'}</MenuItem>
               {draft.titleField && !titleCandidates.some(f => f.uid === draft.titleField) && <MenuItem value={draft.titleField}>{draft.titleField} (not a single-line text field)</MenuItem>}
               {titleCandidates.map((f, i) => <MenuItem key={`${i}:${f.uid}`} value={f.uid}>{f.displayName}</MenuItem>)}
             </TextField>
@@ -490,7 +551,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
                   ? newBlockType(taken)
                   : newField(type, taken, globalFields, refTo);
                 // Text a reader sees is usually translated: new top-level text fields start translatable.
-                const localized = !isSection && parentPath.length === 0 && (type === 'text' || type === 'multiline' || type === 'rich_text');
+                const localized = !isSection && !isBlock && parentPath.length === 0 && (type === 'text' || type === 'multiline' || type === 'rich_text');
                 const added = appendField(draft.schema, parentPath, localized ? { ...field, localized: true } : field);
                 setSchema(added.schema);
                 setSelected(added.path);
@@ -504,6 +565,16 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
               canEdit={canEdit}
               allowGlobalFields={isContentType}
               allowReferences={!isSection}
+              reusableBlocks={isContentType ? reusableBlocks : undefined}
+              onAddReusable={(parentPath, uid) => {
+                const def = reusableBlocks.find(b => b.uid === uid);
+                if (!def) return;
+                const taken = (getField(draft.schema, parentPath) as { blocks?: BlockDef[] } | undefined)?.blocks?.map(b => b.uid) ?? [];
+                const block = reusableBlockType(def, def.version, { fields: def.fields, ...(def.titleField && { titleField: def.titleField }) }, taken);
+                const added = appendField(draft.schema, parentPath, block as FieldDef);
+                setSchema(added.schema);
+                setSelected(added.path);
+              }}
             />
             {clipNotice && (
               <Typography role="status" variant="body2" color={clipNotice.error ? 'error' : 'text.secondary'} sx={{ mt: 1.5 }}>{clipNotice.text}</Typography>
@@ -528,13 +599,29 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
                 }
                 isTitleField={isTitlePath(selected)}
                 isBlockType={selectedIsBlockType}
-                isTopLevel={selected.length === 1 && !isSection}
+                isTopLevel={selected.length === 1 && !isSection && !isBlock}
                 canBeUnique={isContentType && selected.length === 1}
                 librarySections={isContentType && selected.length === 1 ? librarySections : null}
                 issues={issuesByField.get(pathKey(selected)) ?? []}
                 globalFields={globalFields}
                 contentTypes={contentTypes}
-                canEdit={canEdit}
+                canEdit={canEdit && !inReusableBlock(draft.schema, selected)}
+                inReusableBlock={inReusableBlock(draft.schema, selected)}
+                reusable={selectedSource && {
+                  title: sourceDef?.title ?? selectedSource.uid,
+                  latest: sourceDef?.version ?? selectedSource.version,
+                  onUpgrade: () => {
+                    const def = sourceDef;
+                    if (!def) return;
+                    // The server moves the values of fields the versions in between moved.
+                    setSchema(updateField(draft.schema, selected, f => {
+                      const next = { ...f, fields: def.fields, source: { uid: def.uid, version: def.version } } as BlockDef;
+                      if (def.titleField) next.titleField = def.titleField;
+                      else delete next.titleField;
+                      return next as FieldDef;
+                    }));
+                  },
+                }}
                 onChange={f => {
                   // Keep the title field pointing at the same field if its uid changes.
                   if (isTitlePath(selected) && f.uid !== selectedField.uid) {
@@ -747,7 +834,7 @@ function Preview({ schema, globalMap, formLayout, focus }: {
 
 function VersionHistory({ projectId, uid }: { projectId: string; uid: string }) {
   const versions = useApi<SchemaVersion[]>(`/projects/${projectId}/content-types/${uid}/versions`);
-  const reason = { created: 'Created', updated: 'Edited', global_field_updated: 'Global field changed', sections_updated: 'Team sections changed' };
+  const reason = { created: 'Created', updated: 'Edited', global_field_updated: 'Global field changed', sections_updated: 'Team sections changed', reusable_block_updated: 'Reusable block updated' };
   return (
     <Card title="History">
       {versions.loading && <Loading />}

@@ -16,7 +16,7 @@ import { assetIdsOf, checkAssets } from '../services/assets';
 import { attachDiagrams } from '../services/diagrams';
 import { projectLocales, requireLocale } from '../services/locales';
 import { entrySpreadsheet } from '../services/entrySpreadsheets';
-import { checkContentTypeSchema, checkFormLayout, contentTypeDto, loadContentTypeUids, loadGlobalFieldMap, snapshotContentType } from '../services/schemas';
+import { checkContentTypeSchema, checkFormLayout, contentTypeDto, loadContentTypeUids, loadGlobalFieldMap, loadReusableVersions, snapshotContentType } from '../services/schemas';
 import { teamSectionBlocks } from '../services/sections';
 import { oneScheduledDto, scheduleAction } from '../services/scheduling';
 import { loadTrashedEntry, restoreAs, trashAs } from '../services/trash';
@@ -307,7 +307,8 @@ router.post('/:entryId/content-type', canRead, requirePermission('content_types.
 
   const shape = fixedShapeOf(from.doc.schema, from.doc.formLayout, source.fields);
   const globalFields = await loadGlobalFieldMap(repos);
-  const schema = checkContentTypeSchema(shape.schema, from.doc.titleField, globalFields, [...await loadContentTypeUids(repos), uid], await teamSectionBlocks(req.project!.teamId));
+  const schema = checkContentTypeSchema(shape.schema, from.doc.titleField, globalFields, [...await loadContentTypeUids(repos), uid], await teamSectionBlocks(req.project!.teamId),
+    await loadReusableVersions(repos, shape.schema));
   const now = new Date();
   const ct: Omit<ContentTypeDoc, '_id' | 'projectId'> = {
     uid, title: body.title, description: body.description, titleField: from.doc.titleField, schema, formLayout: checkFormLayout(shape.formLayout, schema),

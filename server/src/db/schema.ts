@@ -2,7 +2,7 @@
 // Zod at the route edge, so these types describe what is already in the database.
 import type { ObjectId } from 'mongodb';
 import type {
-  AssetKind, CustomRole, CustomStage, NotificationSettings, NotificationType, DocxTag, FieldDef, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, TeamRole, TemplateBlock,
+  AssetKind, CustomRole, CustomStage, NotificationSettings, NotificationType, DocxTag, FieldDef, FieldMove, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, TeamRole, TemplateBlock,
   TemplateTheme, Translations, UserPreferences, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
@@ -107,6 +107,39 @@ export interface GlobalFieldDoc {
   updatedAt: Date;
 }
 
+// A block type defined once for the project (shared/reusableBlocks.ts). Its fields are
+// its latest version's; every version is kept in reusable_block_versions.
+export interface ReusableBlockDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  uid: string;
+  title: string;
+  description: string;
+  titleField?: string;     // the field that labels each block of it
+  fields: FieldDef[];      // no blocks, global fields, translatable or unique fields
+  version: number;
+  createdBy: ObjectId;
+  updatedBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// One per version of a reusable block: what content types using that version hold, and
+// the fields that save moved (chains from its fields), whose values move along when a
+// content type is updated past it.
+export interface ReusableBlockVersionDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  blockUid: string;
+  version: number;
+  title: string;
+  titleField?: string;
+  fields: FieldDef[];
+  moves: FieldMove[];
+  createdBy: ObjectId;
+  createdAt: Date;
+}
+
 // One per content type version, with global fields resolved, so the exact schema
 // an entry was saved under can always be recovered.
 export interface ContentTypeVersionDoc {
@@ -119,7 +152,7 @@ export interface ContentTypeVersionDoc {
   schema: FieldDef[];
   resolvedSchema: FieldDef[];
   formLayout?: FormLayout;
-  reason: 'created' | 'updated' | 'global_field_updated' | 'sections_updated';
+  reason: 'created' | 'updated' | 'global_field_updated' | 'sections_updated' | 'reusable_block_updated';
   createdBy: ObjectId;
   createdAt: Date;
 }

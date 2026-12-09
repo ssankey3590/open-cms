@@ -16,7 +16,7 @@ import type {
   AssetDoc, AssetFolderDoc,
   DiagramRenderDoc,
   AuditDoc, ContentTypeDoc, EntryCommentDoc, EntryPresenceDoc, ContentTypeVersionDoc, DeliveryTokenDoc, DocumentTemplateDoc, EntryDoc, EntryVersionDoc, EnvironmentDoc, ExportDoc,
-  GlobalFieldDoc, ProjectMemberDoc, PublishedEntryDoc, ScheduledActionDoc, WebhookDeliveryDoc, WebhookDoc,
+  GlobalFieldDoc, ProjectMemberDoc, ReusableBlockDoc, ReusableBlockVersionDoc, PublishedEntryDoc, ScheduledActionDoc, WebhookDeliveryDoc, WebhookDoc,
 } from './schema';
 
 type Scoped = { _id: ObjectId; projectId: ObjectId };
@@ -54,6 +54,8 @@ export function forProject(projectId: ObjectId) {
     members: scopedCollection<ProjectMemberDoc>(c.projectMembers, projectId),
     contentTypes: scopedCollection<ContentTypeDoc>(c.contentTypes, projectId),
     globalFields: scopedCollection<GlobalFieldDoc>(c.globalFields, projectId),
+    reusableBlocks: scopedCollection<ReusableBlockDoc>(c.reusableBlocks, projectId),
+    reusableBlockVersions: scopedCollection<ReusableBlockVersionDoc>(c.reusableBlockVersions, projectId),
     contentTypeVersions: scopedCollection<ContentTypeVersionDoc>(c.contentTypeVersions, projectId),
     entries: scopedCollection<EntryDoc>(c.entries, projectId),
     entryVersions: scopedCollection<EntryVersionDoc>(c.entryVersions, projectId),

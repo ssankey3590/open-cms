@@ -17,6 +17,9 @@ Once set up, ask Claude in your own words. Some examples:
 - "Add a Key facts page and a Text page on risks to the Harbor proposal."
 - "Add a Lessons learned section to our team's sections, with a list of lessons."
 - "Copy the Contacts group of Press release into Meeting minutes, after the title."
+- "Make a Media panel block with an image, a caption and a diagram, and offer it in the Body of
+  Article and Guide."
+- "Add a Credit field to the Media panel block, show me what that changes, then update Article."
 
 ## What to expect
 

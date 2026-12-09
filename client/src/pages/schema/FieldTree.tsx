@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent } from 'react';
-import { FIELD_TYPES, FIELD_TYPE_INFO, type FieldDef, type FieldType } from '@opencms/shared';
+import { FIELD_TYPES, FIELD_TYPE_INFO, type BlockDef, type FieldDef, type FieldType } from '@opencms/shared';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import CloseIcon from '@mui/icons-material/Close';
@@ -41,9 +41,15 @@ interface Props {
   canEdit: boolean;
   allowGlobalFields: boolean;
   allowReferences?: boolean;            // not in a team section
+  // The project's reusable blocks, which a blocks field can offer as block types (content types only).
+  reusableBlocks?: { uid: string; title: string }[];
+  onAddReusable?: (parentPath: FieldPath, uid: string) => void;
 }
 
 type Drag = ReturnType<typeof useDragReorder>;
+
+// The reusable block a block type comes from (shared/reusableBlocks.ts), if any.
+const sourceOf = (f: FieldDef) => (f as BlockDef).source;
 
 export function FieldTree(props: Props) {
   const drag = useDragReorder(props.onPlace, props.canEdit, { allowed: props.canMoveTo, onMove: props.onMoveTo });
@@ -107,7 +113,7 @@ function Level(props: Props & { drag: Drag; fields: FieldDef[]; parentPath: Fiel
                   </Typography>
                   <Typography component="span" variant="caption" color="text.disabled" sx={{ ml: 1 }}>{f.uid}</Typography>
                   <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
-                    {blockTypes ? 'Block type' : FIELD_TYPE_INFO[f.type].label}{f.multiple ? ' · list' : ''}{f.required ? ' · required' : ''}{f.localized ? ' · translatable' : ''}{(f.type === 'text' || f.type === 'number') && f.unique ? ' · unique' : ''}
+                    {blockTypes ? (sourceOf(f) ? `Reusable block · v${sourceOf(f)!.version}` : 'Block type') : FIELD_TYPE_INFO[f.type].label}{f.multiple ? ' · list' : ''}{f.required ? ' · required' : ''}{f.localized ? ' · translatable' : ''}{(f.type === 'text' || f.type === 'number') && f.unique ? ' · unique' : ''}
                   </Typography>
                   {parentPath.length === 0 && i === props.titleIndex && <Chip component="span" size="small" color="primary" variant="outlined" label="Title" sx={{ ml: 1, verticalAlign: 'middle' }} />}
                   {issues > 0 && <Chip component="span" size="small" color="warning" label={`${issues} issue${issues > 1 ? 's' : ''}`} sx={{ ml: 1, verticalAlign: 'middle' }} />}
@@ -130,7 +136,8 @@ function Level(props: Props & { drag: Drag; fields: FieldDef[]; parentPath: Fiel
                   </>)}
                 </Stack>
               </Stack>
-              {f.type === 'group' && <Level {...props} fields={f.fields} parentPath={path} parent={f} inBlock={props.inBlock || blockTypes} isBlockType={blockTypes} />}
+              {/* A reusable block's fields change in the reusable block: shown, not edited, here. */}
+              {f.type === 'group' && <Level {...props} canEdit={canEdit && !(blockTypes && sourceOf(f))} fields={f.fields} parentPath={path} parent={f} inBlock={props.inBlock || blockTypes} isBlockType={blockTypes} />}
               {f.type === 'blocks' && !f.library && <Level {...props} fields={f.blocks as FieldDef[]} parentPath={path} parent={f} inBlock />}
               {f.type === 'blocks' && f.library && (
                 <Typography variant="caption" color="text.secondary" component="p" sx={{ ml: 4, mt: 0.25 }}>
@@ -144,7 +151,12 @@ function Level(props: Props & { drag: Drag; fields: FieldDef[]; parentPath: Fiel
       {canEdit && (
         <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', mt: 1 }}>
           {blockTypes
-            ? <Button variant="outlined" onClick={() => props.onAdd(parentPath, 'group')}>+ Add block type</Button>
+            ? <>
+              <Button variant="outlined" onClick={() => props.onAdd(parentPath, 'group')}>+ Add block type</Button>
+              {props.reusableBlocks && props.reusableBlocks.length > 0 && props.onAddReusable && (
+                <AddReusableBlock blocks={props.reusableBlocks} onAdd={uid => props.onAddReusable!(parentPath, uid)} />
+              )}
+            </>
             : <AddField onAdd={type => props.onAdd(parentPath, type)} allowGlobalFields={props.allowGlobalFields} allowBlocks={props.allowGlobalFields && !props.inBlock} allowReferences={props.allowReferences ?? true} into={parentPath.length === 0 ? null : props.isBlockType ? 'block' : 'group'} />}
           {/* Only a group (or another block type) can become a block type. */}
           {props.clip && (!blockTypes || props.clip.field.type === 'group') && (
@@ -164,6 +176,20 @@ function PasteButton({ clip, into, onPaste }: { clip: CopiedField; into: FieldDe
     <Button variant="outlined" startIcon={<ContentPasteIcon />} aria-label={label} title={label} onClick={onPaste} sx={{ maxWidth: '100%' }}>
       <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Paste “{name}”</Box>
     </Button>
+  );
+}
+
+// One of the project's reusable blocks, as a block type of the blocks field.
+function AddReusableBlock({ blocks, onAdd }: { blocks: { uid: string; title: string }[]; onAdd: (uid: string) => void }) {
+  const [uid, setUid] = useState(blocks[0]!.uid);
+  const chosen = blocks.some(b => b.uid === uid) ? uid : blocks[0]!.uid;
+  return (
+    <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+      <TextField select value={chosen} onChange={e => setUid(e.target.value)} slotProps={{ htmlInput: { 'aria-label': 'Reusable block to add' } }} sx={{ minWidth: 180 }}>
+        {blocks.map(b => <MenuItem key={b.uid} value={b.uid}>{b.title}</MenuItem>)}
+      </TextField>
+      <Button variant="outlined" onClick={() => onAdd(chosen)}>+ Add reusable block</Button>
+    </Stack>
   );
 }
 
