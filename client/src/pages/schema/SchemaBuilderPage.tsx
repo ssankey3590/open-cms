@@ -58,6 +58,7 @@ import { FieldSettings } from './FieldSettings';
 import { FieldTree } from './FieldTree';
 import { FormStepsEditor } from './FormStepsEditor';
 import { ReusableBlockUpdates } from './ReusableBlockUpdates';
+import { TemplateFieldsOption } from './TemplateFieldsOption';
 
 type Kind = 'content-type' | 'global-field' | 'section' | 'reusable-block';
 // A section's `fields` are its schema here; its titleField is optional.
@@ -273,6 +274,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
   const [error, setError] = useState('');
   const [serverIssues, setServerIssues] = useState<SchemaIssue[]>([]);
   const [breaking, setBreaking] = useState<BreakingChangesDetails | null>(null);
+  const [removeFromTemplates, setRemoveFromTemplates] = useState(false);
   const [shared, setShared] = useState('');
   const { clip, copy } = useFieldClipboard();
   // What the last copy or paste did (error: why a paste can't go there).
@@ -336,6 +338,8 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
     setError('');
     try {
       const common = { title: draft.title, description: draft.description, version: saved.version, ...(acknowledgeBreakingChanges && { acknowledgeBreakingChanges: true }) };
+      // Offered (and ticked) only when removed fields with data are still in templates.
+      const fromTemplates = acknowledgeBreakingChanges && removeFromTemplates && !!breaking?.templateFields?.some(f => f.entriesWithValue > 0);
       const updated = isSection || isBlock
         ? (isSection ? sectionDoc : blockDoc)(await api<TeamSection & ReusableBlock>(docPath, 'PUT', {
           ...common, titleField: draft.titleField ?? null, fields: draft.schema, ...(draft.moves?.length && { moves: draft.moves }),
@@ -346,13 +350,17 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
           schema: draft.schema,
           ...(draft.formLayout && { formLayout: draft.formLayout }),
           ...(draft.moves?.length && { moves: draft.moves }),
+          ...(fromTemplates && { removeFromTemplates: true }),
         });
       setBreaking(null);
       onSaved(updated);
     } catch (err) {
       const code = errorCode(err);
       const details = err instanceof ApiError ? err.details : undefined;
-      if (code === 'breaking_changes') setBreaking(details as BreakingChangesDetails);
+      if (code === 'breaking_changes') {
+        setBreaking(details as BreakingChangesDetails);
+        setRemoveFromTemplates(false);
+      }
       else if (code === 'invalid_sections') setError(errorMessage(err));
       else if (code === 'invalid_schema') setServerIssues((details as InvalidSchemaDetails).issues);
       else setError(errorMessage(err));
@@ -685,6 +693,9 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
         </Box>
         {breaking?.usedBy && breaking.usedBy.length > 0 && (
           <Typography sx={{ mt: 1.5 }}>Affects: {breaking.usedBy.map(u => u.title).join(', ')}.</Typography>
+        )}
+        {breaking?.templateFields && (
+          <TemplateFieldsOption fields={breaking.templateFields} checked={removeFromTemplates} onChange={setRemoveFromTemplates} />
         )}
       </Dialog>
     </Stack>

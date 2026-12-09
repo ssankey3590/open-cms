@@ -45,7 +45,7 @@ the address they come from) any call answers 429 `rate_limited` with `Retry-Afte
 | | |
 |---|---|
 | `GET P/content-types` · `POST P/content-types {title, uid?, description?, titleField?, schema?, formLayout?}` | content types |
-| `GET P/content-types/:uid` · `PUT … {title, description, titleField, schema, formLayout?, version, acknowledgeBreakingChanges?, moves?: [{from: [uids], to: [uids]}]}` · `DELETE` | one content type; `moves`: fields the save moves, whose values move along (400 `invalid_moves`) |
+| `GET P/content-types/:uid` · `PUT … {title, description, titleField, schema, formLayout?, version, acknowledgeBreakingChanges?, removeFromTemplates?, moves?: [{from: [uids], to: [uids]}]}` · `DELETE` | one content type; `moves`: fields the save moves, whose values move along (400 `invalid_moves`); `removeFromTemplates` (with the acknowledgement, `templates.manage`): also takes removed fields out of the block templates that print them (the 409's `details.templateFields`: `{field, path, entriesWithValue, templates}`) |
 | `GET P/content-types/:uid/versions` | its history |
 | `GET P/global-fields` · `POST {title, uid?, description?, schema}` · `GET`/`PUT {title, description, schema, version, acknowledgeBreakingChanges?, moves?}`/`DELETE P/global-fields/:uid` | global fields; `moves` as for content types, made wherever it's used |
 | `GET P/reusable-blocks` · `POST {title, uid?, description?, titleField?, fields?}` · `GET`/`PUT {title, description, titleField, fields, version, moves?}`/`DELETE P/reusable-blocks/:uid` | reusable blocks: block types defined once; `GET` one has `usedBy` (content types, each place's `version`); `PUT` saves a new version and changes no content type; `moves` as for content types |

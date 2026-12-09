@@ -83,9 +83,13 @@ TOOLS: list[dict] = [
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "definition": OBJ("the content type")}, "required": ["project", "definition"]}},
     {"name": "opencms_update_content_type",
      "description": "Save changes to a content type (any of title, description, titleField, schema, formLayout). Changes that affect existing entries "
-                    "are refused (409 breaking_changes) until resent with acknowledge_breaking_changes after the user agrees.",
+                    "are refused (409 breaking_changes) until resent with acknowledge_breaking_changes after the user agrees. Removed fields "
+                    "that block templates print are listed in details.templateFields (path, entriesWithValue, templates): ask the user "
+                    "whether to also take them out of those templates (remove_from_templates).",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "uid": S("content type uid"), "changes": OBJ("fields to change"),
-                     "acknowledge_breaking_changes": {"type": "boolean"}}, "required": ["project", "uid", "changes"]}},
+                     "acknowledge_breaking_changes": {"type": "boolean"},
+                     "remove_from_templates": {"type": "boolean", "description": "also remove removed fields from the document templates that print them"}},
+                     "required": ["project", "uid", "changes"]}},
     {"name": "opencms_sections",
      "description": "A team's sections: the page types of flexible documents (content types with a blocks field set to use the team's sections). "
                     "With uid, one section's fields (and, for team admins, the content types that use the sections).",
@@ -665,7 +669,7 @@ def call_tool(name: str, a: dict):
     if name == "opencms_create_content_type":
         return g.create_content_type(pid(), a["definition"])
     if name == "opencms_update_content_type":
-        return g.update_content_type(pid(), a["uid"], a["changes"], bool(a.get("acknowledge_breaking_changes")))
+        return g.update_content_type(pid(), a["uid"], a["changes"], bool(a.get("acknowledge_breaking_changes")), bool(a.get("remove_from_templates")))
     if name == "opencms_content_type_from_entry":
         return g.content_type_from_entry(pid(), a["entry_id"], a["title"], a.get("uid"), a.get("copy_entry", True) is not False)
     if name == "opencms_export_library":

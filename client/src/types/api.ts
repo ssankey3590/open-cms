@@ -229,6 +229,14 @@ export interface BreakingChangesDetails {
   changes: SchemaChange[];
   usedBy?: { uid: string; title: string }[];   // global fields, reusable block updates
   entryCount?: number;                         // content types
+  templateFields?: TemplateFieldUse[];         // content types: removed fields the templates print
+}
+// A removed field that block templates print (the content type save's confirmation).
+export interface TemplateFieldUse {
+  field: string[];
+  path: string;
+  entriesWithValue: number;
+  templates: { id: string; name: string }[];
 }
 export interface InvalidFormLayoutDetails { code: 'invalid_form_layout'; issues: LayoutIssue[] }
 

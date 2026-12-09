@@ -832,6 +832,29 @@ Feature: Claude's command line
       []
       """
 
+  Scenario: Removing a field from a content type and from the templates that print it
+    Given the project has a document template "Press kit" for "Press release" with layout:
+      """
+      [{ "type": "heading", "level": 1, "text": "{{title}}" }, { "type": "heading", "level": 2, "text": "Summary" }, { "type": "text", "text": "{{summary}}" }]
+      """
+    And "Olive Owner" has created a "Press release" entry with:
+      """
+      { "title": "Harbor opens", "summary": "The harbor opens in May." }
+      """
+    When Claude runs `opencms.py update-content-type "Harbor Site" press_release '{"schema": [{"uid": "title", "displayName": "Headline", "type": "text", "required": true}]}'`
+    Then the command fails with status 409 and code "breaking_changes"
+    And the command's error contains:
+      """
+      { "details": { "templateFields": [{ "field": ["summary"], "path": "Summary", "entriesWithValue": 1, "templates": [{ "name": "Press kit" }] }] } }
+      """
+    When Claude runs `opencms.py update-content-type "Harbor Site" press_release '{"schema": [{"uid": "title", "displayName": "Headline", "type": "text", "required": true}]}' --acknowledge --remove-from-templates`
+    Then the command succeeds
+    When Claude runs `opencms.py template "Harbor Site" "Press kit"`
+    Then the command's output contains:
+      """
+      { "version": 3, "layout": [{ "type": "heading", "text": "{{title}}" }] }
+      """
+
   Scenario: Saving a Word template's file, and replacing it
     Given a Word file "kit.docx" with the paragraphs:
       """
