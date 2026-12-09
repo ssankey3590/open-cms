@@ -145,24 +145,24 @@ Feature: Markdown exports
       > Finally.
       """
 
-  Scenario: Values are written as text, never as Markdown
+  Scenario: Values are written as they were typed, with no escape characters
     Given "Eddie Editor" has created a "Page" entry with:
       """
-      { "title": "Launch *now* <b>today</b>", "summary": "# Not a heading\n1. Not a list\n[a link](https://example.com)" }
+      { "title": "Launch this process_name_type.c <b>today</b>", "summary": "# Not a heading\n1. Not a list\n[a link](https://example.com)" }
       """
-    When "Eddie Editor" exports the entry "Launch *now* <b>today</b>" as Markdown
+    When "Eddie Editor" exports the entry "Launch this process_name_type.c <b>today</b>" as Markdown
     And the job worker runs
     Then the exported zip holds the files:
-      | Launch _now_ _b_today_b_.md |
+      | Launch this process_name_type.c _b_today_b_.md |
     And the exported Markdown shows:
       """
-      # Launch \*now\* \<b\>today\</b\>
+      # Launch this process_name_type.c <b>today</b>
       """
     And the exported Markdown shows:
       """
-      \# Not a heading\
-      1\. Not a list\
-      \[a link\](https://example.com)
+      # Not a heading\
+      1. Not a list\
+      [a link](https://example.com)
       """
 
   Scenario: A designed template's lists, tables and blocks for Markdown only

@@ -6,9 +6,8 @@
 //   - Markdown templates: an uploaded .md with the same {{placeholders}} as Word templates
 //     (docxTemplates.ts), filled on the server by docxtemplater's text templater with
 //     markdownData and printMarkdownTag.
-// Values are always written as text (escapeMarkdown), so nothing typed into a field turns
-// into formatting, links or HTML; only Markdown made here (rich text, pictures) isn't
-// escaped. Pure: the server turns the collected pictures into files.
+// Values are written as they were typed (escapeMarkdown adds no escape characters), with
+// only table cells' "|" escaped so the tables keep their shape. Pure: the server turns the collected pictures into files.
 import { formatValue, withImages, type DocNode, type DocumentImages, type DocumentIR, type ReferenceTitles } from './document';
 import { DOCX_BLOCK_TAG, docxData, printTag, type DocxTag } from './docxTemplates';
 import { isDiagramValue } from './diagrams';
@@ -88,28 +87,17 @@ const picture = (alt: string, link: string) => `![${altText(alt)}](${link})`;
 
 // ── Escaping ────────────────────────────────────────────────────────────────────────
 
-// One line of text, its characters that Markdown would read as formatting escaped.
-function escapeLine(line: string, lineStart: boolean): string {
-  let out = line
-    .replace(/[\\`*_[\]<>|~]/g, m => `\\${m}`)
-    .replace(/&(?=#?[a-z0-9]+;)/gi, '\\&');
-  if (lineStart) {
-    out = out
-      .replace(/^(\s*)([#+=-])/, '$1\\$2')               // headings, lists, rules ("\-" is still "-")
-      .replace(/^(\s*\d+)([.)])(?=\s|$)/, '$1\\$2');      // numbered lists
-  }
-  return out;
+// Text is written as it was typed: no escape characters, so "process_name_type.c" or
+// "<b>" read the same in the .md file as in the entry. Line breaks are kept as line breaks.
+export function escapeMarkdown(text: string): string {
+  return text.split(/\r?\n/).join('\\\n');
 }
 
-// Text as Markdown that reads exactly as it is: formatting characters escaped, line
-// breaks kept as line breaks. `lineStart`: the text starts a line (where "# " or "1. "
-// would start a heading or a list).
-export function escapeMarkdown(text: string, lineStart = true): string {
-  return text.split(/\r?\n/).map((l, i) => escapeLine(l, lineStart || i > 0)).join('\\\n');
-}
+// A "|" escaped, so it doesn't end a table cell.
+const pipes = (text: string) => text.replace(/\|/g, '\\|');
 
 // Text in a table cell: on one line.
-const cellText = (text: string) => text.split(/\r?\n/).map(l => escapeLine(l, true)).join('<br>');
+const cellText = (text: string) => text.split(/\r?\n/).map(pipes).join('<br>');
 
 // Emphasis can't start or end with a space ("** x**" isn't bold), so spaces go outside.
 function wrap(text: string, mark: string): string {
@@ -143,19 +131,16 @@ function inline(runs: TextRunIR[]): string {
     if (last && sameMarks(last, r) && !r.text.includes('\n') && !last.text.includes('\n')) merged[merged.length - 1] = { ...last, text: last.text + r.text };
     else merged.push(r);
   }
-  let atLineStart = true;
   return merged.map(r => {
     const lines = r.text.split('\n');
-    const md = lines.map((line, i) => {
-      const start = i > 0 || atLineStart;
-      let t = r.code ? (line ? codeSpan(line) : '') : escapeLine(line, start);
+    const md = lines.map(line => {
+      let t = r.code ? (line ? codeSpan(line) : '') : line;
       if (r.strike) t = wrap(t, '~~');
       if (r.italic) t = wrap(t, '*');
       if (r.bold) t = wrap(t, '**');
       if (r.href && t.trim()) t = `[${t}](${r.href.replace(/\(/g, '%28').replace(/\)/g, '%29')})`;
       return t;
     }).join('\\\n');
-    if (r.text) atLineStart = r.text.endsWith('\n');
     return md;
   }).join('');
 }
@@ -271,14 +256,15 @@ export class MarkdownText {
   }
 }
 
-// How a value prints in a plain placeholder.
+// How a value prints in a plain placeholder: as typed, but with "|" escaped, since the
+// placeholder may be in one of the template's tables.
 export function printMarkdownTag(v: unknown): string {
   if (v instanceof MarkdownText) return v.markdown;
   if (Array.isArray(v)) {
     if (v.length && v.every(x => x instanceof MarkdownText)) return v.map(x => (x as MarkdownText).markdown).join('\n\n');
-    return v.flatMap(x => (x instanceof MarkdownText ? [x.markdown] : typeof x === 'string' || typeof x === 'number' ? [escapeMarkdown(String(x))] : [])).join(', ');
+    return v.flatMap(x => (x instanceof MarkdownText ? [x.markdown] : typeof x === 'string' || typeof x === 'number' ? [pipes(escapeMarkdown(String(x)))] : [])).join(', ');
   }
-  return escapeMarkdown(printTag(v));
+  return pipes(escapeMarkdown(printTag(v)));
 }
 
 // Like docxData, but pictures, diagrams and rich text are Markdown (MarkdownText).

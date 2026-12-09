@@ -50,27 +50,15 @@ describe('markdownExportNames', () => {
 });
 
 describe('escapeMarkdown', () => {
-  it('escapes what would become formatting, links or HTML', () => {
-    expect(escapeMarkdown('Launch *now* <b>today</b> [x](y) `c` ~s~ a|b _u_ \\')).toBe('Launch \\*now\\* \\<b\\>today\\</b\\> \\[x\\](y) \\`c\\` \\~s\\~ a\\|b \\_u\\_ \\\\');
-  });
-
-  it('escapes headings, quotes, lists and rules only at the start of a line', () => {
-    expect(escapeMarkdown('# Not a heading')).toBe('\\# Not a heading');
-    expect(escapeMarkdown('1. Not a list')).toBe('1\\. Not a list');
-    expect(escapeMarkdown('2) Not a list')).toBe('2\\) Not a list');
-    expect(escapeMarkdown('- no')).toBe('\\- no');
-    expect(escapeMarkdown('+ no')).toBe('\\+ no');
-    expect(escapeMarkdown('---')).toBe('\\---');
-    expect(escapeMarkdown('===')).toBe('\\===');
-    expect(escapeMarkdown('C# 3.5 - 1. x')).toBe('C# 3.5 - 1. x');
-  });
-
-  it('keeps entities as text', () => {
-    expect(escapeMarkdown('R&D &amp; &#169;')).toBe('R&D \\&amp; \\&#169;');
+  it('keeps text as it was typed, with no escape characters', () => {
+    expect(escapeMarkdown('this process_name_type.c')).toBe('this process_name_type.c');
+    expect(escapeMarkdown('Launch *now* <b>today</b> [x](y) `c` ~s~ a|b _u_ \\ R&D &amp;')).toBe('Launch *now* <b>today</b> [x](y) `c` ~s~ a|b _u_ \\ R&D &amp;');
+    expect(escapeMarkdown('# Not a heading')).toBe('# Not a heading');
+    expect(escapeMarkdown('1. Not a list')).toBe('1. Not a list');
   });
 
   it('keeps line breaks as line breaks', () => {
-    expect(escapeMarkdown('Line one\n# two')).toBe('Line one\\\n\\# two');
+    expect(escapeMarkdown('Line one\n# two')).toBe('Line one\\\n# two');
   });
 });
 
@@ -87,7 +75,7 @@ describe('renderMarkdown', () => {
       { kind: 'list', ordered: false, items: ['a', 'b\nc'] },
       { kind: 'list', ordered: true, items: ['one', 'two'] },
     ])).toBe([
-      '# Harbor \\*opens\\*',
+      '# Harbor *opens*',
       '*Page*',
       '## 1.2 Numbered',
       'Line one\\\nLine two',
@@ -155,7 +143,7 @@ describe('renderMarkdown', () => {
       ],
     }], media)).toBe([
       '## Times',
-      '\\# We open **Monday** ***at*** the [harbor](https://example.com/a_%28b%29) ``x`y`` ~~old~~\\\nnext',
+      '# We open **Monday** ***at*** the [harbor](https://example.com/a_%28b%29) ``x`y`` ~~old~~\\\nnext',
       '- Boats\n- *Ferries*\n\n  More',
       '3. Book\n4. Sail',
       '> Finally.\n>\n> Really.',
@@ -201,9 +189,9 @@ describe('Markdown templates', () => {
     ]);
   });
 
-  it('prints values as escaped text, and generated Markdown as it is', () => {
-    expect(printMarkdownTag('*a*')).toBe('\\*a\\*');
-    expect(printMarkdownTag(['*a*', '<b>'])).toBe('\\*a\\*, \\<b\\>');
+  it('prints values as they were typed, and generated Markdown as it is', () => {
+    expect(printMarkdownTag('*a* process_name')).toBe('*a* process_name');
+    expect(printMarkdownTag(['*a*', '<b>'])).toBe('*a*, <b>');
     expect(printMarkdownTag(true)).toBe('Yes');
     expect(printMarkdownTag(new MarkdownText(() => '**x**'))).toBe('**x**');
     expect(printMarkdownTag([new MarkdownText(() => '![a](a.png)'), new MarkdownText(() => '![b](b.png)')])).toBe('![a](a.png)\n\n![b](b.png)');
@@ -233,7 +221,7 @@ describe('Markdown templates', () => {
     expect(printMarkdownTag(data.photo)).toBe('![harbor](H_images/image-1.png)');
     expect(printMarkdownTag(data.file)).toBe('Brochure');
     expect(printMarkdownTag(data.body)).toBe('**Hi**');
-    expect(printMarkdownTag(data.title)).toBe('\\*T\\*');
+    expect(printMarkdownTag(data.title)).toBe('*T*');
     expect(data.$title).toBe('T');
     expect(media.files.map(f => f.path)).toEqual(['H_images/diagram-1.png', 'H_images/image-1.png']);
   });

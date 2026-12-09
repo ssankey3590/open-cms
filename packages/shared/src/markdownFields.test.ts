@@ -109,9 +109,9 @@ describe('Markdown fields in Word and Markdown templates', () => {
 
   it('fill Markdown placeholders with their Markdown, written again so only what documents print gets through', () => {
     const data = markdownData(schema, { ...values, summary: 'We **must** <b>x</b>' }, {}, system, {}, new MarkdownMedia('A_images'));
-    expect(printMarkdownTag(data.summary)).toBe('We **must** \\<b\\>x\\</b\\>');
+    expect(printMarkdownTag(data.summary)).toBe('We **must** <b>x</b>');
     expect(printMarkdownTag(data.tagline)).toBe('The *first* one');
-    expect(printMarkdownTag(data.plain)).toBe('Keep \\*\\*this\\*\\*');
+    expect(printMarkdownTag(data.plain)).toBe('Keep **this**');
   });
 });
 

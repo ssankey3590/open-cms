@@ -128,7 +128,7 @@ Feature: Markdown templates
       Note: N1
       """
 
-  Scenario: Values are written as text, never as Markdown
+  Scenario: Values are written as they were typed, with no escape characters
     Given a Markdown file "Brief.md" with:
       """
       Tags: {{tags}}
@@ -141,9 +141,9 @@ Feature: Markdown templates
     And the job worker runs
     Then the exported Markdown reads:
       """
-      Tags: \*a\*, \<b\>
-      - \*a\*
-      - \<b\>
+      Tags: *a*, <b>
+      - *a*
+      - <b>
       """
 
   Scenario: A table field fills a Markdown table, a row per row
