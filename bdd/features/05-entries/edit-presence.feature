@@ -87,6 +87,12 @@ Feature: Seeing who else has an entry open
     Then the request succeeds with status 204
     And no one has the entry "Kickoff" open
 
+  Scenario: Signing out with the entry open takes you off the list at once
+    Given "Eddie Editor" is editing the entry "Kickoff"
+    When "Eddie Editor" signs out with the entry "Kickoff" open
+    Then the request succeeds with status 200
+    And no one has the entry "Kickoff" open
+
   Scenario: People not heard from for 45 seconds are gone
     Given "Eddie Editor" is editing the entry "Kickoff"
     And "Sam Subscriber" has the entry "Kickoff" open

@@ -51,6 +51,17 @@ function watchCsp(page: Page) {
   });
 }
 
+// Someone else at the same time: their own browser session (cookies apart from the first
+// page's), signed in. Close it once the test is done with them.
+export async function secondPerson(browser: Browser, baseUrl: string, email: string) {
+  const context = await browser.createBrowserContext();
+  const page = await context.newPage();
+  await page.setViewport({ width: 1400, height: 1000 });
+  const ui = browserHelpers(page, baseUrl);
+  await ui.login(email);
+  return { page, ui, close: () => context.close() };
+}
+
 export function browserHelpers(page: Page, baseUrl: string) {
   const xpath = (q: string) => `::-p-xpath(${q})`;
   watchCsp(page);

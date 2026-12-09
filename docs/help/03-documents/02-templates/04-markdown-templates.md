@@ -52,9 +52,10 @@ repeated list item or table row doesn't bring blank lines with it:
 
 ## Values are text
 
-Values are written exactly as they were typed: a `*`, `#` or `<b>` in a field is escaped, so it
-never turns into formatting, a heading or HTML. Only rich text fields, and text fields that hold
-Markdown, keep their formatting.
+Values are written exactly as they were typed, with no escape characters added: a `*`, `#` or
+`<b>` in a field appears in the file as it is, so a Markdown viewer may read it as formatting.
+Only a `|` is escaped (as `\|`), so a value in a table row doesn't split the row. Rich text
+fields, and text fields that hold Markdown, are written as Markdown with their formatting.
 
 ## Limits
 

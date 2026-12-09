@@ -3,6 +3,7 @@
 // name, plus "-2" for another tab.
 import { Given, Then, When, type DataTable } from '@cucumber/cucumber';
 import { PRESENCE_LIMITS, editWarning, presenceSummary, type PresencePerson } from '@opencms/shared';
+import { beforeSignOut, runBeforeSignOut } from '../../client/src/utils/signOut';
 import { collections } from '../../server/src/db/mongo';
 import { assert } from '../support/expect';
 import type { OpenCMSWorld } from '../support/world';
@@ -50,6 +51,18 @@ When('{string} edits the entry {string} in another tab', async function (this: O
 
 When('{string} closes the entry {string}', async function (this: OpenCMSWorld, actor: string, title: string) {
   await this.send(actor, 'DELETE', presencePath(this, title, `?tab=${tabOf(actor)}`));
+});
+
+// Signing out as the app does (AuthProvider's logout): what the open editor registered with
+// beforeSignOut (usePresence: leave the entry) runs first, while the session still works.
+When('{string} signs out with the entry {string} open', async function (this: OpenCMSWorld, actor: string, title: string) {
+  const stop = beforeSignOut(() => this.send(actor, 'DELETE', presencePath(this, title, `?tab=${tabOf(actor)}`)));
+  try {
+    await runBeforeSignOut();
+  } finally {
+    stop();
+  }
+  await this.send(actor, 'POST', '/api/auth/logout');
 });
 
 When('{string} closes the entry {string} in the other tab', async function (this: OpenCMSWorld, actor: string, title: string) {
