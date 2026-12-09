@@ -169,8 +169,9 @@ export function isValidDate(value: string): boolean {
 export function toUid(name: string): string {
   const base = name
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .join('_')
     .slice(0, 64);
   if (!base) return 'field';
   return /^[a-z]/.test(base) ? base : `f_${base}`.slice(0, 64);

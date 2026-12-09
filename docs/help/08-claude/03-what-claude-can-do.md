@@ -11,6 +11,7 @@ Once set up, ask Claude in your own words. Some examples:
 - "Export the Harbor opens page as Markdown with its pictures."
 - "Put the Q4 sheet of budget.xlsx into the Budget table of the Q4 plan."
 - "Export the title, price and maker of every product to an Excel file."
+- "Import the products in products.xlsx, and show me the preview first."
 - "Add a flowchart of the approval steps to the Expenses procedure."
 - "Translate the Launch announcement's headline and summary into French."
 - "Add a Key facts page and a Text page on risks to the Harbor proposal."
@@ -28,6 +29,15 @@ Once set up, ask Claude in your own words. Some examples:
 - New entries are drafts. Claude doesn't submit them for review or publish them unless you ask.
   Claude can also [schedule](../02-entries/05-publishing.md#publishing-later) publishing or
   unpublishing for a time you give, list what's scheduled and cancel it.
+- Before bringing back an earlier [version](../02-entries/03-history.md) of an entry, Claude
+  compares it with the entry as it is now and shows you what restoring would change.
+- Claude [finds entries](../02-entries/11-finding-entries.md) by the text in their titles and
+  text fields, as the list's search does, and tells you which field each was found in.
+- Claude reads and writes [comments](../02-entries/13-comments-and-mentions.md) on entries: it
+  starts threads (on a field too), replies, resolves and reopens them, and mentions people with
+  @ and their name, who are notified. It edits or deletes only your own comments.
+- Before changing an entry, Claude can check [who else has it open](../02-entries/14-seeing-who-else-is-editing.md),
+  and tells you when someone is editing it, so its change doesn't clash with theirs.
 - Claude can do one thing to many entries at once, as [bulk actions](../02-entries/10-bulk-actions.md)
   do: it tells you which entries it means first, then how many were done and why any were skipped.
 - Everything Claude does appears in the project's [audit log](../07-administration/06-audit-log.md)
@@ -45,13 +55,15 @@ fields](../05-content-model/02-fields/05-tables.md): Claude saves each one as a 
 that, so the cells arrive exactly as written.
 
 Claude can also read Excel workbooks (`.xlsx`) and CSV files into table fields, choosing a sheet
-and a range of cells, replacing a table or adding rows to it.
+and a range of cells, replacing a table or adding rows to it. It can also make or update entries
+from a spreadsheet in the export's columns, checking the preview first, as **Import…** does.
 
 ## Files and templates
 
 Claude can find the project's [files](../04-assets/01-uploading-and-managing.md), give them titles
 and alt text, replace them, save them on your computer (images resized or converted if you ask)
-and, once you confirm, delete them. It can read and change [document
+and, once you confirm, delete them. It can sort them into [folders](../04-assets/02-folders.md):
+make, rename and delete folders, upload into one and move files between them. It can read and change [document
 templates](../03-documents/02-templates/01-designing-a-template.md), save a Word or
 [Markdown template](../03-documents/02-templates/04-markdown-templates.md)'s file on your computer,
 upload a new version of it, make a Markdown template from the starter file, and delete templates

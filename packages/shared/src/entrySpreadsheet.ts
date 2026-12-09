@@ -18,7 +18,7 @@ import type { EntryValues } from './entries';
 import { isMarkdownField, markdownFieldDoc } from './markdownText';
 import { richTextPlain } from './richText';
 import type { TableValue } from './tables';
-import { STAGE_LABELS, type WorkflowStage } from './workflow';
+import { stageLabel, type WorkflowStage } from './workflow';
 
 export const ENTRY_SPREADSHEET_LIMITS = {
   maxEntries: 1000,
@@ -57,12 +57,16 @@ export interface SpreadsheetEntry {
   id: string;
   fields: EntryValues;
   workflowStage: WorkflowStage;
+  stageName?: string;   // for a project's own stage (built-in ones are named here)
   publishedIn: string[];
   updatedAt: Date | string;
 }
 
-type Step = { field: string } | { block: string };
-interface ColumnSpec extends SpreadsheetColumn { steps: Step[]; field: FieldDef }
+// How a column's values are reached from the entry's: a field, or a block type in a blocks field.
+export type ColumnStep = { field: string } | { block: string };
+type Step = ColumnStep;
+// A field column with its path and field (entryImport.ts reads cells back through them).
+export interface ColumnSpec extends SpreadsheetColumn { steps: ColumnStep[]; field: FieldDef }
 
 const SEP = ' › ';
 
@@ -92,7 +96,7 @@ function walk(fields: FieldDef[], key: string, label: string, steps: Step[], spe
   return nodes;
 }
 
-function columnSpecs(schema: FieldDef[]): { tree: SpreadsheetColumnNode[]; specs: ColumnSpec[] } {
+export function columnSpecs(schema: FieldDef[]): { tree: SpreadsheetColumnNode[]; specs: ColumnSpec[] } {
   const specs: ColumnSpec[] = [];
   const tree = walk(schema, '', '', [], specs);
   return { tree, specs };
@@ -156,7 +160,7 @@ const utc = (d: Date | string) => new Date(d).toISOString().slice(0, 19).replace
 function detail(key: string, e: SpreadsheetEntry): string {
   switch (key) {
     case '$id': return e.id;
-    case '$stage': return STAGE_LABELS[e.workflowStage] ?? e.workflowStage;
+    case '$stage': return e.stageName ?? stageLabel(e.workflowStage);
     case '$publishedIn': return e.publishedIn.join(', ');
     case '$updatedAt': return utc(e.updatedAt);
     default: return '';

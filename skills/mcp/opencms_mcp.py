@@ -177,8 +177,9 @@ TOOLS: list[dict] = [
                     "form doesn't change. A list of groups prints a row per item and a column per field; a single group, its fields' names and values.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "field": S("group uid (group.uid inside a group)"),
                      "table": {"type": "boolean", "description": "default true"}}, "required": ["project", "content_type", "field"]}},
-    {"name": "opencms_list_entries", "description": "Entries of a project, optionally of one content type or matching words in the title.",
-     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "query": S("words in the title")}, "required": ["project"]}},
+    {"name": "opencms_list_entries", "description": "Entries of a project, newest first, optionally of one content type or containing some words in "
+                                             "their title or any text field (an entry found in a field has match: {field, text}, where and the words around them).",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "query": S("words in the title or text fields")}, "required": ["project"]}},
     {"name": "opencms_get_entry", "description": "One entry with its field values, version, stage and the content type's schema.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id")}, "required": ["project", "entry_id"]}},
     {"name": "opencms_create_entry", "description": "Create a draft entry: fields = {field uid: value} (shapes in the 'content-model' reference).",
@@ -187,8 +188,8 @@ TOOLS: list[dict] = [
     {"name": "opencms_update_entry", "description": "Save field values on an entry (merged into the current values unless replace is true).",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"), "fields": OBJ("field values"), "replace": {"type": "boolean"}},
                      "required": ["project", "entry_id", "fields"]}},
-    {"name": "opencms_upload_file", "description": "Upload a file on this machine to the project's assets; returns the asset id for file/image fields.",
-     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "path": S("file path")}, "required": ["project", "path"]}},
+    {"name": "opencms_upload_file", "description": "Upload a file on this machine to the project's assets (optionally into a folder: id or name); returns the asset id for file/image fields.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "path": S("file path"), "folder": S("asset folder (id or name)")}, "required": ["project", "path"]}},
     {"name": "opencms_create_template",
      "description": "Create a block document template for a content type; definition = {layout, theme, page} (see the 'templates' reference), or omit it to start from the default.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "name": S("template name"), "definition": OBJ("{layout, theme, page}")},
@@ -255,8 +256,18 @@ TOOLS: list[dict] = [
                      "out_dir": S("folder (default ~/opencms-exports)"),
                      "stage": S("without entry_ids: only entries at this stage", enum=["draft", "in_review", "approved"]),
                      "mine": {"type": "boolean", "description": "without entry_ids: only entries you created"},
-                     "search": S("without entry_ids: only entries with this in their title")},
+                     "search": S("without entry_ids: only entries with this in their title or text fields")},
                      "required": ["project", "content_type"]}},
+    {"name": "opencms_import_entries",
+     "description": "Make entries of one content type from an Excel workbook (.xlsx) or CSV file on this machine whose columns are the ones "
+                    "opencms_export_entries writes (headings or keys), as the entries list's \"Import…\" does: a draft per row; with update, a row "
+                    "with an Entry ID saves that entry instead (the file's columns over its values). Call it with preview first: it saves nothing "
+                    "and lists each row's action and problems. Rows with problems are never saved, and unless skip_problems a file with any is refused.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "path": S(".xlsx or .csv path"),
+                     "update": {"type": "boolean", "description": "rows with an Entry ID update that entry"},
+                     "preview": {"type": "boolean", "description": "only say what each row would do; save nothing"},
+                     "skip_problems": {"type": "boolean", "description": "import the other rows when some have problems"}},
+                     "required": ["project", "content_type", "path"]}},
     {"name": "opencms_render_diagram",
      "description": "Draw a draw.io diagram as OpenCMS will print it, to check it before using it: give the XML (or a .drawio file's path). "
                     "Returns its size and saves the PNG (its path in \"png\"): look at the picture and fix overlaps or cut-off labels first. "
@@ -268,8 +279,16 @@ TOOLS: list[dict] = [
                     "or in place of the text's diagram number `replace`), and save the entry. Returns the rendered PNG's path too.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"), "field": S("diagram or rich text field uid (group.uid inside a group)"),
                      "xml": S("draw.io XML (<mxfile>…</mxfile>)"), "path": S("or a .drawio file's path"),
-                     "replace": {"type": "integer", "minimum": 1, "description": "rich text only: replace the text's diagram number N (1 is the first)"}},
+                     "replace": {"type": "integer", "minimum": 1, "description": "rich text only: replace the text's diagram number N (1 is the first)"},
+                     "caption": S("the caption printed under it (a replaced diagram keeps its own unless given; \"\" removes it)")},
                      "required": ["project", "entry_id", "field"]}},
+    {"name": "opencms_set_caption",
+     "description": "Set the caption printed under a picture (in documents, and sent to websites) and save the entry: an image or file field's image, "
+                    "a diagram field's diagram, or a picture in a rich text field (its images and diagrams, counted in order). \"\" removes the caption.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
+                     "field": S("image, file, diagram or rich text field uid (group.uid inside a group)"), "caption": S("the caption (\"\" removes it)"),
+                     "number": {"type": "integer", "minimum": 1, "description": "a list of images, or rich text: which picture (default 1)"}},
+                     "required": ["project", "entry_id", "field", "caption"]}},
     {"name": "opencms_export_diagram",
      "description": "Save an entry's diagram field, or one of the diagrams in a rich text field, as a .drawio file on this machine (the saved draw.io XML, "
                     "as \"Export .drawio file\" makes it), to open in draw.io or diagrams.net; returns the file's path.",
@@ -348,21 +367,38 @@ TOOLS: list[dict] = [
                      "fields": OBJ("translated values by field uid")}, "required": ["project", "entry_id", "locale", "fields"]}},
     {"name": "opencms_move_entry",
      "description": "Move an entry through review: to = in_review (submit; every required field must be filled in), approved (reviewers), "
-                    "or draft (return to draft, or reopen an approved entry). Optional comment, kept in the history and audit log.",
+                    "draft (return to draft, or reopen an approved entry), or one of the project's own stages by name (see "
+                    "opencms_workflow_stages; the entry's actions.transitions say where it can go next). Optional comment, kept in "
+                    "the history and audit log.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
-                     "to": S("the stage", enum=["in_review", "approved", "draft"]), "comment": S("optional")},
+                     "to": S("the stage: in_review, approved, draft, or a stage's name"), "comment": S("optional")},
                      "required": ["project", "entry_id", "to"]}},
+    {"name": "opencms_workflow_stages",
+     "description": "The project's workflow: workflow lists every stage in order (Draft, In review, the project's own review stages, "
+                    "Approved); stages its own, each with enter (roles that may move entries into it), leave (roles that may move "
+                    "them out: on to the next stage, or back to draft) and how many entries are in it. Owners always may. Owners "
+                    "change them: action add (name, moved_in_by, moved_out_by: role keys or names; before: another stage of its own), "
+                    "change (stage; any of name, moved_in_by, moved_out_by, before, last) or remove (stage; only with no entries in it). "
+                    "Move entries with opencms_move_entry or opencms_bulk (move).",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "add", "change", "remove"]),
+                     "stage": S("change / remove: the stage's name or key"), "name": S("add / change: its name"),
+                     "moved_in_by": {"type": "array", "items": {"type": "string"}, "description": "add / change: roles that may move entries into it"},
+                     "moved_out_by": {"type": "array", "items": {"type": "string"}, "description": "add / change: roles that may move entries out of it"},
+                     "before": S("add / change: put it before this stage of its own"), "last": {"type": "boolean", "description": "change: move it last"}},
+                     "required": ["project"]}},
     {"name": "opencms_bulk",
      "description": "Do one thing to many entries at once (at most 100), as the app's selection toolbar does: action publish or "
                     "unpublish (environments, default [production]; at: later, ISO 8601 as for opencms_scheduled), submit (for review), "
-                    "approve, return_to_draft, trash, or for entries in the Trash restore and delete_forever (can't be undone: only after "
+                    "approve, return_to_draft, move (to: a stage by name, e.g. one of the project's own), trash, or for entries in the Trash restore and delete_forever (can't be undone: only after "
                     "the user has confirmed). Pick the entries with entry_ids, or with content_type plus optional stage and mine (entries "
                     "you created; in the Trash, ones you deleted). Each entry is checked like doing it alone: the result's summary says "
                     "how many were done and skipped, and results say why each skipped one was.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT,
-                     "action": S("what to do", enum=["publish", "unpublish", "submit", "approve", "return_to_draft", "trash", "restore", "delete_forever"]),
+                     "action": S("what to do", enum=["publish", "unpublish", "submit", "approve", "return_to_draft", "move", "trash", "restore", "delete_forever"]),
+                     "to": S("move: the stage (in_review, approved, draft, or a stage's name)"),
                      "entry_ids": {"type": "array", "items": {"type": "string"}, "description": "the entries' ids"},
-                     "content_type": S("or: every entry of this content type (uid)"), "stage": S("with content_type", enum=["draft", "in_review", "approved"]),
+                     "content_type": S("or: every entry of this content type (uid)"), "stage": S("with content_type: draft, in_review, approved, or a stage's name"),
                      "mine": {"type": "boolean", "description": "with content_type: only yours"},
                      "environments": {"type": "array", "items": {"type": "string"}, "description": "publish / unpublish: environment uids"},
                      "at": S("publish / unpublish later, e.g. 2026-12-24T15:00Z")},
@@ -396,10 +432,14 @@ TOOLS: list[dict] = [
                      "required": ["project"]}},
     {"name": "opencms_entry_history",
      "description": "An entry's history (saved versions, newest first; saves by one person within 10 minutes share one), one version "
-                    "with its values (version), or restore one (restore = the version number): its values are saved as a new version, "
-                    "so nothing is lost; an approved entry goes back to draft. Show the user what changes before restoring.",
+                    "with its values (version), what changed since a version (compare; with = another version instead of the entry "
+                    "as it is now: {from, to, changes: [{label, kind: changed | added | removed, before, after}]}), or restore one "
+                    "(restore = the version number): its values are saved as a new version, so nothing is lost; an approved entry "
+                    "goes back to draft. Before restoring, compare and show the user what changes.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
                      "version": {"type": "integer", "description": "read this version"},
+                     "compare": {"type": "integer", "description": "what changed from this version to now (or to with)"},
+                     "with": {"type": "integer", "description": "with compare: compare with this version instead of now"},
                      "restore": {"type": "integer", "description": "restore this version"}}, "required": ["project", "entry_id"]}},
     {"name": "opencms_entry_exports",
      "description": "An entry's recent PDF, Word and Markdown exports, or with export_id and out_dir, save a finished export's file on this computer.",
@@ -429,14 +469,26 @@ TOOLS: list[dict] = [
                     "entries using it, or change one: action update (title, alt: the description read out for an image), replace "
                     "(path: a new file of the same kind; entries using it get it), download (out_dir; images optionally resized with "
                     "width / height or converted with format) or delete (only once the user has confirmed; refused while published "
-                    "content uses it). To add a file, use opencms_upload_file.",
+                    "content uses it), or move (assets: a list of files, or asset: one; folder: id or name, or omit it to take them "
+                    "out of their folder). list takes folder too (a folder, or \"none\" for files in no folder). To add a file, use "
+                    "opencms_upload_file; folders themselves are opencms_asset_folders.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT,
-                     "action": S("default: list, or get when asset is given", enum=["list", "get", "update", "replace", "download", "delete"]),
-                     "asset": S("id, title or file name"), "search": S("list: words in titles or file names"),
+                     "action": S("default: list, or get when asset is given", enum=["list", "get", "update", "replace", "download", "delete", "move"]),
+                     "asset": S("id, title or file name"), "assets": {"type": "array", "items": {"type": "string"}, "description": "move: files (ids, titles or file names)"},
+                     "folder": S("list: only this folder (id or name, or none); move: into this folder"),
+                     "search": S("list: words in titles or file names"),
                      "kind": S("list", enum=["image", "document"]), "title": S("update"), "alt": S("update"),
                      "path": S("replace: the new file"), "out_dir": S("download: where to save it"),
                      "width": {"type": "integer"}, "height": {"type": "integer"},
                      "format": S("download: convert an image", enum=["jpeg", "png", "webp", "avif"])},
+                     "required": ["project"]}},
+    {"name": "opencms_asset_folders",
+     "description": "The project's asset folders (one level), by name, each with how many files it holds (assets), plus unfiled (files "
+                    "in no folder). action create (name), rename (folder: id or name; name) or delete (folder; only an empty one: move "
+                    "its files first with opencms_assets action move).",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "create", "rename", "delete"]),
+                     "folder": S("rename / delete: id or name"), "name": S("create / rename: the folder's name")},
                      "required": ["project"]}},
     {"name": "opencms_template",
      "description": "One document template (id or name): a block template's layout, theme and page (see the 'templates' reference), "
@@ -520,13 +572,31 @@ TOOLS: list[dict] = [
                      "settings": {"type": "object", "description": "set: kinds → days, or null for forever"}}}},
     {"name": "opencms_notifications",
      "description": "The user's in-app notifications (the bell): the newest 50, newest first, each with type (review_requested, "
-                    "approved, returned_to_draft, schedule_failed, added_to_project, added_to_team), text, count (entries; more "
+                    "approved, returned_to_draft, schedule_failed, added_to_project, added_to_team, mentioned), text, count (entries; more "
                     "than 1 for a bulk action), read, projectId, entryId (one entry) and entryIds. action list (default; unread: "
                     "only unread ones) or read (ids, or all: true) marks them as read and returns {marked}.",
      "inputSchema": {"type": "object", "properties": {"action": S("default list", enum=["list", "read"]),
                      "unread": {"type": "boolean", "description": "list: only unread ones"},
                      "ids": {"type": "array", "items": {"type": "string"}, "description": "read: notification ids"},
                      "all": {"type": "boolean", "description": "read: every one"}}}},
+    {"name": "opencms_comments",
+     "description": "Comments on an entry: threads on the entry or one of its top-level fields, with replies. action list (default; "
+                    "open: only unresolved threads) returns {threads: [{id, field, fieldName, resolved, comments: [{id, body, author, "
+                    "mentions, deleted, mine}]}], open, total}; add (text, field?) starts a thread; reply (comment, text) answers in "
+                    "that comment's thread; edit / delete (comment) change only the user's own; resolve / reopen (comment) a thread; "
+                    "people lists who can be mentioned. \"@Name\" or \"@email\" of a project member in the text mentions them and "
+                    "notifies them. add, reply, edit, resolve and reopen return the thread.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
+                     "action": S("default list", enum=["list", "add", "reply", "edit", "delete", "resolve", "reopen", "people"]),
+                     "text": S("add, reply, edit: the comment"), "field": S("add: the top-level field uid it's about"),
+                     "comment": S("reply, edit, delete, resolve, reopen: a comment id"),
+                     "open": {"type": "boolean", "description": "list: only unresolved threads"}},
+                     "required": ["project", "entry_id"]}},
+    {"name": "opencms_presence",
+     "description": "Who has an entry open in the app right now: {people: [{id, name, state (viewing, or editing: changed it in "
+                    "the last minute), since, seenAt, you}], editing (people other than the user editing)}. Check it before "
+                    "changing an entry: saving while someone is editing makes their next save a conflict, so tell the user first.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id")}, "required": ["project", "entry_id"]}},
     {"name": "opencms_sessions",
      "description": "Where the user is signed in (browsers), newest first: device (e.g. \"Chrome on Windows\"), ip, current, createdAt, "
                     "lastSeenAt. action end (session: its id, or its device when only one has it) signs out of that browser; end_others "
@@ -627,11 +697,21 @@ def call_tool(name: str, a: dict):
         return g.translate_entry(pid(), a["entry_id"], a["locale"], a["fields"])
     if name == "opencms_move_entry":
         return g.move_entry(pid(), a["entry_id"], a["to"], a.get("comment"))
+    if name == "opencms_workflow_stages":
+        p, action = pid(), a.get("action") or "list"
+        if action == "list": return g.workflow_stages(p)
+        if action == "add": return g.add_stage(p, a.get("name") or "", a.get("moved_in_by"), a.get("moved_out_by"), a.get("before"))
+        if not a.get("stage"):
+            raise OpenCMSError(400, f"Say which stage to {action}: stage = its name or key")
+        if action == "change":
+            return g.change_stage(p, a["stage"], a.get("name"), a.get("moved_in_by"), a.get("moved_out_by"), a.get("before"), bool(a.get("last")))
+        if action == "remove": return g.remove_stage(p, a["stage"])
+        raise OpenCMSError(400, f"Unknown action {action}")
     if name == "opencms_bulk":
         if not a.get("entry_ids") and not a.get("content_type"):
             raise OpenCMSError(400, "Give entry_ids, or content_type to pick the entries")
         return g.bulk(pid(), a["action"], a.get("entry_ids"), a.get("content_type"), a.get("stage"), bool(a.get("mine")),
-                      a.get("environments"), a.get("at"))
+                      a.get("environments"), a.get("at"), a.get("to"))
     if name == "opencms_publish_entry":
         envs = a.get("environments") or ["production"]
         return (g.unpublish if a.get("unpublish") else g.publish)(pid(), a["entry_id"], envs)
@@ -659,6 +739,8 @@ def call_tool(name: str, a: dict):
     if name == "opencms_entry_history":
         p = pid()
         if a.get("restore") is not None: return g.restore_entry(p, a["entry_id"], int(a["restore"]))
+        if a.get("compare") is not None:
+            return g.compare_versions(p, a["entry_id"], int(a["compare"]), int(a["with"]) if a.get("with") is not None else None)
         if a.get("version") is not None: return g.entry_version(p, a["entry_id"], int(a["version"]))
         return g.entry_history(p, a["entry_id"])
     if name == "opencms_entry_exports":
@@ -691,7 +773,12 @@ def call_tool(name: str, a: dict):
     if name == "opencms_assets":
         p, ref = pid(), a.get("asset")
         action = a.get("action") or ("get" if ref else "list")
-        if action == "list": return g.assets(p, a.get("search"), a.get("kind"))
+        if action == "list": return g.assets(p, a.get("search"), a.get("kind"), folder=a.get("folder"))
+        if action == "move":
+            refs = a.get("assets") or ([ref] if ref else [])
+            if not refs:
+                raise OpenCMSError(400, "Say which files: assets = their ids, titles or file names")
+            return g.move_assets(p, refs, a.get("folder"))
         if not ref:
             raise OpenCMSError(400, "Say which file: asset = its id, title or file name")
         if action == "get": return g.asset(p, ref)
@@ -701,6 +788,15 @@ def call_tool(name: str, a: dict):
         if action == "download":
             saved = g.download_asset(p, ref, local_path(a["out_dir"]) if a.get("out_dir") else None, a.get("width"), a.get("height"), a.get("format"))
             return {**saved, "path": shown_path(Path(saved["path"]))}
+        raise OpenCMSError(400, f"Unknown action {action}")
+    if name == "opencms_asset_folders":
+        p, action = pid(), a.get("action") or "list"
+        if action == "list": return g.folders(p)
+        if action == "create": return g.create_folder(p, a.get("name") or "")
+        if not a.get("folder"):
+            raise OpenCMSError(400, f"Say which folder to {action}: folder = its id or name")
+        if action == "rename": return g.rename_folder(p, a["folder"], a.get("name") or "")
+        if action == "delete": return g.delete_folder(p, a["folder"])
         raise OpenCMSError(400, f"Unknown action {action}")
     if name == "opencms_template":
         p, ref, action = pid(), a["template"], a.get("action") or "get"
@@ -764,6 +860,17 @@ def call_tool(name: str, a: dict):
         if (a.get("action") or "list") == "read":
             return g.read_notifications(a.get("ids"), bool(a.get("all")))
         return g.notifications(bool(a.get("unread")))
+    if name == "opencms_comments":
+        p, e, action = pid(), a["entry_id"], a.get("action") or "list"
+        if action == "add": return g.comment(p, e, a["text"], a.get("field"))
+        if action == "reply": return g.comment(p, e, a["text"], reply_to=a["comment"])
+        if action == "edit": return g.edit_comment(p, e, a["comment"], a["text"])
+        if action == "delete": return g.delete_comment(p, e, a["comment"])
+        if action in ("resolve", "reopen"): return g.resolve_comment(p, e, a["comment"], reopen=action == "reopen")
+        if action == "people": return g.mentionable(p, e)
+        return g.comments(p, e, bool(a.get("open")))
+    if name == "opencms_presence":
+        return g.presence(pid(), a["entry_id"])
     if name == "opencms_sessions":
         action = a.get("action") or "list"
         if action == "end": return g.end_session(a["session"])
@@ -810,7 +917,7 @@ def call_tool(name: str, a: dict):
     if name == "opencms_update_entry":
         return g.update_entry(pid(), a["entry_id"], a["fields"], merge=not a.get("replace"))
     if name == "opencms_upload_file":
-        return g.upload_asset(pid(), local_path(a["path"]))
+        return g.upload_asset(pid(), local_path(a["path"]), a.get("folder"))
     if name == "opencms_create_template":
         return g.create_template(pid(), a["content_type"], a["name"], a.get("definition"))
     if name == "opencms_upload_word_template":
@@ -847,6 +954,8 @@ def call_tool(name: str, a: dict):
         result = g.export_entries(pid(), a["content_type"], a.get("entry_ids"), a.get("columns"), a.get("format", "xlsx"), a.get("locale"), out,
                                   a.get("stage"), bool(a.get("mine")), a.get("search"))
         return {**result, "path": shown_path(Path(result["path"]))}
+    if name == "opencms_import_entries":
+        return g.import_entries(pid(), a["content_type"], local_path(a["path"]), bool(a.get("update")), bool(a.get("preview")), bool(a.get("skip_problems")))
     if name in ("opencms_render_diagram", "opencms_import_diagram"):
         EXPORT_DIR.mkdir(parents=True, exist_ok=True)
         if a.get("path"):
@@ -860,10 +969,12 @@ def call_tool(name: str, a: dict):
         if name == "opencms_render_diagram":
             result = g.render_diagram(pid(), source, png)
         else:
-            result = g.import_diagram(pid(), a["entry_id"], a["field"], source, png, a.get("replace"))
+            result = g.import_diagram(pid(), a["entry_id"], a["field"], source, png, a.get("replace"), a.get("caption"))
         if result.get("png"):
             result["png"] = shown_path(Path(result["png"]))
         return result
+    if name == "opencms_set_caption":
+        return g.set_caption(pid(), a["entry_id"], a["field"], a["caption"], a.get("number"))
     if name == "opencms_export_diagram":
         out = local_path(a["out_dir"]) if a.get("out_dir") else EXPORT_DIR
         out.mkdir(parents=True, exist_ok=True)

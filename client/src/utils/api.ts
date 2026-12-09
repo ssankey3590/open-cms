@@ -28,10 +28,12 @@ export function errorCode(err: unknown): string | undefined {
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
-export async function api<T = unknown>(path: string, method: Method = 'GET', body?: unknown): Promise<T> {
+// `keepalive`: the request outlives the page (a tab being closed says so on its way out).
+export async function api<T = unknown>(path: string, method: Method = 'GET', body?: unknown, opts: { keepalive?: boolean } = {}): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method,
     credentials: 'include',
+    ...(opts.keepalive && { keepalive: true }),
     headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...csrfHeaders(method) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });

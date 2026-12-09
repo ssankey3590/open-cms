@@ -33,7 +33,8 @@ exported file only. Word and Markdown templates have no preview: they're filled 
 ## Images
 
 Images in the entry (image fields and pictures in rich text) are included in PDF, Word and Markdown
-documents.
+documents. A picture's caption is printed under it; a picture without one gets the template's
+caption, if the template's **Image or diagram** block has one.
 
 ## Markdown
 
@@ -46,6 +47,19 @@ A Markdown export downloads as a **zip file** named like the others (for example
   folder beside the file.
 
 Headings, lists, tables and the formatting in rich text (bold, italic, links, quotes) become their
-Markdown equivalents. What people typed is written as text: a `*` or `#` in a value stays a `*` or
-`#` and never turns into formatting. Page settings (headers, footers, page breaks) don't apply to
+Markdown equivalents. What people typed is written exactly as they typed it, with no escape
+characters added, so a Markdown viewer may show a `*` or `#` in a value as formatting.
+
+A picture or diagram with a caption is written as a figure, so viewers show the caption under it:
+
+```markdown
+<figure>
+
+![harbor](Harbor%20opens_images/image-1.png)
+
+<figcaption>The new pier at dawn</figcaption>
+</figure>
+```
+
+Pictures without a caption are written as `![…](…)` alone. Page settings (headers, footers, page breaks) don't apply to
 Markdown, and a table of contents becomes a list of the headings.

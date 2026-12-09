@@ -1,4 +1,4 @@
-import { OUTPUT_FORMAT_LABELS, ROLE_LABELS, STAGE_LABELS, isProjectRole, type OutputFormat, type WorkflowStage } from '@opencms/shared';
+import { OUTPUT_FORMAT_LABELS, ROLE_LABELS, isProjectRole, stageLabel, type OutputFormat, type WorkflowStage } from '@opencms/shared';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import Typography from '@mui/material/Typography';
@@ -47,11 +47,17 @@ function describe(e: AuditEntry): string {
     case 'entry.workflow_changed': {
       const from = d.from as WorkflowStage;
       const to = d.to as WorkflowStage;
+      const fromName = String(d.fromName ?? stageLabel(from));
       const comment = d.comment ? ` (“${d.comment}”)` : '';
       if (d.byEdit) return `edited approved ${entry(d)}, returning it to draft`;
       if (to === 'in_review') return `submitted ${entry(d)} for review${comment}`;
       if (to === 'approved') return `approved ${entry(d)}${comment}`;
-      return `moved ${entry(d)} from ${STAGE_LABELS[from] ?? from} back to draft${comment}`;
+      if (to !== 'draft') return `sent ${entry(d)} to ${String(d.toName ?? stageLabel(to))}${comment}`;
+      return `moved ${entry(d)} from ${fromName} back to draft${comment}`;
+    }
+    case 'workflow.changed': {
+      const names = (d.to as string[] | undefined) ?? [];
+      return names.length ? `set the workflow stages to ${names.map(n => `"${n}"`).join(', ')}` : 'removed the workflow stages of its own';
     }
     case 'entry.exported': return `exported ${entry(d)} as ${OUTPUT_FORMAT_LABELS[d.format as OutputFormat] ?? 'PDF'} with "${d.template}"`;
     case 'template.created': return `created document template "${d.name}"`;
@@ -72,6 +78,10 @@ function describe(e: AuditEntry): string {
     case 'asset.uploaded': return `uploaded "${d.filename}"`;
     case 'asset.replaced': return `replaced a file with "${d.filename}"`;
     case 'asset.deleted': return `deleted "${d.filename}"`;
+    case 'asset.moved': return d.to ? `moved "${d.filename}" to the folder "${d.to}"` : `took "${d.filename}" out of the folder "${d.from}"`;
+    case 'asset_folder.created': return `made the folder "${d.name}"`;
+    case 'asset_folder.renamed': return `renamed the folder "${d.from}" to "${d.to}"`;
+    case 'asset_folder.deleted': return `deleted the folder "${d.name}"`;
     default: return e.action;
   }
 }

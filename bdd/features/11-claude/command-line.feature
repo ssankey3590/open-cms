@@ -100,6 +100,19 @@ Feature: Claude's command line
       { "total": 2 }
       """
 
+  Scenario: Searching entries by the text in their fields
+    Given "Olive Owner" has created a "Press release" entry with:
+      """
+      { "title": "Harbor opens", "summary": "The new ferry pier welcomes its first boats." }
+      """
+    And "Olive Owner" has created a "Press release" entry titled "Ferry timetable"
+    When Claude runs `opencms.py entries "Harbor Site" --search pier`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "total": 1, "items": [{ "title": "Harbor opens", "match": { "field": "Summary", "text": "The new ferry pier welcomes its first boats." } }] }
+      """
+
   Scenario: Reviewing and publishing an entry, which the website then shows
     Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
     And a delivery token for the "production" environment
@@ -273,6 +286,50 @@ Feature: Claude's command line
     And the spreadsheet Claude saved has the rows:
       | Headline     |
       | Harbor opens |
+
+  Scenario: Importing entries from a spreadsheet, after a preview
+    Given a file "releases.csv" on Claude's computer containing:
+      """
+      Headline,Contacts › Name,Contacts › Email
+      Ferry timetable,"Ada
+      Bo","ada@harbor.org
+      bo@harbor.org"
+      Night market,Cy,not-an-email
+      """
+    When Claude runs `opencms.py import-entries "Harbor Site" press_release releases.csv --preview`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "counts": { "rows": 2, "create": 2, "update": 0, "problems": 1 }, "rows": [
+        { "row": 2, "action": "create", "title": "Ferry timetable", "problems": [] },
+        { "row": 3, "action": "create", "title": "Night market", "problems": [{ "column": "Contacts › Email", "message": "Enter a valid email address" }] }
+      ] }
+      """
+    When Claude runs `opencms.py import-entries "Harbor Site" press_release releases.csv`
+    Then the command fails with status 400 and code "import_problems"
+    When Claude runs `opencms.py import-entries "Harbor Site" press_release releases.csv --skip-problems`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "created": 1, "updated": 0, "skipped": 1 }
+      """
+    And the command's output "rows.0.id" is remembered as "ferry"
+    When "Olive Owner" sends GET "/api/projects/{project}/entries/{var:ferry}"
+    Then the response contains:
+      """
+      { "title": "Ferry timetable", "workflowStage": "draft", "fields": { "contacts": [{ "name": "Ada", "email": "ada@harbor.org" }, { "name": "Bo", "email": "bo@harbor.org" }] } }
+      """
+
+  Scenario: Updating entries from a spreadsheet by their Entry ID
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    When Claude runs `opencms.py export-entries "Harbor Site" press_release --columns '$id,title' --format csv --out .`
+    Then the command succeeds
+    When Claude runs `opencms.py import-entries "Harbor Site" press_release "Press release.csv" --update`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "created": 0, "updated": 1, "skipped": 0 }
+      """
 
   Scenario: Adding someone from the organization to a team and changing their role
     Given a user "Pat Person"
@@ -458,6 +515,20 @@ Feature: Claude's command line
       """
       { "version": 1, "fields": { "summary": "First draft" } }
       """
+    When Claude runs `opencms.py compare-versions "Harbor Site" {entry:Harbor opens} 1`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      {
+        "from": { "version": 1 }, "to": { "version": 2, "current": true },
+        "changes": [{ "path": "summary", "label": "Summary", "kind": "changed", "before": "First draft", "after": "Second draft" }]
+      }
+      """
+    When Claude runs `opencms.py compare-versions "Harbor Site" {entry:Harbor opens} 2 --to 1`
+    Then the command's output contains:
+      """
+      { "from": { "version": 2 }, "to": { "version": 1 }, "changes": [{ "kind": "changed", "before": "Second draft", "after": "First draft" }] }
+      """
     When Claude runs `opencms.py restore "Harbor Site" {entry:Harbor opens} 1`
     Then the command succeeds
     And the command's output contains:
@@ -567,7 +638,7 @@ Feature: Claude's command line
       {
         "summary": "0 returned to draft, 2 skipped",
         "results": [
-          { "title": "Harbor opens", "ok": false, "error": { "code": "invalid_move", "message": "An entry can't move from draft to draft" } },
+          { "title": "Harbor opens", "ok": false, "error": { "code": "invalid_move", "message": "An entry can't move from Draft to Draft" } },
           { "title": "Old news", "ok": false, "error": { "code": "invalid_move" } }
         ]
       }
@@ -647,6 +718,56 @@ Feature: Claude's command line
       { "total": 0 }
       """
 
+  Scenario: Sorting the project's files into folders
+    Given "Olive Owner" has uploaded the file "harbor.png"
+    And "Olive Owner" has uploaded the file "pier.png"
+    And an image "logo.png" of 20 by 20 pixels on Claude's computer
+    When Claude runs `opencms.py create-folder "Harbor Site" Photos`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "name": "Photos", "assets": 0 }
+      """
+    When Claude runs `opencms.py create-folder "Harbor Site" Logos`
+    And Claude runs `opencms.py upload "Harbor Site" {folder}/logo.png --folder Logos`
+    Then the command succeeds
+    When Claude runs `opencms.py move-assets "Harbor Site" harbor.png pier.png --folder photos`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "moved": 2 }
+      """
+    When Claude runs `opencms.py folders "Harbor Site"`
+    Then the command's output contains:
+      """
+      { "unfiled": 0, "items": [{ "name": "Logos", "assets": 1 }, { "name": "Photos", "assets": 2 }] }
+      """
+    When Claude runs `opencms.py assets "Harbor Site" --folder Logos`
+    Then the command's output contains:
+      """
+      { "total": 1, "items": [{ "filename": "logo.png" }] }
+      """
+    When Claude runs `opencms.py delete-folder "Harbor Site" Photos`
+    Then the command fails with status 409 and code "folder_not_empty"
+    And the command's error contains:
+      """
+      { "error": "“Photos” still holds 2 files. Move or delete its 2 files first." }
+      """
+    When Claude runs `opencms.py move-assets "Harbor Site" harbor.png pier.png --no-folder`
+    And Claude runs `opencms.py rename-folder "Harbor Site" Photos "Harbor photos"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "name": "Harbor photos", "assets": 0 }
+      """
+    When Claude runs `opencms.py delete-folder "Harbor Site" "Harbor photos"`
+    Then the command succeeds
+    When Claude runs `opencms.py assets "Harbor Site" --folder none`
+    Then the command's output contains:
+      """
+      { "total": 2 }
+      """
+
   Scenario: Reading, changing and deleting a document template
     Given the project has a document template "Press kit" for "Press release"
     When Claude runs `opencms.py template "Harbor Site" "Press kit"`
@@ -700,6 +821,69 @@ Feature: Claude's command line
       { "filename": "Harbor opens - Default.zip" }
       """
     And Claude's folder has the file "Harbor opens - Default.zip"
+
+  Scenario: Captioning images and diagrams, in their fields and in rich text
+    Given the project has a content type "Gallery" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "photo", "displayName": "Photo", "type": "asset", "options": { "kind": "image" } },
+        { "uid": "shots", "displayName": "Shots", "type": "asset", "multiple": true, "options": { "kind": "image" } },
+        { "uid": "flow", "displayName": "Flow", "type": "diagram" },
+        { "uid": "body", "displayName": "Body", "type": "rich_text" }
+      ]
+      """
+    And "Olive Owner" has uploaded the file "harbor.png"
+    And a draw.io diagram with a box "Start", remembered as "start"
+    And "Olive Owner" has created a "Gallery" entry with:
+      """
+      { "title": "Harbor", "photo": "{var:harbor.png}", "shots": ["{var:harbor.png}", "{var:harbor.png}"],
+        "body": { "type": "doc", "content": [
+          { "type": "image", "attrs": { "assetId": "{var:harbor.png}", "alt": "Pier" } },
+          { "type": "diagram", "attrs": { "xml": "{var:start}" } }
+        ] } }
+      """
+    And a file "boarding.drawio" on Claude's computer containing:
+      """
+      <mxfile><diagram id="d" name="Page-1"><mxGraphModel><root><mxCell id="0"/></root></mxGraphModel></diagram></mxfile>
+      """
+    When Claude runs `opencms.py set-caption "Harbor Site" {entry:Harbor} photo "The new pier"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "field": "photo", "caption": "The new pier" }
+      """
+    When Claude runs `opencms.py set-caption "Harbor Site" {entry:Harbor} shots "The ferry" --number 2`
+    And Claude runs `opencms.py set-caption "Harbor Site" {entry:Harbor} body "How boarding works" --number 2`
+    And Claude runs `opencms.py import-diagram "Harbor Site" {entry:Harbor} flow {folder}/boarding.drawio --caption "Boarding"`
+    Then every command succeeds
+    And the entry "Harbor" holds:
+      """
+      {
+        "photo": { "assetId": "{var:harbor.png}", "caption": "The new pier" },
+        "shots": ["{var:harbor.png}", { "assetId": "{var:harbor.png}", "caption": "The ferry" }],
+        "flow": { "caption": "Boarding" },
+        "body": { "type": "doc", "content": [
+          { "type": "image", "attrs": { "assetId": "{var:harbor.png}", "alt": "Pier" } },
+          { "type": "diagram", "attrs": { "xml": "{var:start}", "caption": "How boarding works" } }
+        ] }
+      }
+      """
+    When Claude runs `opencms.py import-diagram "Harbor Site" {entry:Harbor} body {folder}/boarding.drawio --replace 1`
+    And Claude runs `opencms.py set-caption "Harbor Site" {entry:Harbor} photo ""`
+    Then every command succeeds
+    And the entry "Harbor" holds:
+      """
+      { "photo": "{var:harbor.png}", "body": { "content": [{ "type": "image" }, { "type": "diagram", "attrs": { "caption": "How boarding works" } }] } }
+      """
+    When Claude runs `opencms.py set-caption "Harbor Site" {entry:Harbor} shots "Nope" --number 3`
+    Then the command fails with status 400
+    And the command's error contains:
+      """
+      { "error": "The entry's \"shots\" has 2 pictures: there's no picture 3" }
+      """
+    When Claude runs `opencms.py set-caption "Harbor Site" {entry:Harbor} title "Nope"`
+    Then the command fails with status 400
 
   Scenario: Making a Markdown template from the starter file, filling it in, and replacing it
     Given the job worker is running
@@ -950,6 +1134,125 @@ Feature: Claude's command line
     And "Olive Owner" has 0 unread notifications
     When Claude runs `opencms.py read-notifications`
     Then the command fails with status 400
+
+  Scenario: Discussing an entry in comments and mentioning someone
+    Given "Eddie Editor" is an editor of the project
+    And "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    When Claude runs `opencms.py comment "Harbor Site" {entry:Harbor opens} "@Eddie Editor is the summary right?" --field summary`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "field": "summary", "fieldName": "Summary", "resolved": false,
+        "comments": [{ "body": "@Eddie Editor is the summary right?", "author": { "name": "Olive Owner" }, "mentions": [{ "name": "Eddie Editor" }] }] }
+      """
+    And the command's output "comments.0.id" is remembered as "question"
+    And the first notification of "Eddie Editor" says "Olive Owner mentioned you in a comment on “Harbor opens”"
+    When Claude runs `opencms.py comment "Harbor Site" {entry:Harbor opens} "Checked, it is." --reply-to {var:question}`
+    Then the command's output contains:
+      """
+      { "comments": [{ "body": "@Eddie Editor is the summary right?" }, { "body": "Checked, it is." }] }
+      """
+    When Claude runs `opencms.py edit-comment "Harbor Site" {entry:Harbor opens} {var:question} "Is the summary right?"`
+    Then the command's output contains:
+      """
+      { "comments": [{ "body": "Is the summary right?", "mentions": [] }, { "body": "Checked, it is." }] }
+      """
+    When Claude runs `opencms.py resolve-comment "Harbor Site" {entry:Harbor opens} {var:question}`
+    Then the command's output contains:
+      """
+      { "resolved": true, "resolvedBy": { "name": "Olive Owner" } }
+      """
+    When Claude runs `opencms.py comments "Harbor Site" {entry:Harbor opens} --open`
+    Then the command's output contains:
+      """
+      { "open": 0, "threads": [] }
+      """
+    When Claude runs `opencms.py resolve-comment "Harbor Site" {entry:Harbor opens} {var:question} --reopen`
+    And Claude runs `opencms.py delete-comment "Harbor Site" {entry:Harbor opens} {var:question}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "deleted": true }
+      """
+    When Claude runs `opencms.py comments "Harbor Site" {entry:Harbor opens}`
+    Then the command's output contains:
+      """
+      { "open": 1, "threads": [{ "comments": [{ "deleted": true }, { "body": "Checked, it is." }] }] }
+      """
+    When Claude runs `opencms.py mentionable "Harbor Site" {entry:Harbor opens}`
+    Then the command's output contains:
+      """
+      [{ "name": "Eddie Editor", "email": "eddie.editor@example.com" }, { "name": "Olive Owner" }]
+      """
+    When Claude runs `opencms.py comment "Harbor Site" {entry:Harbor opens} "Hi" --field budget`
+    Then the command fails with status 400 and code "unknown_field"
+
+  Scenario: Seeing who else has an entry open before changing it
+    Given "Eddie Editor" is an editor of the project
+    And "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And "Eddie Editor" is editing the entry "Harbor opens"
+    When Claude runs `opencms.py presence "Harbor Site" {entry:Harbor opens}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "editing": 1, "people": [{ "name": "Eddie Editor", "state": "editing", "you": false }] }
+      """
+    When "Eddie Editor" closes the entry "Harbor opens"
+    And Claude runs `opencms.py presence "Harbor Site" {entry:Harbor opens}`
+    Then the command's output contains:
+      """
+      { "editing": 0, "people": [] }
+      """
+
+  Scenario: Adding review stages, moving entries through them and changing them
+    Given "Eddie Editor" is an editor of the project
+    And "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And "Olive Owner" has created a "Press release" entry titled "Old news"
+    And the entry "Harbor opens" has reached the "in review" stage
+    And the entry "Old news" has reached the "in review" stage
+    When Claude runs `opencms.py add-stage "Harbor Site" "Legal review" --moved-in-by editor,owner --moved-out-by admin`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      {
+        "workflow": [{ "name": "Draft" }, { "name": "In review" }, { "name": "Legal review" }, { "name": "Approved" }],
+        "stages": [{ "name": "Legal review", "enter": ["editor"], "leave": ["admin"], "entries": 0 }]
+      }
+      """
+    When Claude runs `opencms.py add-stage "Harbor Site" "Brand review" --moved-in-by admin --moved-out-by publisher --before "Legal review"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "stages": [{ "name": "Brand review" }, { "name": "Legal review" }] }
+      """
+    When Claude runs `opencms.py workflow "Harbor Site" {entry:Harbor opens} "Brand review"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "stageName": "Brand review", "actions": { "transitions": [{ "label": "Send to Legal review" }, { "to": "draft", "label": "Return to draft" }] } }
+      """
+    When Claude runs `opencms.py bulk "Harbor Site" move --to "Brand review" --content-type press_release --stage "In review"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "summary": "1 moved to Brand review" }
+      """
+    When Claude runs `opencms.py change-stage "Harbor Site" "Brand review" --name "Brand sign-off" --moved-out-by publisher,admin`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "stages": [{ "name": "Brand sign-off", "leave": ["publisher", "admin"], "entries": 2 }, { "name": "Legal review" }] }
+      """
+    And the entry "Old news" has the stage "Brand sign-off"
+    When Claude runs `opencms.py remove-stage "Harbor Site" "Brand sign-off"`
+    Then the command fails with status 409 and code "stage_in_use"
+    When Claude runs `opencms.py remove-stage "Harbor Site" "Legal review"`
+    Then the command succeeds
+    When Claude runs `opencms.py stages "Harbor Site"`
+    Then the command's output contains:
+      """
+      { "workflow": [{ "name": "Draft" }, { "name": "In review" }, { "name": "Brand sign-off" }, { "name": "Approved" }] }
+      """
 
   Scenario: Seeing where you're signed in and signing out of other devices
     Given "Olive Owner" has signed in on the phone

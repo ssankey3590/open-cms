@@ -72,7 +72,7 @@ Organization (OpenCMS, one document; kept as a model so a second org isn't a rew
 ### Notifications
 
 - **In the app only** (the top bar's bell); email would need an SMTP server and is left for later. `notifications` is an org-level collection (`{ userId, type, projectId | teamId, entryIds, count, title, actorId?, action?, detail?, createdAt, readAt? }`, indexes `{ userId, createdAt }` and `{ userId, readAt }` from migration `018-notifications`).
-- **Kinds** (`NOTIFICATION_TYPES` in `packages/shared/src/notifications.ts`, which also makes the text, so the app, the API and Claude say the same): `review_requested` to every project member whose role may approve that entry (`entries.approve` after role and content type restrictions), `approved` and `returned_to_draft` to the entry's author, `schedule_failed` to the scheduler with the reason, `added_to_project` / `added_to_team` to the person added. Never to the person who did it, nor to deactivated accounts.
+- **Kinds** (`NOTIFICATION_TYPES` in `packages/shared/src/notifications.ts`, which also makes the text, so the app, the API and Claude say the same): `review_requested` to every project member whose role may approve that entry (`entries.approve` after role and content type restrictions), `approved` and `returned_to_draft` to the entry's author, `schedule_failed` to the scheduler with the reason, `added_to_project` / `added_to_team` to the person added, `mentioned` to each project member a comment mentions (§4 "Comments"). Never to the person who did it, nor to deactivated accounts.
 - **Made after the change commits**, in the services, so the API, the app and bulk actions behave alike: `moveEntry` (`services/workflow.ts`), the scheduled action job's `finish`, and the member routes. A `Notifier` collects them: one action sends at once; a bulk action passes one `Notifier` to every entry and sends at the end, so each person gets one notification per kind counting the entries. A failure to notify is logged and never fails the change.
 - **Reading re-checks access**: `GET /notifications[?unread=true]` (newest 50) and `GET /notifications/count` leave out notifications about a project the reader can no longer open, or whose entries they can no longer read, and teams they've left, so titles never leak. `POST /notifications/read { ids | all: true }` marks the caller's own.
 - **Opt-outs** per kind in `user.preferences.notifications` (`PATCH /account/preferences { notifications: { approved: false } }`; missing kinds are on), applied when notifications are made. The client asks for the count every minute (`NOTIFICATION_POLL_MS`).
@@ -236,8 +236,113 @@ fields and takes the rest as **pages** the writer adds, each one of the team's s
 
 - Drafts are validated leniently (types and limits, but required fields may be empty), so autosave works on a half-filled form. Submitting for review, approving and publishing need the full check.
 - Autosaves by one person within 10 minutes are merged into one history snapshot; workflow changes and restores always get their own.
+- **Comparing versions** (`GET /entries/:id/versions/compare?from=N[&to=M]`; without `to`, the entry as it is now) returns the changes as text, computed by `compareValues` in shared (`versionCompare.ts`) with the content type's current schema: groups field by field, lists of groups and blocks item by item (an item one side lacks, or a page whose block type changed, as a whole), other fields as one value each, then fields no longer in the schema by uid. Each change is `changed`, `added` (empty before) or `removed` (empty after); empty values are all alike; references show the linked entry's title, assets the file name; a change whose text looks the same (formatting, pictures, diagrams) carries a note. The history's version dialog shows it as its **Changes** tab, side by side.
 - Editing an approved entry returns it to draft: the approval was for different content.
+- **Captions.** Every picture an entry holds can have a caption (`captions.ts` in shared): one line of text (spaces trimmed, at most `CAPTION_MAX_LENGTH` 500 characters), printed under the picture and delivered with it. An image or file field's value is the asset id, or `{ assetId, caption }` once it has one; saves store the id alone again when the caption is empty, so values from before captions need no migration (`cleanAssetValue`; readers go through `assetIdOf` / `captionOf`). A diagram's value and the attributes of images and diagrams in rich text hold `caption` themselves, left out when empty. The form shows a **Caption** box under each image of an image field, under a diagram field's picture and under every image and diagram in rich text. Documents print a picture's own caption, else the template block's; the Delivery API gives every expanded asset and diagram a `caption` (`''` when none) and rich text images theirs when set; GraphQL `Asset.caption` / `Diagram.caption`. Version comparisons show it after the file's name ("harbor.png — The pier").
 - Every save sends the version being edited; a stale one gets a 409.
+- **Finding entries.** The list's search (`q`) matches the title or the text of any text field (single-line and multi-line text, rich text, tables; through groups, global fields and blocks; translations too). Every save stores those texts on the entry as `search: [{ field, text }]` (`searchParts` in shared `search.ts`: a part per value, labelled with the field's name, "Group › Field", "Summary (fr-fr)"; at most `SEARCH_LIMITS.maxChars`), so the search is one query: a case-insensitive match of the escaped text against `title` or `search.text` (never a pattern from the user). Numbers, choices, dates, references, assets and diagrams aren't searched. Content type, global field and section saves rebuild the parts of every entry of the content types they change when `searchSignature` (the text fields' uids, types and names) changes or fields move, and removing a language rebuilds them for the project, so a search never finds a removed field or misses a renamed one; migration 019 built them for existing entries. An item found in a field rather than its title carries `match: { field, text }` (`searchExcerpt`: the first matching part, shortened to the words around the text), which the list shows under the title. No text index: substring matches over one project's entries, like the title search before it.
+
+### Comments
+
+People discuss an entry in comment threads beside it (`services/comments.ts`, `routes/comments.ts`,
+`packages/shared/src/comments.ts`).
+
+- **Who.** Everyone with `entries.read` on the entry reads its comments, writes new ones, replies
+  and resolves or reopens threads (`/entries/:id/comments`, so a trashed entry's are a 404 like
+  the entry). Only a comment's author edits or deletes it (403 `not_your_comment`).
+- **Stored** project-scoped in `entry_comments` (`forProject(...).comments`, index
+  `{ projectId, entryId, createdAt }` from migration `021-entry-comments`): `{ entryId, threadId,
+  field?, body, mentions, createdBy, createdAt, editedAt?, deletedAt?, resolvedAt?, resolvedBy? }`.
+  A thread's first comment has `threadId` = its own id and holds the thread's `field` (a
+  top-level field uid, checked against the current schema: 400 `unknown_field`) and resolved
+  state; replies point at it (a reply to a reply joins the same thread). Text is plain, 1–5000
+  characters (`commentProblem`; 400 `invalid_comment`), at most 1000 comments an entry.
+- **Deleting** a first comment that has replies blanks it (`deletedAt`, shown as "Comment
+  deleted"); otherwise the comment goes, and a blanked first comment goes with its last reply.
+- **Mentions** are found by the server in the text (`findMentions`: `@` + a project member's name
+  or email at the start of a word, longest name first, not running on into another word), so the
+  app, the API and Claude only send text. The writer and people outside the project are never
+  mentioned. Each mentioned person gets a `mentioned` notification (opt-outs and read-time access
+  checks as §2); an edit notifies only people it mentions for the first time.
+- **Deleted with the entry**: deleting it forever and the Trash's purge delete its comments in
+  the same transaction (`deleteForever`); deleting the project removes them with everything in
+  `forProject`. They aren't a separate retention kind: they live as long as their entry.
+- The editor's **Comments** drawer (`pages/entries/EntryComments.tsx`, open threads counted on the
+  button, `?comments=open` opens it, as a mention's notification link does); `opencms.py comments`
+  / `comment` / `edit-comment` / `delete-comment` / `resolve-comment` / `mentionable`, MCP
+  `opencms_comments`.
+
+### Workflow stages
+
+The built-in workflow is Draft → In review → Approved (`TRANSITIONS` in
+`packages/shared/src/workflow.ts`). A project's owners (`roles.manage`) can add review stages of
+their own between In review and Approved (`project.workflowStages`, at most
+`MAX_WORKFLOW_STAGES`: `{ key: 'stage:<uid>', name, enter, leave }`), so an entry's
+`workflowStage` is a built-in stage or such a key (`WorkflowStage`, `isWorkflowStage`).
+
+- **Moves.** `workflowTransitions(stages)` builds them: without stages, `TRANSITIONS` unchanged.
+  With them, In review → the first stage ("Send to …") instead of Approve; each stage → the next
+  one; the last → Approved ("Approve"); any of them → Draft ("Return to draft"). Moving into a
+  stage needs a role in its `enter` list, moving out of it (on or back to draft) one in its
+  `leave` list, and from one stage to the next both. Owners always may; the role is the member's
+  project role (`stageRole`: none when its content type limit leaves the entry read only).
+  Forward moves need full validation, as approving does; editing an entry in a stage keeps it
+  there. `findTransition` / `allowedTransitions` take the stages and the role, and entry
+  responses carry `actions.transitions` (`requiresValid` too) and `stageName`, so clients never
+  work them out.
+- **Changing the stages.** `GET /projects/:id/workflow` (every member: `stages` with role names
+  and entry counts, `workflow` every stage in order, `version`, `canManage`) and `PUT … { stages,
+  version }` (the whole list; an existing stage keeps its key, so renaming or reordering keeps its
+  entries; `workflowStagesProblem` for names and roles; audited `workflow.changed`). A stage
+  can't be removed while live entries are in it (409 `stage_in_use`), and a stale `version` is a
+  409 `stale_workflow`. A move into a stage writes `project.lastStageMoveAt`, matching
+  `workflowVersion`, in its transaction, so it and a concurrent change of the stages conflict and
+  one of them loses: an entry never ends up in a removed stage. Deleting a custom role takes it
+  off every stage.
+- **Around it.** `notifyWorkflow` tells those who may move the entry on from the stage it went to
+  (`review_requested`, with the stage's name: "… sent “Kickoff” to Legal review"); bulk workflow
+  moves take any stage as `to` ("2 moved to Legal review", `bulkVerb`'s `stageName`); the entries
+  list filters by them; spreadsheets and the audit log name them (`stageLabel`, audit
+  `fromName` / `toName`). Client: the project's **Workflow** tab (`WorkflowTab.tsx`), the entries
+  list's **Move to a stage…**. `opencms.py stages` / `add-stage` / `change-stage` /
+  `remove-stage`, `workflow` and `bulk move --to` by stage name; MCP `opencms_workflow_stages`.
+
+### Edit presence
+
+The entry editor shows who else has the entry open, and warns before you type over someone
+else's edits (`services/presence.ts`, `routes/presence.ts`, `packages/shared/src/presence.ts`).
+Saves were already safe (a stale `version` is a 409 and the autosaver stops); this keeps people
+from getting there.
+
+- **Heartbeat.** Each open editor tab makes up its own id and sends `PUT
+  /entries/:id/presence { tab, editing }` at once and every `PRESENCE_LIMITS.heartbeatMs` (15 s),
+  and at once when its person starts editing (`client/src/utils/presenceBeat.ts`, one request at
+  a time, failures skipped). `editing` means a change in the last `editingIdleMs` (60 s,
+  `isEditing`); a beat is due sooner when that runs out, so others see you stop. Closing the tab
+  (`pagehide`, unmount) sends `DELETE /entries/:id/presence?tab=` with `keepalive`; signing out
+  sends it first and waits for it (`client/src/utils/signOut.ts`), since it needs the session that
+  signing out ends. The answer, and
+  `GET /entries/:id/presence` (for Claude), is `{ people: [{ id, name, state, since, seenAt, you }],
+  editing }`: one item per person (editing if any of their tabs is; `since` the earliest tab,
+  `seenAt` the latest beat), editing first, then by when they opened it; `editing` counts the
+  others editing.
+- **Who.** `entries.read` on the entry (a trashed entry is a 404 like the entry); a person who may
+  not edit the entry (`entryActions(...).canEdit`) is stored as viewing whatever their editor says.
+- **Stored** project-scoped in `entry_presence` (`forProject(...).presence`, migration
+  `022-entry-presence`: unique `{ projectId, entryId, userId, tab }` and a TTL index on
+  `expiresAt`): `{ entryId, userId, tab, state, since, seenAt, expiresAt }`, upserted by each beat
+  with `expiresAt` = `timeoutMs` (45 s, more than two beats) later. Reads skip records past
+  `expiresAt`, since the TTL monitor only runs every minute. Deleting the entry forever deletes
+  them (`deleteForever`), and the project with everything in `forProject`.
+- **The warning** (`editWarning`): while anyone else is editing, the editor shows "<names> is
+  editing this entry right now…" and its form waits (`blocking`) until you choose **Edit anyway**;
+  never while you're editing yourself (a change in the last minute), so nobody is stopped
+  mid-sentence. `presenceSummary` makes the line beside the faces (`pages/entries/EntryPresence.tsx`,
+  `usePresence.ts`). No locks: two people can still edit together, and the version check settles
+  who saved first.
+- `opencms.py presence`, MCP `opencms_presence`: Claude checks before changing an entry and tells
+  the user when someone is editing it (its token never sends heartbeats, so Claude itself isn't
+  listed).
 
 ### The Trash
 
@@ -258,7 +363,7 @@ nothing (`services/trash.ts`, `packages/shared/src/trash.ts`).
   published again on its own.
 - **Deleting forever** (`DELETE /trash/:id`), **emptying** (`DELETE /trash`, only the entries
   whose content type the caller has `entries.delete.any` for) and the **purge** delete the entry,
-  its history and its purge job in one transaction (audited `entry.deleted` with `forever`, or
+  its history, its comments and its purge job in one transaction (audited `entry.deleted` with `forever`, or
   `entry.purged`; webhooks `entry.deleted`). They need `entries.delete.any`, even for your own
   entries: they can't be undone, and contributors only have `.own`. A purge that runs early (a job
   run ahead of time) queues itself again for the entry's date.
@@ -288,6 +393,39 @@ and delete forever, at most `BULK_LIMIT` (100) entries a request.
 - The results dialog sums it up with `bulkSummary` ("12 published, 2 skipped") and lists each
   skipped entry with its reason.
 
+### Importing entries
+
+The entries list's **Import…** makes entries of one content type from an .xlsx or .csv file in
+the columns the spreadsheet export writes (`POST /entries/import/preview` and `POST
+/entries/import`, raw body like `spreadsheets/read`; `services/entryImport.ts`,
+`packages/shared/src/entryImport.ts`), so an export can be edited and imported back.
+
+- **Columns.** Headings match a column's heading ("Contacts › Name") or key (`contacts.name`),
+  in any case (`importColumns`). "Entry ID" says which entry a row updates; the other details
+  (Stage, Live in, Last changed) are set by the app and left out, like unknown headings and a
+  second heading for the same column, and the preview names them. A file with none of the content
+  type's columns is a 400 `no_columns`; at most `ENTRY_IMPORT_LIMITS.maxRows` (1,000) rows.
+- **Cells** are read back the way `entriesToTable` writes them (`importRows`): a line per value,
+  a line per item of a list of groups or blocks (commas between several values in one item),
+  Yes / No, a choice's label or value, a linked entry's title (case-insensitive, among the types
+  the field links to; two with the title need the ID) or ID, rich text a paragraph per line. An
+  empty cell empties the field. Blocks come back grouped by type, since the file keeps each type's
+  blocks in its own columns.
+- **Creates and updates.** A row without an Entry ID makes a draft (`createEntryAs`, the same as
+  `POST /entries`, audited with `details.imported`). With `update=true`, a row with one saves that
+  entry (`saveEntryAs`, the same as `PUT /entries/:id`) with the row's values over its own
+  (`mergeImported`: single groups field by field, lists of groups item by item, the rest
+  replaced), so the fields the file doesn't hold keep their values; without it, such a row is a
+  problem. `services/entrySaves.ts` holds both saves, so the routes and the import check and store
+  exactly the same.
+- **Preview first.** Every row is checked as the save it would be, without saving: cells that
+  can't be read, rights (create; edit per entry), an ID that isn't a live entry of the content type,
+  draft validation, references, and unique values (against other entries and earlier rows). Each
+  problem names its column. The import saves nothing while any row has a problem (400
+  `import_problems` with the preview), unless `skipProblems=true`; then each row without one is saved
+  on its own, one after another, like a bulk action, and one that fails then (a stale version) is
+  reported with the rest saved.
+
 ### Localization
 
 A project has locales and a fixed default locale. Top-level fields flagged "Translatable" are
@@ -302,7 +440,7 @@ fallback, then the default. Delivery `where` filters match default-locale values
 |---|---|
 | Org | `users`, `teams`, `team_members`, `sessions`, `personal_tokens`, `login_failures` (a single org is implicit for now; add `organizations` and `orgId` when a second org is needed) |
 | Team | `team_blueprints` (the team library), `team_sections` (the pages of flexible documents) |
-| Project | `projects` (includes `roleOverrides` and `customRoles`), `project_members`, `content_types`, `content_type_versions`, `global_fields`, `entries`, `entry_versions`, `document_templates`, `assets`, `exports`, `environments`, `published_entries`, `delivery_tokens`, `webhooks`, `webhook_deliveries`, `audit_log` |
+| Project | `projects` (includes `roleOverrides` and `customRoles`), `project_members`, `content_types`, `content_type_versions`, `global_fields`, `entries`, `entry_versions`, `entry_comments`, `document_templates`, `assets`, `exports`, `environments`, `published_entries`, `delivery_tokens`, `webhooks`, `webhook_deliveries`, `audit_log` |
 | System | `jobs`, `migrations` |
 
 Assets, export files and uploaded Word templates are stored in Garage (S3). Mongo holds only
@@ -401,8 +539,8 @@ renderers escape everything.
 - **Block templates** are designed in a block editor with a live preview. Blocks: `heading` (optionally outline-numbered: numbers, letters or roman numerals per level, a format such as `Section #`, a number set by hand, or a hidden number that only counts), `text`, `richText`, `image` (an image file or a diagram field), `list`, `table`, `repeat`, `if`, `cover`, `diagram` (the work context diagram), `toc` and `pageBreak`, plus page settings (size, margins, header and footer). A block can be limited to PDF, Word or Markdown.
 - Placeholders are plain lookups (`{{field}}`, `{{alias.field}}`, `{{alias.$index}}`, `{{field|fallback}}`), never expressions. Paths that don't match the schema are warnings, not errors (fields can be removed later; they then render empty).
 - **Word templates** are uploaded `.docx` files with `{{placeholders}}`, filled by docxtemplater's MIT core: values, loops, conditions, `field=Label` tests and `$block` in blocks. No pictures (a paid module) and no PDF (it would need LibreOffice), so they export Word only. Uploads are refused if they contain macros, embedded objects or links to outside files. Each content type offers a generated starter file.
-- **Markdown templates** are uploaded `.md` files (UTF-8, at most 1 MB, kept in the template record) with the same placeholders, filled by docxtemplater's text templater with the same parser. A line holding only section tags is dropped, so repeated list items and table rows stay tight. Values are escaped as Markdown text; rich text becomes Markdown, and image, diagram and rich text pictures become pictures in the export's folder. They export Markdown only.
-- **Markdown exports** are zips: `<entry>.md` and `<entry>_images/`, holding each picture and diagram the document shows once (`image-N`, `diagram-N`), which the Markdown links to by relative path. `renderMarkdown` (shared, `markdown.ts`) writes the IR as CommonMark/GFM (tables as pipe tables, rich text formatting kept, page settings ignored, a table of contents as a list of headings); every value goes through `escapeMarkdown`, so typed text never becomes formatting, links or HTML.
+- **Markdown templates** are uploaded `.md` files (UTF-8, at most 1 MB, kept in the template record) with the same placeholders, filled by docxtemplater's text templater with the same parser. A line holding only section tags is dropped, so repeated list items and table rows stay tight. Values are written as typed (only `|` escaped, so table rows keep their shape); rich text becomes Markdown, and image, diagram and rich text pictures become pictures in the export's folder. They export Markdown only.
+- **Markdown exports** are zips: `<entry>.md` and `<entry>_images/`, holding each picture and diagram the document shows once (`image-N`, `diagram-N`), which the Markdown links to by relative path. `renderMarkdown` (shared, `markdown.ts`) writes the IR as CommonMark/GFM (tables as pipe tables, rich text formatting kept, page settings ignored, a table of contents as a list of headings); values are written as typed (no escape characters; only `|` in table cells is escaped so tables keep their shape, with the backslashes just before it doubled so they stay text). A picture with a caption (its own or the template's) is written as `<figure>`, a blank line, `![alt](link)`, a blank line, `<figcaption>caption</figcaption>` and `</figure>` (the blank lines let viewers read the picture as Markdown inside the HTML); Markdown templates fill pictures the same way. Pictures without a caption stay `![alt](link)`.
 - **Images** (template `image` blocks and images in rich text) refer to assets by id. They're embedded as data: URIs in PDF and Word (at most 1600 px), and shown through signed public URLs in previews.
 
 **Security, since users write templates:** Chromium runs with JavaScript off and every network
@@ -424,6 +562,22 @@ Uploads are checked by content, not just the declared type (images are fully dec
 HTML). Images can be resized and converted through URL parameters, with a cache per image.
 Websites get signed public URLs that carry the asset's version, so replacing a file changes its
 URL. An asset used by published content can't be deleted.
+
+### Folders
+
+Files can be sorted into folders (`asset_folders`, project-scoped, one level deep; a file's
+`folderId` is a folder or null, "No folder"). Names are checked by `folderNameProblem` and unique
+per project through `nameKey` (`folderNameKey`: trimmed, NFC, lower-cased) and a unique index, so a
+race between two creates is a 409 too (`folder_exists`); at most `ASSET_FOLDER_LIMITS.maxFolders`
+(200). `GET /asset-folders` lists them by name with each one's file count and `unfiled`; `POST`,
+`PATCH` (rename) and `DELETE` need `assets.upload`, like `POST /assets/move { assetIds (≤ 100),
+folderId | null }` and uploading into a folder (`POST /assets?folder=`). `GET /assets?folder=<id>|none`
+filters the list. Only an empty folder can be deleted (409 `folder_not_empty` with the count), so
+deleting a folder never loses a file: uploads and moves into a folder bump its `version` inside
+their transaction (`claimFolder`), which makes a concurrent delete write-conflict and retry rather
+than leave files in a folder that's gone. Moving a file changes nothing a website sees: its URLs
+don't carry the folder. Audited: `asset_folder.created` / `renamed` / `deleted`, and
+`asset.moved` per file with the folder names `from` / `to`.
 
 ---
 

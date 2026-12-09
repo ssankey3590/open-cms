@@ -6,12 +6,12 @@
 //   - Markdown templates: an uploaded .md with the same {{placeholders}} as Word templates
 //     (docxTemplates.ts), filled on the server by docxtemplater's text templater with
 //     markdownData and printMarkdownTag.
-// Values are always written as text (escapeMarkdown), so nothing typed into a field turns
-// into formatting, links or HTML; only Markdown made here (rich text, pictures) isn't
-// escaped. Pure: the server turns the collected pictures into files.
+// Values are written as they were typed (escapeMarkdown adds no escape characters), with
+// only table cells' "|" escaped so the tables keep their shape. Pure: the server turns the collected pictures into files.
 import { formatValue, withImages, type DocNode, type DocumentImages, type DocumentIR, type ReferenceTitles } from './document';
 import { DOCX_BLOCK_TAG, docxData, printTag, type DocxTag } from './docxTemplates';
 import { isDiagramValue } from './diagrams';
+import { assetIdOf, captionOf } from './captions';
 import type { FieldDef } from './fields';
 import { isMarkdownField, markdownFieldDoc } from './markdownText';
 import { isRichTextDoc, isRichTextEmpty, richTextToIR, type RichBlockIR, type TextRunIR } from './richText';
@@ -86,30 +86,37 @@ const linkPart = (s: string) => encodeURIComponent(s).replace(/\(/g, '%28').repl
 const altText = (s: string) => s.replace(/\s+/g, ' ').trim().replace(/[\\[\]]/g, m => `\\${m}`);
 const picture = (alt: string, link: string) => `![${altText(alt)}](${link})`;
 
-// ── Escaping ────────────────────────────────────────────────────────────────────────
-
-// One line of text, its characters that Markdown would read as formatting escaped.
-function escapeLine(line: string, lineStart: boolean): string {
-  let out = line
-    .replace(/[\\`*_[\]<>|~]/g, m => `\\${m}`)
-    .replace(/&(?=#?[a-z0-9]+;)/gi, '\\&');
-  if (lineStart) {
-    out = out
-      .replace(/^(\s*)([#+=-])/, '$1\\$2')               // headings, lists, rules ("\-" is still "-")
-      .replace(/^(\s*\d+)([.)])(?=\s|$)/, '$1\\$2');      // numbered lists
-  }
-  return out;
+// A picture with a caption is a <figure> holding it and its <figcaption>; the blank lines
+// around the picture let Markdown viewers read it as Markdown inside the HTML. The caption
+// is written as typed, a line break as <br>. Without a caption, the picture alone.
+function figure(alt: string, link: string, caption = ''): string {
+  if (!caption) return picture(alt, link);
+  return `<figure>\n\n${picture(alt, link)}\n\n<figcaption>${caption.split(/\r?\n/).join('<br>')}</figcaption>\n</figure>`;
 }
 
-// Text as Markdown that reads exactly as it is: formatting characters escaped, line
-// breaks kept as line breaks. `lineStart`: the text starts a line (where "# " or "1. "
-// would start a heading or a list).
-export function escapeMarkdown(text: string, lineStart = true): string {
-  return text.split(/\r?\n/).map((l, i) => escapeLine(l, lineStart || i > 0)).join('\\\n');
+// ── Escaping ────────────────────────────────────────────────────────────────────────
+
+// Text is written as it was typed: no escape characters, so "process_name_type.c" or
+// "<b>" read the same in the .md file as in the entry. Line breaks are kept as line breaks.
+export function escapeMarkdown(text: string): string {
+  return text.split(/\r?\n/).join('\\\n');
+}
+
+// A "|" escaped, so it doesn't end a table cell. A "\" just before a "|" would be read as
+// escaping it too, so the backslashes there are doubled to stay text.
+function pipes(text: string): string {
+  const parts = text.split('|');
+  return parts.map((part, i) => (i < parts.length - 1 ? part + '\\'.repeat(trailingBackslashes(part)) : part)).join('\\|');
+}
+
+function trailingBackslashes(text: string): number {
+  let n = 0;
+  while (n < text.length && text[text.length - 1 - n] === '\\') n++;
+  return n;
 }
 
 // Text in a table cell: on one line.
-const cellText = (text: string) => text.split(/\r?\n/).map(l => escapeLine(l, true)).join('<br>');
+const cellText = (text: string) => text.split(/\r?\n/).map(pipes).join('<br>');
 
 // Emphasis can't start or end with a space ("** x**" isn't bold), so spaces go outside.
 function wrap(text: string, mark: string): string {
@@ -143,19 +150,16 @@ function inline(runs: TextRunIR[]): string {
     if (last && sameMarks(last, r) && !r.text.includes('\n') && !last.text.includes('\n')) merged[merged.length - 1] = { ...last, text: last.text + r.text };
     else merged.push(r);
   }
-  let atLineStart = true;
   return merged.map(r => {
     const lines = r.text.split('\n');
-    const md = lines.map((line, i) => {
-      const start = i > 0 || atLineStart;
-      let t = r.code ? (line ? codeSpan(line) : '') : escapeLine(line, start);
+    const md = lines.map(line => {
+      let t = r.code ? (line ? codeSpan(line) : '') : line;
       if (r.strike) t = wrap(t, '~~');
       if (r.italic) t = wrap(t, '*');
       if (r.bold) t = wrap(t, '**');
       if (r.href && t.trim()) t = `[${t}](${r.href.replace(/\(/g, '%28').replace(/\)/g, '%29')})`;
       return t;
     }).join('\\\n');
-    if (r.text) atLineStart = r.text.endsWith('\n');
     return md;
   }).join('');
 }
@@ -183,7 +187,7 @@ function richBlocks(blocks: RichBlockIR[], media: MarkdownMedia): string[] {
         return body ? [body.split('\n').map(l => (l ? `> ${l}` : '>')).join('\n')] : [];
       }
       case 'image':
-        return b.src ? [picture(b.alt || (isDiagramId(b.assetId) ? 'Diagram' : ''), media.add(b.assetId, b.src))] : [];
+        return b.src ? [figure(b.alt || (isDiagramId(b.assetId) ? 'Diagram' : ''), media.add(b.assetId, b.src), b.caption)] : [];
     }
   });
 }
@@ -236,9 +240,9 @@ function nodes(list: DocNode[], media: MarkdownMedia, all: DocNode[]): string[] 
       }
       case 'picture': {
         const alt = n.alt || (isDiagramId(n.assetId) ? 'Diagram' : '');
-        return [picture(alt, media.add(n.assetId, n.src)), ...(n.caption ? [wrap(escapeMarkdown(n.caption), '*')] : [])];
+        return [figure(alt, media.add(n.assetId, n.src), n.caption)];
       }
-      case 'image': return [picture(n.alt, media.svg(n.svg)), ...(n.caption ? [wrap(escapeMarkdown(n.caption), '*')] : [])];
+      case 'image': return [figure(n.alt, media.svg(n.svg), n.caption)];
       case 'table': return [table(n.header, n.rows, !!n.labelColumn)];
       case 'cover': return [...nodes(n.nodes, media, all), '---'];
       case 'toc': {
@@ -271,14 +275,15 @@ export class MarkdownText {
   }
 }
 
-// How a value prints in a plain placeholder.
+// How a value prints in a plain placeholder: as typed, but with "|" escaped, since the
+// placeholder may be in one of the template's tables.
 export function printMarkdownTag(v: unknown): string {
   if (v instanceof MarkdownText) return v.markdown;
   if (Array.isArray(v)) {
     if (v.length && v.every(x => x instanceof MarkdownText)) return v.map(x => (x as MarkdownText).markdown).join('\n\n');
-    return v.flatMap(x => (x instanceof MarkdownText ? [x.markdown] : typeof x === 'string' || typeof x === 'number' ? [escapeMarkdown(String(x))] : [])).join(', ');
+    return v.flatMap(x => (x instanceof MarkdownText ? [x.markdown] : typeof x === 'string' || typeof x === 'number' ? [pipes(escapeMarkdown(String(x)))] : [])).join(', ');
   }
-  return escapeMarkdown(printTag(v));
+  return pipes(escapeMarkdown(printTag(v)));
 }
 
 // Like docxData, but pictures, diagrams and rich text are Markdown (MarkdownText).
@@ -289,12 +294,13 @@ export function markdownData(
 ): Record<string, unknown> {
   return docxData(schema, values, refs, system, (f, v) => {
     if (f.type === 'asset') {
-      const img = typeof v === 'string' ? images[v] : undefined;
-      return img ? new MarkdownText(() => picture(img.alt, media.add(v as string, img.src))) : formatValue(v, { ...f, multiple: false } as FieldDef, refs);
+      const id = assetIdOf(v);
+      const img = id ? images[id] : undefined;
+      return img ? new MarkdownText(() => figure(img.alt, media.add(id!, img.src), captionOf(v))) : formatValue(v, { ...f, multiple: false } as FieldDef, refs);
     }
     if (f.type === 'diagram') {
       const img = isDiagramValue(v) && v.id ? images[v.id] : undefined;
-      return img ? new MarkdownText(() => picture(f.displayName, media.add((v as { id: string }).id, img.src))) : '';
+      return img ? new MarkdownText(() => figure(f.displayName, media.add((v as { id: string }).id, img.src), captionOf(v))) : '';
     }
     if (f.type === 'rich_text') {
       return isRichTextDoc(v) && !isRichTextEmpty(v) ? new MarkdownText(() => richTextMarkdown(withImages(richTextToIR(v), images), media)) : '';

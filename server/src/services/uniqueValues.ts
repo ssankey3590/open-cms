@@ -27,15 +27,22 @@ function holders(repos: ProjectRepos, contentTypeUid: string, keys: string[], ex
   ).toArray();
 }
 
-// 400 invalid_entry with `Already used by "<title>"` for each value another entry holds.
-async function refuseTaken(repos: ProjectRepos, ctx: ContentTypeContext, keys: string[], exceptId: ObjectId, raced = false) {
-  if (keys.length === 0) return;
+// `Already used by "<title>"` for each of `keys`' fields whose value another live entry holds.
+export async function takenErrors(repos: ProjectRepos, ctx: ContentTypeContext, keys: string[], exceptId: ObjectId): Promise<Record<string, string>> {
   const errors: Record<string, string> = {};
+  if (keys.length === 0) return errors;
   for (const other of await holders(repos, ctx.doc.uid, keys, exceptId)) {
     for (const key of keys) {
       if (other.uniqueKeys?.includes(key)) errors[uniqueKeyField(key)] ??= `Already used by "${other.title}"`;
     }
   }
+  return errors;
+}
+
+// 400 invalid_entry with `Already used by "<title>"` for each value another entry holds.
+async function refuseTaken(repos: ProjectRepos, ctx: ContentTypeContext, keys: string[], exceptId: ObjectId, raced = false) {
+  if (keys.length === 0) return;
+  const errors = await takenErrors(repos, ctx, keys, exceptId);
   // Taken by a save that hasn't committed yet: which one isn't known.
   if (raced && Object.keys(errors).length === 0) for (const key of keys) errors[uniqueKeyField(key)] = 'Already used by another entry';
   if (Object.keys(errors).length) throw badRequest('Some fields are invalid', { code: 'invalid_entry', errors });

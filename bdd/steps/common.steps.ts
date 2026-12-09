@@ -6,6 +6,7 @@ import { runDueJobs } from '../../server/src/services/jobs';
 import { addProjectMember, addTeamMember, insertProject, insertTeam, insertUser } from '../support/fixtures';
 import { assert, expectSubset, valueAt } from '../support/expect';
 import type { OpenCMSWorld, Method } from '../support/world';
+import { stageKey, stageOrder } from './workflow.steps';
 
 // ── People ──────────────────────────────────────────────────────────────────────────
 
@@ -150,23 +151,15 @@ When('{string} saves the entry {string} with:', async function (this: OpenCMSWor
   if (res.status < 300) this.entries.set(res.body.title, res.body.id);
 });
 
-const STAGE: Record<string, string> = { draft: 'draft', 'in review': 'in_review', approved: 'approved' };
-
-function stage(name: string): string {
-  const s = STAGE[name.trim().toLowerCase()];
-  if (!s) throw new Error(`Unknown workflow stage "${name}" (draft, in review or approved)`);
-  return s;
-}
-
-// Stages: "draft", "in review", "approved".
+// Stages: "draft", "in review", "approved", or one of the project's own (workflow.steps.ts).
 When('{string} moves the entry {string} to {string}', async function (this: OpenCMSWorld, actor: string, title: string, to: string) {
   const version = await entryVersion(this, title);
-  await this.send(actor, 'POST', this.projectPath(`/entries/${this.entryId(title)}/workflow`), { to: stage(to), version });
+  await this.send(actor, 'POST', this.projectPath(`/entries/${this.entryId(title)}/workflow`), { to: await stageKey(this, to), version });
 });
 
 Given('{string} has moved the entry {string} to {string}', async function (this: OpenCMSWorld, actor: string, title: string, to: string) {
   const version = await entryVersion(this, title);
-  await this.must(actor, 'POST', this.projectPath(`/entries/${this.entryId(title)}/workflow`), { to: stage(to), version });
+  await this.must(actor, 'POST', this.projectPath(`/entries/${this.entryId(title)}/workflow`), { to: await stageKey(this, to), version });
 });
 
 // Submitted and approved by one of the project's owners.
@@ -174,7 +167,8 @@ Given('the entry {string} has been approved', async function (this: OpenCMSWorld
   const owner = await this.ownerOf();
   const path = this.projectPath(`/entries/${this.entryId(title)}`);
   const { workflowStage } = (await this.must(owner, 'GET', path)).body as { workflowStage: string };
-  const steps = workflowStage === 'draft' ? ['in_review', 'approved'] : workflowStage === 'in_review' ? ['approved'] : [];
+  const order = await stageOrder(this);
+  const steps = order.slice(order.indexOf(workflowStage) + 1);
   for (const to of steps) await this.must(owner, 'POST', `${path}/workflow`, { to, version: await entryVersion(this, title) });
 });
 

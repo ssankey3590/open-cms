@@ -9,6 +9,8 @@ import {
   ASSET_TYPES,
   ENTRY_ID_PATTERN,
   BLOCK_KEY,
+  assetIdOf,
+  captionOf,
   collectAssets,
   transformKey,
   type FieldDef,
@@ -165,6 +167,7 @@ export function assetDto(a: AssetDoc) {
     id, filename: a.filename, title: a.title, alt: a.alt, contentType: a.contentType, kind: a.kind, size: a.size,
     ...(a.width && { width: a.width, height: a.height }),
     version: a.version,
+    folderId: a.folderId?.toHexString() ?? null,
     fileUrl: `/api/projects/${a.projectId.toHexString()}/assets/${id}/file`,
     publicUrl: publicAssetUrl(a),
     createdAt: a.createdAt, updatedAt: a.updatedAt,
@@ -235,7 +238,11 @@ export async function expandAssets(repos: ProjectRepos, schema: FieldDef[], fiel
       const v = values[f.uid];
       if (f.type === 'rich_text') richImages(v);
       if (f.type === 'asset') {
-        const one = (x: unknown) => (typeof x === 'string' && byId.has(x) ? deliveryAsset(byId.get(x)!) : null);
+        // The file, with the caption the entry gives it.
+        const one = (x: unknown) => {
+          const a = byId.get(assetIdOf(x) ?? '');
+          return a ? { ...deliveryAsset(a), caption: captionOf(x) } : null;
+        };
         values[f.uid] = f.multiple ? (Array.isArray(v) ? v.map(one).filter(Boolean) : []) : one(v);
       } else if (f.type === 'group') {
         for (const item of f.multiple ? (Array.isArray(v) ? v : []) : [v]) if (item && typeof item === 'object') replace(f.fields, item as Record<string, unknown>);

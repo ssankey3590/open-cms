@@ -1,7 +1,10 @@
 Feature: Finding entries
   The project's Entries tab lists its entries, the most recently changed first, a page at a
   time. Filters narrow the list down to one or more content types, a stage, your own entries,
-  or titles containing some text.
+  or entries containing some text: in their title or in any of their text fields (single-line
+  and multi-line text, rich text and tables, also inside groups, global fields and pages, and
+  their translations). An entry found in one of its fields shows which one, and the words
+  around the text found.
 
   Background:
     Given a project "Launch" with members:
@@ -130,3 +133,137 @@ Feature: Finding entries
     Given a user "Uma Outsider"
     When "Uma Outsider" lists the entries
     Then the request is refused with status 404
+
+  Scenario: Searching finds text in an entry's fields, and shows where
+    Given the project has a content type "Report" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "summary", "displayName": "Summary", "type": "multiline" },
+        { "uid": "body", "displayName": "Body", "type": "rich_text" },
+        { "uid": "costs", "displayName": "Costs", "type": "table" },
+        { "uid": "contacts", "displayName": "Contacts", "type": "group", "multiple": true, "fields": [
+          { "uid": "name", "displayName": "Name", "type": "text" }
+        ] },
+        { "uid": "budget", "displayName": "Budget", "type": "number" }
+      ]
+      """
+    And "Cora Contributor" has created a "Report" entry with:
+      """
+      {
+        "title": "Harbour survey",
+        "summary": "Divers inspected the north pier in March.",
+        "body": { "type": "doc", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Rust was found on the crane rails." }] }] },
+        "costs": { "header": ["Item", "Cost"], "rows": [["Scaffolding", "4000"]] },
+        "contacts": [{ "name": "Grace Hopper" }],
+        "budget": 2024
+      }
+      """
+    When "Sam Subscriber" lists the entries with the filters:
+      | search | <text> |
+    Then the entries listed are:
+      | title          | found in   | excerpt                                   |
+      | Harbour survey | <found in> | <excerpt>                                 |
+
+    Examples:
+      | text        | found in        | excerpt                                   |
+      | north PIER  | Summary         | Divers inspected the north pier in March. |
+      | crane rails | Body            | Rust was found on the crane rails.        |
+      | scaffold    | Costs           | Item Cost Scaffolding 4000                |
+      | hopper      | Contacts › Name | Grace Hopper                              |
+      | harbour     |                 |                                           |
+
+  Scenario: Numbers, choices and other values that aren't text aren't searched
+    Given the project has a content type "Report" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "budget", "displayName": "Budget", "type": "number" }
+      ]
+      """
+    And "Cora Contributor" has created a "Report" entry with:
+      """
+      { "title": "Harbour survey", "budget": 2024 }
+      """
+    When "Sam Subscriber" lists the entries with the filters:
+      | search | 2024 |
+    Then the list counts 0 entries in all
+
+  Scenario: Searching finds text in translations too
+    Given the project's languages are set to:
+      | code  | name    | fallback |
+      | en-us | English |          |
+      | fr-fr | French  |          |
+    And the project has a content type "Notice" with fields:
+      | uid     | name    | type      | required | localized |
+      | title   | Title   | text      | yes      | yes       |
+      | summary | Summary | multiline |          | yes       |
+    And "Cora Contributor" has created a "Notice" entry titled "Closed for repairs"
+    And "Cora Contributor" has translated the entry "Closed for repairs" into "fr-fr" with:
+      """
+      { "summary": "Fermé pour travaux" }
+      """
+    When "Sam Subscriber" lists the entries with the filters:
+      | search | travaux |
+    Then the entries listed are:
+      | title              | found in        | excerpt            |
+      | Closed for repairs | Summary (fr-fr) | Fermé pour travaux |
+
+  Scenario: Search follows changes to the entry and its content type
+    Given the project has a content type "Report" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "summary", "displayName": "Summary", "type": "multiline" }
+      ]
+      """
+    And "Cora Contributor" has created a "Report" entry with:
+      """
+      { "title": "Harbour survey", "summary": "The north pier needs work." }
+      """
+    When "Olive Owner" saves the content type "Report" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "summary", "displayName": "Findings", "type": "multiline" }
+      ]
+      """
+    And "Sam Subscriber" lists the entries with the filters:
+      | search | north pier |
+    Then the entries listed are:
+      | title          | found in | excerpt                    |
+      | Harbour survey | Findings | The north pier needs work. |
+    When "Cora Contributor" saves the entry "Harbour survey" with:
+      """
+      { "title": "Harbour survey", "summary": "All repaired." }
+      """
+    And "Sam Subscriber" lists the entries with the filters:
+      | search | north pier |
+    Then the list counts 0 entries in all
+    When "Olive Owner" saves the content type "Report" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true }
+      ]
+      """
+    And "Olive Owner" confirms the changes
+    And "Sam Subscriber" lists the entries with the filters:
+      | search | repaired |
+    Then the list counts 0 entries in all
+
+  Scenario: Entries in the Trash aren't found
+    Given the project has a content type "Report" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "summary", "displayName": "Summary", "type": "multiline" }
+      ]
+      """
+    And "Cora Contributor" has created a "Report" entry with:
+      """
+      { "title": "Harbour survey", "summary": "The north pier needs work." }
+      """
+    When "Olive Owner" sends DELETE "/api/projects/{project}/entries/{entry:Harbour survey}"
+    And "Sam Subscriber" lists the entries with the filters:
+      | search | north pier |
+    Then the list counts 0 entries in all

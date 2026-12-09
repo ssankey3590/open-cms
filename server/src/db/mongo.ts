@@ -1,8 +1,8 @@
 import { MongoClient, type ClientSession, type Db } from 'mongodb';
 import type {
-  AssetDoc,
+  AssetDoc, AssetFolderDoc,
   DiagramRenderDoc,
-  AuditDoc, ContentTypeDoc, ContentTypeVersionDoc, DeliveryTokenDoc, DocumentTemplateDoc, EntryDoc, EntryVersionDoc, EnvironmentDoc, ExportDoc,
+  AuditDoc, ContentTypeDoc, EntryCommentDoc, EntryPresenceDoc, ContentTypeVersionDoc, DeliveryTokenDoc, DocumentTemplateDoc, EntryDoc, EntryVersionDoc, EnvironmentDoc, ExportDoc,
   GlobalFieldDoc, JobDoc, LoginFailureDoc, MigrationDoc, NotificationDoc, OrgSettingsDoc, PublishedEntryDoc, PersonalTokenDoc, ScheduledActionDoc, SessionDoc, TeamBlueprintDoc, TeamSectionDoc, WebhookDeliveryDoc, WebhookDoc, ProjectDoc, ProjectMemberDoc, TeamDoc, TeamMemberDoc, UserDoc,
 } from './schema';
 
@@ -53,6 +53,9 @@ export function collections(d: Db = getDb()) {
     webhooks: d.collection<WebhookDoc>('webhooks'),
     webhookDeliveries: d.collection<WebhookDeliveryDoc>('webhook_deliveries'),
     assets: d.collection<AssetDoc>('assets'),
+    assetFolders: d.collection<AssetFolderDoc>('asset_folders'),
+    entryComments: d.collection<EntryCommentDoc>('entry_comments'),
+    entryPresence: d.collection<EntryPresenceDoc>('entry_presence'),
     diagramRenders: d.collection<DiagramRenderDoc>('diagram_renders'),
     teamBlueprints: d.collection<TeamBlueprintDoc>('team_blueprints'),
     teamSections: d.collection<TeamSectionDoc>('team_sections'),

@@ -1,5 +1,7 @@
 import type { ObjectId } from 'mongodb';
-import { isTeamAdmin as isTeamAdminRole, permissionsForContentType, roleContentTypes, rolePermissions, type MemberRole, type Permission, type TeamRole } from '@opencms/shared';
+import {
+  isTeamAdmin as isTeamAdminRole, permissionsForContentType, roleContentTypes, rolePermissions, type CustomStage, type MemberRole, type Permission, type TeamRole,
+} from '@opencms/shared';
 import { collections } from '../db/mongo';
 import type { ProjectDoc } from '../db/schema';
 
@@ -10,6 +12,8 @@ export interface ProjectAccess {
   isTeamAdmin: boolean;         // team admin or owner of the project's team, or an org admin
   permissions: Set<Permission>;
   contentTypes: string[] | null;  // the role's entry permissions apply only to these; null: all
+  stages: CustomStage[];          // the project's own workflow stages, in order (shared/workflow.ts)
+  workflowVersion: number;        // project.workflowVersion when access was read
 }
 
 // Team admins oversee every project in their team without being members: they
@@ -37,7 +41,16 @@ export async function projectAccessFor(user: AccessUser, project: ProjectDoc): P
   if (isTeamAdmin) TEAM_ADMIN_PROJECT_PERMISSIONS.forEach(p => permissions.add(p));
 
   const contentTypes = member ? roleContentTypes(member.role, project) : null;
-  return { role: member?.role ?? null, isTeamAdmin, permissions, contentTypes };
+  return {
+    role: member?.role ?? null, isTeamAdmin, permissions, contentTypes,
+    stages: project.workflowStages ?? [], workflowVersion: project.workflowVersion ?? 0,
+  };
+}
+
+// The role the project's own stages go by for an entry of this content type: none when the
+// role's entry permissions don't cover it (it's read only to them), like entryPermissions.
+export function stageRole(access: Pick<ProjectAccess, 'role' | 'contentTypes'>, contentType: string): MemberRole | null {
+  return access.contentTypes && !access.contentTypes.includes(contentType) ? null : access.role;
 }
 
 // The caller's permissions for entries of one content type (see contentTypeScope).

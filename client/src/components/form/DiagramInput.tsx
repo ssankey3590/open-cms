@@ -7,10 +7,12 @@ import Typography from '@mui/material/Typography';
 import { visuallyHidden } from '../../theme';
 import { DRAWIO_FILE_ACCEPT, renderDiagram, useDiagrams } from './diagramContext';
 import { DiagramExportButton, DiagramPicture, DrawioEditor } from './drawio';
+import { CAPTIONED_PICTURE_WIDTH, CaptionField } from './CaptionField';
 
-// A draw.io diagram: its picture, and buttons to draw it in the draw.io editor (full
-// screen), import or export a .drawio file, or remove it. Every new diagram is rendered by the
-// server first, which checks it and gives the picture the form and previews show.
+// A draw.io diagram: its picture and caption, and buttons to draw it in the draw.io editor
+// (full screen), import or export a .drawio file, or remove it. Every new diagram is rendered
+// by the server first, which checks it and gives the picture the form and previews show; a
+// new drawing keeps the caption.
 export function DiagramInput({ field, value, onChange, disabled }: {
   field: Extract<FieldDef, { type: 'diagram' }>;
   value: unknown;
@@ -35,7 +37,7 @@ export function DiagramInput({ field, value, onChange, disabled }: {
     const r = await renderDiagram(source!, xml);
     setBusy(false);
     if ('error' in r) return r.error;
-    onChange(r.value);
+    onChange({ ...r.value, ...(diagram?.caption && { caption: diagram.caption }) });
     return null;
   }
 
@@ -50,7 +52,17 @@ export function DiagramInput({ field, value, onChange, disabled }: {
 
   return (
     <Stack spacing={1}>
-      {diagram && <DiagramPicture image={image} alt={`${field.displayName} (diagram)`} />}
+      {diagram && (
+        // The caption box is as wide as the picture (width 0 keeps it from widening it), and
+        // never narrower than an image's.
+        <Stack spacing={1} sx={{ width: 'fit-content', maxWidth: '100%', minWidth: `min(${CAPTIONED_PICTURE_WIDTH}px, 100%)` }}>
+          <DiagramPicture image={image} alt={`${field.displayName} (diagram)`} />
+          <Box sx={{ width: 0, minWidth: '100%' }}>
+            <CaptionField name={`${field.displayName}: caption`} value={diagram.caption ?? ''} disabled={disabled}
+              onChange={caption => onChange({ ...diagram, caption })} />
+          </Box>
+        </Stack>
+      )}
       {!diagram && disabled && <Typography variant="body2" color="text.secondary">No diagram.</Typography>}
       {!disabled && (
         <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>

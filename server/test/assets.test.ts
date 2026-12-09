@@ -180,7 +180,7 @@ describe('asset fields', () => {
     const entry = (await get(`/content-types/article/entries/${id}`)).body.entry;
     expect(entry.fields.photo).toEqual({
       id: img.id, filename: 'a.png', title: 'Hero', alt: 'Our team', contentType: 'image/png', kind: 'image', size: img.size,
-      width: 64, height: 48, url: img.publicUrl,
+      width: 64, height: 48, url: img.publicUrl, caption: '',
     });
     expect((await get(`/assets/${img.id}`)).body.asset.url).toBe(img.publicUrl);
     expect((await api().get(`${entry.fields.photo.url}?w=32`)).status).toBe(200);

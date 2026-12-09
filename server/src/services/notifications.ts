@@ -6,8 +6,8 @@
 // and reading re-checks access, so a project someone left never shows its titles.
 import { ObjectId, type Filter } from 'mongodb';
 import {
-  ENTRY_NOTIFICATION_TYPES, findTransition, notificationText, permissionsForContentType, roleContentTypes, rolePermissions,
-  type WorkflowStage,
+  ENTRY_NOTIFICATION_TYPES, notificationText, permissionsForContentType, roleContentTypes, rolePermissions, stageLabel, workflowTransitions,
+  type CustomStage, type WorkflowStage,
 } from '@opencms/shared';
 import { collections } from '../db/mongo';
 import type { EntryDoc, NotificationDoc } from '../db/schema';
@@ -20,7 +20,7 @@ export class Notifier {
 
   // Notifications of one kind for one person about one project (or team) become one.
   add(draft: NotificationDraft): void {
-    const key = [draft.userId, draft.type, draft.projectId ?? draft.teamId].map(String).join(':');
+    const key = [draft.userId, draft.type, draft.projectId ?? draft.teamId, draft.stage ?? ''].map(String).join(':');
     const held = this.drafts.get(key);
     if (held) held.entryIds.push(...draft.entryIds);
     else this.drafts.set(key, { ...draft, entryIds: [...draft.entryIds] });
@@ -56,21 +56,29 @@ export async function notify(draft: NotificationDraft): Promise<void> {
   await notifier.flush();
 }
 
-// After an entry moved from one stage to another: submitted for review tells everyone who
-// may approve it (role and content type restrictions included); approved or back to draft
-// tells its author.
-export async function notifyWorkflow(notifier: Notifier, entry: EntryDoc, from: WorkflowStage, to: WorkflowStage, actorId: ObjectId): Promise<void> {
+// After an entry moved from one stage to another: submitted for review, or sent to one of the
+// project's own stages, tells everyone who may move it on from there (role and content type
+// restrictions included); approved or back to draft tells its author.
+export async function notifyWorkflow(
+  notifier: Notifier, entry: EntryDoc, from: WorkflowStage, to: WorkflowStage, actorId: ObjectId, stages: readonly CustomStage[] = [],
+): Promise<void> {
   const base = { projectId: entry.projectId, entryIds: [entry._id], title: entry.title, actorId };
   try {
-    if (to === 'in_review') {
+    if (to === 'in_review' || to.startsWith('stage:')) {
       const { projects, projectMembers } = collections();
       const project = await projects.findOne({ _id: entry.projectId });
       if (!project) return;
-      const approve = findTransition('in_review', 'approved')!;
+      const onward = workflowTransitions(stages).find(t => t.from === to && t.to !== 'draft');
+      if (!onward) return;
+      const stage = to === 'in_review' ? undefined : stageLabel(to, stages);
       for (const m of await projectMembers.find({ projectId: entry.projectId }).toArray()) {
         if (m.userId.equals(actorId)) continue;
-        const perms = permissionsForContentType(rolePermissions(m.role, project), roleContentTypes(m.role, project), entry.contentTypeUid);
-        if (approve.allowed(perms, m.userId.equals(entry.createdBy))) notifier.add({ ...base, userId: m.userId, type: 'review_requested' });
+        const scope = roleContentTypes(m.role, project);
+        const perms = permissionsForContentType(rolePermissions(m.role, project), scope, entry.contentTypeUid);
+        const role = scope && !scope.includes(entry.contentTypeUid) ? null : m.role;
+        if (onward.allowed(perms, m.userId.equals(entry.createdBy), role)) {
+          notifier.add({ ...base, userId: m.userId, type: 'review_requested', ...(stage && { stage }) });
+        }
       }
     } else if ((to === 'approved' || (to === 'draft' && from !== 'draft')) && !entry.createdBy.equals(actorId)) {
       notifier.add({ ...base, userId: entry.createdBy, type: to === 'approved' ? 'approved' : 'returned_to_draft' });
@@ -118,7 +126,7 @@ export async function notificationDtos(docs: NotificationDoc[]) {
     return {
       id: n._id.toHexString(),
       type: n.type,
-      text: notificationText({ type: n.type, count: n.count, title: n.title, actor: actorName, action: n.action, detail: n.detail }),
+      text: notificationText({ type: n.type, count: n.count, title: n.title, actor: actorName, action: n.action, detail: n.detail, stage: n.stage }),
       title: n.title,
       count: n.count,
       read: !!n.readAt,

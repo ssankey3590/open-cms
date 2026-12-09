@@ -45,7 +45,7 @@ const stage = async (title: string) => (await ui.api<Entry>(`/projects/${project
 // The entries list, showing only this file's entries.
 async function openList() {
   await ui.goto(`/projects/${projectId}?tab=entries`);
-  await ui.fill(page, 'Search titles', 'Bulk');
+  await ui.fill(page, 'Search', 'Bulk');
   await page.waitForFunction(n => document.querySelectorAll('input[aria-label^="Select Bulk "]').length === n, {}, TITLES.length);
 }
 const tick = async (title: string) => (await page.waitForSelector(`input[aria-label="Select ${title}"]`))!.click();

@@ -2,6 +2,7 @@ import express, { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { SPREADSHEET_TYPES, TABLE_LIMITS, spreadsheetFilename, tableToSpreadsheet } from '@opencms/shared';
 import { badRequest } from '../http/errors';
+import { fileBody } from '../http/validate';
 import { requireAnyPermission, requirePermission } from '../middleware/access';
 import { SPREADSHEET_LIMITS, readSpreadsheet } from '../services/spreadsheets';
 
@@ -15,14 +16,14 @@ const rawBody = express.raw({ type: () => true, limit: SPREADSHEET_LIMITS.maxByt
 // POST /spreadsheets/read — the file as the raw body, X-Filename its (URI-encoded) name
 // → { sheets: [{ name, rows, hidden?, truncated? }] }
 router.post('/read', canImport, rawBody, (req: Request, res: Response) => {
-  if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw badRequest('Send the file as the request body');
+  const file = fileBody(req);
   let filename: string;
   try {
     filename = decodeURIComponent(req.get('x-filename') ?? '');
   } catch {
     throw badRequest('X-Filename must be URI-encoded');
   }
-  res.json({ sheets: readSpreadsheet(req.body, filename) });
+  res.json({ sheets: readSpreadsheet(file, filename) });
 });
 
 // A table as the browser's export sends it: within the table field limits.

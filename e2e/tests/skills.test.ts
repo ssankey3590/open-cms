@@ -838,6 +838,88 @@ describe.skipIf(!hasPython)('Claude skills', () => {
     expect(JSON.parse(replies[2].result.content[0].text)).toMatchObject({ deleted: expect.any(String) });
   });
 
+  it('compare versions, search, sort files into folders, import entries, comment, see who’s editing, add stages and caption pictures', async () => {
+    // A project of its own, so the Demo Project's workflow stays as other test files expect it.
+    const team = (opencms('teams').out as { id: string; name: string }[]).find(t => t.name === 'Demo Team')!.id;
+    expect(opencms('create-project', team, 'Release Three').code).toBe(0);
+    const P = 'Release Three';
+    expect(opencms('add-project-member', P, 'user@opencms.dev', '--role', 'editor').code).toBe(0);
+    expect(opencms('create-content-type', P, JSON.stringify({ title: 'Story', titleField: 'title', schema: [
+      { uid: 'title', displayName: 'Title', type: 'text', required: true },
+      { uid: 'summary', displayName: 'Summary', type: 'multiline' },
+      { uid: 'photo', displayName: 'Photo', type: 'asset', options: { kind: 'image' } },
+    ] })).out).toMatchObject({ uid: 'story' });
+    const id = opencms('create-entry', P, 'story', JSON.stringify({ title: 'Harbor opens', summary: 'First draft' })).out.id as string;
+    expect(opencms('workflow', P, id, 'in_review').code).toBe(0);   // a version of its own
+    expect(opencms('update-entry', P, id, JSON.stringify({ summary: 'Second draft' })).code).toBe(0);
+
+    // Version compare and full-text search.
+    const compared = opencms('compare-versions', P, id, '1');
+    expect(compared.code, compared.stderr).toBe(0);
+    expect(compared.out).toMatchObject({ from: { version: 1 }, to: { current: true }, changes: [{ label: 'Summary', kind: 'changed', before: 'First draft', after: 'Second draft' }] });
+    expect(opencms('entries', P, '--search', 'second draft').out).toMatchObject({ total: 1, items: [{ title: 'Harbor opens', match: { field: 'Summary', text: 'Second draft' } }] });
+
+    // Asset folders, and a caption for the picture.
+    await writeFile(path.join(work, 'r3-quay.png'), PNG);
+    const photo = opencms('upload', P, 'r3-quay.png').out.id as string;
+    expect(opencms('create-folder', P, 'Photos').out).toMatchObject({ name: 'Photos', assets: 0 });
+    expect(opencms('move-assets', P, 'r3-quay.png', '--folder', 'Photos').out).toEqual({ moved: 1 });
+    expect(opencms('folders', P).out).toMatchObject({ unfiled: 0, items: [{ name: 'Photos', assets: 1 }] });
+    expect(opencms('update-entry', P, id, JSON.stringify({ photo })).code).toBe(0);
+    expect(opencms('set-caption', P, id, 'photo', 'The quay').out).toMatchObject({ field: 'photo', caption: 'The quay' });
+    expect(opencms('entry', P, id).out.fields.photo).toEqual({ assetId: photo, caption: 'The quay' });
+
+    // Importing entries from a CSV file.
+    await writeFile(path.join(work, 'stories.csv'), 'Title,Summary\r\nNight market,Stalls by the water\r\n');
+    expect(opencms('import-entries', P, 'story', 'stories.csv', '--preview').out).toMatchObject({ counts: { rows: 1, create: 1, problems: 0 } });
+    expect(opencms('import-entries', P, 'story', 'stories.csv').out).toMatchObject({ created: 1, updated: 0, skipped: 0 });
+
+    // Comments with a mention, resolved; who else has the entry open.
+    const comment = opencms('comment', P, id, '@Demo User is the summary right?', '--field', 'summary');
+    expect(comment.code, comment.stderr).toBe(0);
+    expect(comment.out).toMatchObject({ fieldName: 'Summary', comments: [{ mentions: [{ name: 'Demo User' }] }] });
+    expect(opencms('resolve-comment', P, id, comment.out.comments[0].id).out).toMatchObject({ resolved: true, resolvedBy: { name: 'Demo Admin' } });
+    expect(opencms('comments', P, id, '--open').out).toMatchObject({ open: 0, threads: [] });
+    expect(opencms('presence', P, id).out).toMatchObject({ editing: 0, people: [] });
+
+    // Workflow stages.
+    expect(opencms('add-stage', P, 'Legal review', '--moved-in-by', 'editor', '--moved-out-by', 'admin').out)
+      .toMatchObject({ stages: [{ name: 'Legal review', enter: ['editor'], leave: ['admin'], entries: 0 }] });
+    expect(opencms('workflow', P, id, 'Legal review').out).toMatchObject({ stageName: 'Legal review' });
+
+    // The same through the MCP server.
+    const mcp = (...calls: [string, object][]) => {
+      const messages = [
+        { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+        ...calls.map(([name, args], n) => ({ jsonrpc: '2.0', id: n + 2, method: 'tools/call', params: { name, arguments: args } })),
+      ];
+      const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+      return r.stdout.trim().split('\n').map(l => JSON.parse(l)).slice(1).map(reply => JSON.parse(reply.result.content[0].text));
+    };
+    const out = mcp(
+      ['opencms_entry_history', { project: P, entry_id: id, compare: 1 }],
+      ['opencms_list_entries', { project: P, query: 'stalls' }],
+      ['opencms_asset_folders', { project: P }],
+      ['opencms_import_entries', { project: P, content_type: 'story', path: path.join(work, 'stories.csv'), preview: true }],
+      ['opencms_comments', { project: P, entry_id: id }],
+      ['opencms_presence', { project: P, entry_id: id }],
+      ['opencms_set_caption', { project: P, entry_id: id, field: 'photo', caption: 'The new quay' }],
+      ['opencms_move_entry', { project: P, entry_id: id, to: 'draft' }],
+      ['opencms_workflow_stages', { project: P, action: 'remove', stage: 'Legal review' }],
+    );
+    expect(out[0].changes).toEqual(expect.arrayContaining([expect.objectContaining({ label: 'Summary', before: 'First draft', after: 'Second draft' })]));
+    expect(out[1]).toMatchObject({ total: 1, items: [{ title: 'Night market', match: { field: 'Summary' } }] });
+    expect(out[2]).toMatchObject({ items: [{ name: 'Photos', assets: 1 }] });
+    expect(out[3]).toMatchObject({ counts: { rows: 1, create: 1 } });
+    expect(out[4]).toMatchObject({ open: 0, total: 1 });
+    expect(out[5]).toMatchObject({ editing: 0 });
+    expect(out[6]).toMatchObject({ field: 'photo', caption: 'The new quay' });
+    expect(out[7]).toMatchObject({ workflowStage: 'draft' });
+    expect(out[8]).toMatchObject({ workflow: [{ name: 'Draft' }, { name: 'In review' }, { name: 'Approved' }], stages: [] });
+
+    expect(opencms('delete-project', P, '--confirm', 'release-three').code).toBe(0);
+  });
+
   it('set up delivery and look after the project, team and organization', async () => {
     // In the project made by the steps above; the token is the seeded org admin's.
     const P = 'Tool Project';

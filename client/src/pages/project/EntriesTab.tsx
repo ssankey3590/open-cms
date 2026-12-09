@@ -1,6 +1,6 @@
 import { useState, type SubmitEvent } from 'react';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
-import { BULK_LIMIT, ENTRY_LIST_MAX, ENTRY_PAGE_SIZES, STAGE_LABELS, WORKFLOW_STAGES, type EntryPageSize, type Locale, type Permission, type WorkflowStage } from '@opencms/shared';
+import { BULK_LIMIT, ENTRY_LIST_MAX, ENTRY_PAGE_SIZES, type EntryPageSize, type Locale, type Permission, type WorkflowStage } from '@opencms/shared';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -19,13 +19,14 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { Card, CheckboxField, Dialog, ErrorText, Loading, Muted } from '../../components/ui';
 import { useAuth } from '../../contexts/AuthContext';
-import type { Entry, EntryList, ProjectAccess, SchemaSummary } from '../../types/api';
+import type { Entry, EntryList, ProjectAccess, SchemaSummary, WorkflowPage } from '../../types/api';
 import { api, errorMessage } from '../../utils/api';
 import { useApi } from '../../utils/useApi';
 import { useDebounced } from '../../utils/useDebounced';
-import { STAGE_COLOR } from '../entries/stages';
+import { stageColor } from '../entries/stages';
 import { BulkActionDialog, type BulkChoice } from './BulkActionDialog';
 import { ExportEntriesDialog, type EntryFilters, type ExportSelection } from './ExportEntriesDialog';
+import { ImportEntriesDialog } from './ImportEntriesDialog';
 import { ScheduledView } from './ScheduledView';
 import { TrashView } from './TrashView';
 
@@ -74,12 +75,19 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
   const [offset, setOffset] = useState(0);
   const q = useDebounced(search.trim(), 300);
   const [creating, setCreating] = useState(false);
+  const [importing, setImporting] = useState(false);
   // Entries ticked for export: kept across pages and filters until cleared.
   const [picked, setPicked] = useState<Picked>(new Map());
   const [exporting, setExporting] = useState<ExportSelection | null>(null);
   const [bulkMenu, setBulkMenu] = useState<HTMLElement | null>(null);
   const [bulk, setBulk] = useState<BulkChoice | null>(null);
-  const bulkChoices = BULK_MENU.filter(m => m.needs.some(p => access.permissions.includes(p)));
+  const workflow = useApi<WorkflowPage>(`/projects/${projectId}/workflow`);
+  const ownStages = workflow.data?.stages ?? [];
+  const bulkChoices = [
+    ...BULK_MENU.filter(m => m.needs.some(p => access.permissions.includes(p))),
+    // Each stage says who may move entries in and out of it; the server checks every entry.
+    ...(ownStages.length && access.role ? [{ choice: 'move' as const, label: 'Move to a stage…' }] : []),
+  ];
   // Rows per page, kept with the account.
   const { user, savePreferences } = useAuth();
   const [pageSize, setPageSize] = useState<EntryPageSize>(user?.preferences.entryPageSize ?? 25);
@@ -108,6 +116,9 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
     ? (contentTypes.data ?? []).filter(ct => !access.contentTypes || access.contentTypes.includes(ct.uid))
     : [];
   const canCreate = creatable.length > 0;
+  // Importing makes entries, or updates them: the server checks each row.
+  const canImport = (['entries.create', 'entries.update.own', 'entries.update.any'] as Permission[]).some(p => access.permissions.includes(p))
+    && (contentTypes.data?.length ?? 0) > 0;
   const total = entries.data?.total ?? 0;
 
   const items = entries.data?.items ?? [];
@@ -121,7 +132,7 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
     return next;
   });
   const pickedTypes = [...new Map([...picked.values()].map(ct => [ct.uid, ct])).values()];
-  const filters: EntryFilters = { ...(stage && { stage }), ...(mine && { mine }), ...(q && { q }) };
+  const filters: EntryFilters = { ...(stage && { stage, stageName: workflow.data?.workflow.find(w => w.stage === stage)?.name }), ...(mine && { mine }), ...(q && { q }) };
 
   return (
     <Card
@@ -130,6 +141,7 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
         <Stack direction="row" spacing={1}>
           <Button variant="outlined" onClick={() => onOpen('scheduled')}>Scheduled</Button>
           <Button variant="outlined" onClick={() => onOpen('trash')}>Trash</Button>
+          {canImport && <Button variant="outlined" onClick={() => setImporting(true)}>Import…</Button>}
           {canCreate && <Button variant="contained" onClick={() => setCreating(true)}>New entry</Button>}
         </Stack>
       }
@@ -143,9 +155,9 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
         <TextField select label="Stage" value={stage} onChange={e => filter(setStage)(e.target.value as WorkflowStage | '')} sx={{ minWidth: 140 }}
           slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
           <MenuItem value="">All</MenuItem>
-          {WORKFLOW_STAGES.map(s => <MenuItem key={s} value={s}>{STAGE_LABELS[s]}</MenuItem>)}
+          {(workflow.data?.workflow ?? []).map(s => <MenuItem key={s.stage} value={s.stage}>{s.name}</MenuItem>)}
         </TextField>
-        <TextField type="search" label="Search titles" value={search} onChange={e => filter(setSearch)(e.target.value)} />
+        <TextField type="search" label="Search" placeholder="Titles and text fields" value={search} onChange={e => filter(setSearch)(e.target.value)} />
         <CheckboxField label="Only mine" checked={mine} onChange={e => filter(setMine)(e.target.checked)} />
         {total > 0 && (
           <Button
@@ -203,6 +215,7 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
         <BulkActionDialog
           projectId={projectId}
           choice={bulk}
+          stages={workflow.data?.workflow ?? []}
           entryIds={[...picked.keys()]}
           onClose={() => setBulk(null)}
           onDone={() => { setPicked(new Map()); entries.reload(); }}
@@ -243,9 +256,14 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
                   </TableCell>
                   <TableCell>
                     <Link component={RouterLink} to={`/projects/${projectId}/entries/${e.id}`} underline="hover" sx={{ fontWeight: 500 }}>{e.title || 'Untitled'}</Link>
+                    {e.match && (
+                      <Typography variant="body2" sx={{ color: 'text.secondary', maxWidth: 560 }}>
+                        <Typography component="span" variant="body2" sx={{ fontWeight: 500 }}>{e.match.field}:</Typography> {e.match.text}
+                      </Typography>
+                    )}
                   </TableCell>
                   <TableCell sx={{ color: 'text.secondary' }}>{e.contentType.title}</TableCell>
-                  <TableCell><Chip size="small" color={STAGE_COLOR[e.workflowStage]} label={STAGE_LABELS[e.workflowStage]} /></TableCell>
+                  <TableCell><Chip size="small" color={stageColor(e.workflowStage)} label={e.stageName} /></TableCell>
                   <TableCell sx={{ color: 'text.secondary' }}>{e.publishedIn.join(', ') || '—'}</TableCell>
                   <TableCell sx={{ color: 'text.secondary' }}>
                     {new Date(e.updatedAt).toLocaleString()}{e.updatedBy.name && ` by ${e.updatedBy.name}`}
@@ -288,6 +306,16 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
           locales={locales}
           defaultLocale={defaultLocale}
           onClose={() => setExporting(null)}
+        />
+      )}
+
+      {importing && (
+        <ImportEntriesDialog
+          projectId={projectId}
+          contentTypes={contentTypes.data ?? []}
+          initialType={contentType}
+          onClose={() => setImporting(false)}
+          onDone={() => entries.reload()}
         />
       )}
 

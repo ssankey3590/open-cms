@@ -110,6 +110,53 @@ Feature: Version history
     When "Eddie Editor" views version 99 of the entry "Kickoff"
     Then the request is refused with status 404
 
+  Scenario: Comparing an earlier version with the entry as it is now
+    Given "Cora Contributor" saves the entry "Kickoff" with:
+      """
+      { "title": "Changed", "budget": 2, "due": "2026-11-02" }
+      """
+    When "Eddie Editor" compares version 1 of the entry "Changed" with the current one
+    Then the request succeeds
+    And the response contains:
+      """
+      { "from": { "version": 1, "title": "Kickoff" }, "to": { "version": 2, "title": "Changed", "current": true } }
+      """
+    And the comparison shows:
+      | field  | change  | before  | after      |
+      | Title  | changed | Kickoff | Changed    |
+      | Due    | added   |         | 2026-11-02 |
+      | Budget | changed | 1       | 2          |
+
+  Scenario: Comparing two earlier versions
+    Given "Cora Contributor" saves the entry "Kickoff" with:
+      """
+      { "title": "Kickoff", "budget": 2 }
+      """
+    And 11 minutes go by before the next save
+    And "Cora Contributor" saves the entry "Kickoff" with:
+      """
+      { "title": "Kickoff" }
+      """
+    When "Eddie Editor" compares version 1 of the entry "Kickoff" with version 2
+    Then the comparison shows:
+      | field  | change  | before | after |
+      | Budget | changed | 1      | 2     |
+    When "Eddie Editor" compares version 2 of the entry "Kickoff" with the current one
+    Then the comparison shows:
+      | field  | change  | before | after |
+      | Budget | removed | 2      |       |
+
+  Scenario: A version compared with itself has no changes
+    When "Eddie Editor" compares version 1 of the entry "Kickoff" with the current one
+    Then the request succeeds
+    And the comparison shows no changes
+
+  Scenario: Comparing with a version that doesn't exist
+    When "Eddie Editor" compares version 99 of the entry "Kickoff" with the current one
+    Then the request is refused with status 404
+    When "Eddie Editor" compares version 1 of the entry "Kickoff" with version 99
+    Then the request is refused with status 404
+
   Scenario: Restoring a version saves its values again, keeping the one it replaces
     Given "Cora Contributor" saves the entry "Kickoff" with:
       """

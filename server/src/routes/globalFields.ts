@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import {
-  MAX_FIELD_MOVES, UID_PATTERN, checkMoves, diffSchemas, globalFieldUses, moveChanges, movesAt, referencedGlobalFields, resolveSchema, toUid, withMovesMade,
+  MAX_FIELD_MOVES, UID_PATTERN, checkMoves, diffSchemas, globalFieldUses, moveChanges, movesAt, referencedGlobalFields, resolveSchema, searchSignature, toUid, withMovesMade,
   type FieldDef,
 } from '@opencms/shared';
 import { withTransaction } from '../db/mongo';
@@ -11,6 +11,7 @@ import { parseBody } from '../http/validate';
 import { requireAnyPermission, requirePermission } from '../middleware/access';
 import { recordAudit, target } from '../services/audit';
 import { moveEntryValues } from '../services/fieldMoves';
+import { rebuildSearch } from '../services/search';
 import {
   checkGlobalFieldSchema,
   loadContentTypeUids,
@@ -128,10 +129,10 @@ router.put('/:uid', canManage, async (req: Request<{ uid: string }>, res: Respon
         { session },
       );
       await snapshotContentType(repos, { ...ct, version: ct.version + 1 }, globalFields, 'global_field_updated', req.user!.id, session);
-      entriesMoved += await moveEntryValues(
-        repos, ctUid, ct.version + 1, movesAt(globalFieldUses(ct.schema, uid), body.moves),
-        resolveSchema(ct.schema, before), resolveSchema(ct.schema, globalFields), req.user!.id, session,
-      );
+      const [old, now] = [resolveSchema(ct.schema, before), resolveSchema(ct.schema, globalFields)];
+      const moves = movesAt(globalFieldUses(ct.schema, uid), body.moves);
+      entriesMoved += await moveEntryValues(repos, ctUid, ct.version + 1, moves, old, now, req.user!.id, session);
+      if (moves.length || searchSignature(old) !== searchSignature(now)) await rebuildSearch(repos, ctUid, now, session);
     }
 
     await recordAudit({

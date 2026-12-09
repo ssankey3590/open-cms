@@ -3,10 +3,12 @@
 // export page and records the render's id (the XML's sha256) and size in the value, so
 // documents, previews and the Delivery API all show the same picture. Editors draw in
 // the draw.io editor (bundled with the app) or import a .drawio file; Claude writes the
-// XML itself.
+// XML itself. A diagram can have a caption (captions.ts), printed under its picture.
+import { cleanCaption } from './captions';
 
 export interface DiagramValue {
   xml: string;
+  caption?: string;             // left out when empty
   // Set by the server when it saves the value; anything a client sends is replaced.
   id?: string;                  // sha256 of `xml`, hex: names the rendered PNG
   width?: number;               // the rendered picture's size in CSS pixels (the PNG is 2×)
@@ -43,13 +45,15 @@ export function diagramXmlProblem(xml: unknown): string | null {
 }
 
 // A diagram value rebuilt from `value` (a diagram field's value, or a diagram's attributes
-// in rich text): the XML, plus the render's id and size when they're well formed (the
-// server sets them again on every save). An error when it isn't a diagram.
+// in rich text): the XML and its caption, plus the render's id and size when they're well
+// formed (the server sets them again on every save). An error when it isn't a diagram.
 export function cleanDiagramValue(value: unknown): { value: DiagramValue } | { error: string } {
   if (!isDiagramValue(value)) return { error: 'A diagram is { xml: "<mxfile>…</mxfile>" }' };
   const problem = diagramXmlProblem(value.xml);
   if (problem) return { error: problem };
-  const out: DiagramValue = { xml: value.xml };
+  const caption = cleanCaption(value.caption);
+  if ('error' in caption) return caption;
+  const out: DiagramValue = { xml: value.xml, ...(caption.caption && { caption: caption.caption }) };
   const size = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n > 0;
   if (typeof value.id === 'string' && DIAGRAM_ID_PATTERN.test(value.id) && size(value.width) && size(value.height)) {
     Object.assign(out, { id: value.id, width: value.width, height: value.height });

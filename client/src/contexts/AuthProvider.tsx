@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import type { UserPreferences } from '@opencms/shared';
 import { AuthContext, type User } from './AuthContext';
 import { api } from '../utils/api';
+import { runBeforeSignOut } from '../utils/signOut';
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -20,6 +21,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   async function logout() {
+    await runBeforeSignOut();
     await api('/auth/logout', 'POST');
     setUser(null);
   }

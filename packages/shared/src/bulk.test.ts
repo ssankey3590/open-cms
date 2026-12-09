@@ -12,6 +12,8 @@ describe('bulk actions', () => {
 
   it('says what was done in words people use', () => {
     expect(bulkVerb('publish')).toBe('published');
+    expect(bulkVerb('workflow', { to: 'stage:legal', stageName: 'Legal review' })).toBe('moved to Legal review');
+    expect(bulkVerb('workflow', { to: 'approved', stageName: 'Approved' })).toBe('approved');
     expect(bulkVerb('publish', { scheduled: true })).toBe('scheduled to publish');
     expect(bulkVerb('unpublish')).toBe('unpublished');
     expect(bulkVerb('unpublish', { scheduled: true })).toBe('scheduled to unpublish');

@@ -53,7 +53,7 @@ describe('exporting entries to a spreadsheet', () => {
     await ui.api(`/projects/${projectId}/entries`, 'POST', { contentType: other.uid, fields: { [other.titleField]: 'Sheet export other' } });
 
     await ui.clickTab('Entries');
-    await ui.fill(page, 'Search titles', 'Sheet export');
+    await ui.fill(page, 'Search', 'Sheet export');
     await ui.clickLabel(page, 'Select Sheet export other');
     await ui.clickLabel(page, 'Select Sheet export A');
     await ui.expectText('entries are exported to a spreadsheet one content type at a time');
@@ -113,7 +113,7 @@ describe('exporting entries to a spreadsheet', () => {
   });
 
   it('shows as many entries on a page as chosen, and remembers it', async () => {
-    await ui.fill(page, 'Search titles', '');
+    await ui.fill(page, 'Search', '');
     const { total } = await ui.api<{ total: number }>(`/projects/${projectId}/entries?limit=1`);
     const rows = () => page.$$eval('tbody tr', r => r.length);
     await ui.select(page, 'Rows per page', '10');

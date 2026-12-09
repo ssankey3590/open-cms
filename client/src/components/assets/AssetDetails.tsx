@@ -1,17 +1,18 @@
 import { useRef, useState } from 'react';
 import { ASSET_TYPES, acceptedAssetTypes } from '@opencms/shared';
-import type { Asset, AssetDetail } from '../../types/api';
+import type { Asset, AssetDetail, AssetFolderList } from '../../types/api';
 import { api, errorMessage, formatBytes, uploadFile } from '../../utils/api';
 import { useApi } from '../../utils/useApi';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
+import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { Dialog, ErrorText, Loading, Muted } from '../ui';
 
-// One asset: preview, title and alt text, where it's used, replace, download, delete.
+// One asset: preview, title and alt text, its folder, where it's used, replace, download, delete.
 export function AssetDetails({ projectId, assetId, canEdit, canDelete, onChanged, onClose }: {
   projectId: string;
   assetId: string | null;
@@ -47,6 +48,7 @@ function Details({ projectId, a, canEdit, canDelete, onSaved, onDeleted }: {
   const [copied, setCopied] = useState(false);
   const replaceInput = useRef<HTMLInputElement>(null);
   const base = `/projects/${projectId}/assets/${a.id}`;
+  const folders = useApi<AssetFolderList>(`/projects/${projectId}/asset-folders`);
 
   async function run(fn: () => Promise<unknown>, after: () => void) {
     setBusy(true);
@@ -77,6 +79,14 @@ function Details({ projectId, a, canEdit, canDelete, onSaved, onDeleted }: {
       {a.kind === 'image' && (
         <TextField label="Alt text (describes the image for people who can't see it)" value={alt} disabled={!canEdit} onChange={e => setAlt(e.target.value)}
           slotProps={{ htmlInput: { maxLength: 500 } }} />
+      )}
+      {folders.data && (
+        <TextField select label="Folder" value={a.folderId ?? ''} disabled={!canEdit || busy}
+          onChange={e => void run(() => api(`/projects/${projectId}/assets/move`, 'POST', { assetIds: [a.id], folderId: e.target.value || null }), onSaved)}
+          slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+          <MenuItem value="">No folder</MenuItem>
+          {folders.data.items.map(f => <MenuItem key={f.id} value={f.id}>{f.name}</MenuItem>)}
+        </TextField>
       )}
       <ErrorText>{error}</ErrorText>
 

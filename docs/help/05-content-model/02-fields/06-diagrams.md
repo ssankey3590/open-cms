@@ -28,6 +28,8 @@ title field next to it, for example), or draw them in a **rich text** field, bet
   or a PDF of the diagram, open it with **Edit diagram** and use draw.io's own **File → Export
   as**.
 - **Remove diagram** empties the field.
+- **Caption**, under the picture: a line of text printed under the diagram in documents and sent
+  with it to websites. It stays when you edit the diagram or import another file.
 
 The entry saves the diagram with your other changes, and OpenCMS draws its picture right away:
 that picture is what the form, the document preview, exports and websites show. If draw.io can't
@@ -45,8 +47,9 @@ toolbar adds one where the cursor is:
   text when you first save it.
 - **Import a .drawio file…** adds a diagram from a file.
 
-Under each diagram in the text are its own buttons: **Edit diagram**, **Replace with .drawio
-file**, **Export .drawio file** (also in read-only forms) and **Remove diagram**. You can also
+Under each diagram in the text are its own **Caption** box and buttons: **Edit diagram**,
+**Replace with .drawio file**, **Export .drawio file** (also in read-only forms) and **Remove
+diagram**. You can also
 select a diagram by clicking it and drag it elsewhere in the text, or delete it with the Delete
 key. A rich text field holds at most 20 diagrams.
 

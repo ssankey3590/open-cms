@@ -72,7 +72,7 @@ Feature: Bulk actions
     Then the bulk results are:
       | entry | done | reason                                  |
       | Alpha | yes  |                                         |
-      | Gamma | no   | An entry can't move from draft to draft |
+      | Gamma | no   | An entry can't move from Draft to Draft |
     And the entry "Alpha" has the stage "draft"
 
   Scenario: Unpublishing skips entries that aren't live there

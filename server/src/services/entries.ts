@@ -8,6 +8,7 @@ import {
   canPublishEntry,
   canUnpublishEntry,
   collectAssets,
+  stageLabel,
   collectDiagrams,
   collectReferences,
   entryErrors,
@@ -18,7 +19,7 @@ import { collections } from '../db/mongo';
 import { forProject, type ProjectRepos } from '../db/projectScope';
 import type { ContentTypeDoc, EntryDoc, EntryVersionDoc } from '../db/schema';
 import { HttpError, badRequest, notFound } from '../http/errors';
-import { entryPermissions, type ProjectAccess } from './access';
+import { entryPermissions, stageRole, type ProjectAccess } from './access';
 import { loadGlobalFieldMap } from './schemas';
 import { assetDto, assetsByIds } from './assets';
 import { diagramImages } from './diagrams';
@@ -173,7 +174,8 @@ export function entryActions(entry: EntryDoc, access: ProjectAccess, userId: Obj
   return {
     canEdit: canEditEntry(perms, isOwn),
     canDelete: canDeleteEntry(perms, isOwn),
-    transitions: allowedTransitions(entry.workflowStage, perms, isOwn).map(t => ({ to: t.to, label: t.label })),
+    transitions: allowedTransitions(entry.workflowStage, perms, isOwn, { stages: access.stages, role: stageRole(access, entry.contentTypeUid) })
+      .map(t => ({ to: t.to, label: t.label, requiresValid: t.requiresValid })),
     canExport: perms.has('exports.create'),
     canPublish: canPublishEntry(perms, isOwn),
     canUnpublish: canUnpublishEntry(perms, isOwn),
@@ -202,6 +204,7 @@ export async function entryDto(entry: EntryDoc, ctx: ContentTypeContext, access:
     ...projectLocales(project ?? {}),   // locales and defaultLocale
     version: entry.version,
     workflowStage: entry.workflowStage,
+    stageName: stageLabel(entry.workflowStage, access.stages),
     contentTypeVersion: entry.contentTypeVersion,
     hiddenFields: hiddenFieldUids(entry, ctx),
     // Titles of the entries its reference fields link to, and the assets it uses, by id.

@@ -8,6 +8,7 @@ import Link from '@mui/material/Link';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemText from '@mui/material/ListItemText';
+import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
@@ -19,7 +20,7 @@ import { fromLocalInput, localTimeZone, toLocalInput } from '../../utils/schedul
 import { useApi } from '../../utils/useApi';
 
 // What the selection toolbars offer; each is one of the API's bulk actions.
-export type BulkChoice = 'publish' | 'unpublish' | 'submit' | 'approve' | 'return_to_draft' | 'trash' | 'restore' | 'delete_forever';
+export type BulkChoice = 'publish' | 'unpublish' | 'submit' | 'approve' | 'return_to_draft' | 'move' | 'trash' | 'restore' | 'delete_forever';
 
 const CHOICES: Record<BulkChoice, { action: BulkAction; to?: WorkflowStage; title: string; button: string; note: string; danger?: boolean }> = {
   publish: { action: 'publish', title: 'Publish', button: 'Publish', note: 'Each entry is published as it’s saved, if it’s complete.' },
@@ -27,6 +28,8 @@ const CHOICES: Record<BulkChoice, { action: BulkAction; to?: WorkflowStage; titl
   submit: { action: 'workflow', to: 'in_review', title: 'Submit for review', button: 'Submit', note: 'Each entry needs its required fields filled in.' },
   approve: { action: 'workflow', to: 'approved', title: 'Approve', button: 'Approve', note: 'Entries in review are approved; others are skipped.' },
   return_to_draft: { action: 'workflow', to: 'draft', title: 'Return to draft', button: 'Return to draft', note: 'Entries in review or approved go back to draft.' },
+  // The stage is picked in the dialog.
+  move: { action: 'workflow', title: 'Move to a stage', button: 'Move', note: 'Each entry moves if the stage is its next one (or draft) and you may move it there.' },
   trash: { action: 'trash', title: 'Move to the Trash', button: 'Move to the Trash', note: 'They leave every environment at once and can be restored from the Trash for 30 days.', danger: true },
   restore: { action: 'restore', title: 'Restore', button: 'Restore', note: 'They come back as drafts with their history, not published again.' },
   delete_forever: { action: 'delete_forever', title: 'Delete forever', button: 'Delete forever', note: 'They’re deleted for good, with their history. This can’t be undone.', danger: true },
@@ -41,9 +44,10 @@ function nextHour(): Date {
 
 // Asks to confirm one thing done to the selected entries (and where and when, for publishing),
 // then shows what happened: "12 published, 2 skipped", with each skipped entry's reason.
-export function BulkActionDialog({ projectId, choice, entryIds, onClose, onDone }: {
+export function BulkActionDialog({ projectId, choice, stages = [], entryIds, onClose, onDone }: {
   projectId: string;
   choice: BulkChoice;
+  stages?: { stage: WorkflowStage; name: string }[];   // move: every stage, in order
   entryIds: string[];
   onClose: () => void;
   onDone: () => void;      // something was done: reload the list
@@ -57,6 +61,9 @@ export function BulkActionDialog({ projectId, choice, entryIds, onClose, onDone 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [results, setResults] = useState<BulkResult[] | null>(null);
+  const [moveTo, setMoveTo] = useState<WorkflowStage | ''>('');
+  const to = spec.to ?? (moveTo || undefined);
+  const stageName = stages.find(s => s.stage === to)?.name;
 
   const later = when === 'later' ? fromLocalInput(laterValue) : null;
   const timeProblem = when === 'later' ? (later ? scheduleTimeProblem(later) : 'Pick a date and time') : null;
@@ -69,7 +76,7 @@ export function BulkActionDialog({ projectId, choice, entryIds, onClose, onDone 
       const res = await api<{ results: BulkResult[] }>(`/projects/${projectId}/entries/bulk`, 'POST', {
         action: spec.action,
         entryIds,
-        ...(spec.to && { to: spec.to }),
+        ...(to && { to }),
         ...(publishing && { environments: selected }),
         ...(later && { at: later.toISOString() }),
       });
@@ -83,7 +90,7 @@ export function BulkActionDialog({ projectId, choice, entryIds, onClose, onDone 
   }
 
   if (results) {
-    const verb = bulkVerb(spec.action, { to: spec.to, scheduled: !!later });
+    const verb = bulkVerb(spec.action, { to, scheduled: !!later, stageName });
     const skipped = results.filter(r => !r.ok);
     // Entries that can still be opened: not deleted, not (just) in the Trash.
     const opens = (r: BulkResult) => r.title !== '' && spec.action !== 'delete_forever' && (spec.action === 'trash' ? !r.ok : spec.action !== 'restore' || r.ok);
@@ -108,7 +115,7 @@ export function BulkActionDialog({ projectId, choice, entryIds, onClose, onDone 
     );
   }
 
-  const ready = !busy && (!publishing || (selected.length > 0 && !timeProblem));
+  const ready = !busy && (!publishing || (selected.length > 0 && !timeProblem)) && (spec.action !== 'workflow' || !!to);
   return (
     <Dialog
       open
@@ -124,6 +131,11 @@ export function BulkActionDialog({ projectId, choice, entryIds, onClose, onDone 
       )}
     >
       <Muted>{spec.note} Entries you can’t do this to are skipped, and the results say why.</Muted>
+      {choice === 'move' && (
+        <TextField select label="Stage" size="small" value={moveTo} onChange={e => setMoveTo(e.target.value as WorkflowStage)} sx={{ mt: 1.5, minWidth: 220 }}>
+          {stages.map(s => <MenuItem key={s.stage} value={s.stage}>{s.name}</MenuItem>)}
+        </TextField>
+      )}
       {publishing && (
         <>
           <ToggleButtonGroup size="small" exclusive value={when} aria-label="When" onChange={(_, v: 'now' | 'later' | null) => v && setWhen(v)} sx={{ mt: 1.5 }}>

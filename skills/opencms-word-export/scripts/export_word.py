@@ -29,7 +29,7 @@ def main() -> int:
     ap.add_argument("project", help="project id, slug or name")
     ap.add_argument("--entry", action="append", default=[], help="an entry id (repeatable)")
     ap.add_argument("--content-type", help="export every entry of this content type")
-    ap.add_argument("--stage", choices=["draft", "in_review", "approved"], help="only entries at this stage")
+    ap.add_argument("--stage", help="only entries at this stage: draft, in_review, approved, or one of the project's own by name")
     ap.add_argument("--template", help="template name or id (default: the generated one)")
     ap.add_argument("--format", choices=["docx", "pdf", "md"], default="docx")
     ap.add_argument("--locale")
@@ -43,9 +43,10 @@ def main() -> int:
         pid = g.find_project(args.project)["id"]
         ids = list(args.entry)
         if args.content_type:
+            stage = g.stage_key(pid, args.stage) if args.stage else None
             offset = 0
             while True:
-                page = g.get(f"/projects/{pid}/entries", contentType=args.content_type, stage=args.stage, limit=100, offset=offset)
+                page = g.get(f"/projects/{pid}/entries", contentType=args.content_type, stage=stage, limit=100, offset=offset)
                 ids += [e["id"] for e in page["items"]]
                 offset += len(page["items"])
                 if offset >= page["total"] or not page["items"]:

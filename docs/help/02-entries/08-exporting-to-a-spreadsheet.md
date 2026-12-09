@@ -23,7 +23,7 @@ Filter the list by **Content type** first to pick them easily.
 
 To export every entry the list shows, on all its pages, select **Export all…** above the list
 instead of ticking entries. It exports the entries that match the list's filters (**Stage**,
-**Search titles**, **Only mine**), so filter the list first to export only some of them. If the
+**Search**, **Only mine**), so filter the list first to export only some of them. If the
 list shows every content type, the dialog asks which one to export.
 
 ## How many entries a page shows

@@ -1,6 +1,8 @@
 import { ObjectId, type Db } from 'mongodb';
 import { BUILT_IN_SECTIONS, DEFAULT_ENVIRONMENTS, DEFAULT_LOCALE } from '@opencms/shared';
 import { collections } from './mongo';
+import { forProject } from './projectScope';
+import { rebuildProjectSearch } from '../services/search';
 
 // Mongo has no schema migrations, but indexes (and later collection validators)
 // still need to be versioned. Append new migrations; never edit an applied one.
@@ -216,6 +218,43 @@ const MIGRATIONS: Migration[] = [
       await c.notifications.createIndex({ userId: 1, createdAt: -1 });
       await c.notifications.createIndex({ userId: 1, readAt: 1 });
       await c.notifications.createIndex({ createdAt: 1 });
+    },
+  },
+  {
+    id: '019-entry-search',
+    async up(db) {
+      // Full-text search (services/search.ts): the texts of existing entries' text fields,
+      // which saves store from now on.
+      for (const { _id } of await collections(db).projects.find({}, { projection: { _id: 1 } }).toArray()) {
+        await rebuildProjectSearch(forProject(_id));
+      }
+    },
+  },
+  {
+    id: '020-asset-folders',
+    async up(db) {
+      const c = collections(db);
+      // Folder names are unique per project whatever their case (routes/assetFolders.ts),
+      // and the Assets tab lists one folder's files, newest first.
+      await c.assetFolders.createIndex({ projectId: 1, nameKey: 1 }, { unique: true });
+      await c.assets.createIndex({ projectId: 1, folderId: 1, createdAt: -1 });
+    },
+  },
+  {
+    id: '021-entry-comments',
+    async up(db) {
+      const c = collections(db);
+      // An entry's comments in order (services/comments.ts), and deleting them with it.
+      await c.entryComments.createIndex({ projectId: 1, entryId: 1, createdAt: 1 });
+    },
+  },
+  {
+    id: '022-entry-presence',
+    async up(db) {
+      const c = collections(db);
+      // One record per open editor tab (services/presence.ts), gone once it's no longer heard from.
+      await c.entryPresence.createIndex({ projectId: 1, entryId: 1, userId: 1, tab: 1 }, { unique: true });
+      await c.entryPresence.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
     },
   },
 ];

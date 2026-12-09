@@ -112,11 +112,11 @@ export async function diagramImages(repos: ProjectRepos, ids: string[]) {
 
 // ── Delivery ─────────────────────────────────────────────────────────────────
 
-// Diagram values as websites get them: { xml, image: { url, width, height } | null }, also
-// the attributes of diagrams in rich text. Changes the values in place, like expandAssets.
+// Diagram values as websites get them: { xml, caption, image: { url, width, height } | null },
+// also the attributes of diagrams in rich text. Changes the values in place, like expandAssets.
 export function expandDiagrams(projectId: ObjectId, schema: FieldDef[], fieldsList: Record<string, unknown>[]) {
   const delivered = (v: DiagramValue) =>
-    ({ xml: v.xml, image: v.id && v.width && v.height ? { url: publicDiagramUrl(projectId, v.id), width: v.width, height: v.height } : null });
+    ({ xml: v.xml, caption: v.caption ?? '', image: v.id && v.width && v.height ? { url: publicDiagramUrl(projectId, v.id), width: v.width, height: v.height } : null });
   const inRichText = (node: unknown) => {
     if (!node || typeof node !== 'object') return;
     const n = node as { type?: string; attrs?: unknown; content?: unknown };

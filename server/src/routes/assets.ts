@@ -6,8 +6,9 @@ import { collections, withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import type { AssetDoc } from '../db/schema';
 import { HttpError, badRequest, forbidden, notFound } from '../http/errors';
-import { parseBody, parseId } from '../http/validate';
+import { fileBody, objectIdString, parseBody, parseId } from '../http/validate';
 import { requireAnyPermission, requirePermission } from '../middleware/access';
+import { claimFolder } from '../services/assetFolders';
 import { assetDto, assetFile, deleteAssetFiles, fileHeaders, inspectUpload, originalKey, validSignature } from '../services/assets';
 import { recordAudit, target } from '../services/audit';
 import { notTrashed } from '../services/entries';
@@ -24,6 +25,7 @@ const rawBody = express.raw({ type: () => true, limit: ASSET_LIMITS.maxBytes });
 const listQuery = z.object({
   q: z.string().trim().max(100).optional(),
   kind: z.enum(['image', 'document']).optional(),
+  folder: z.union([z.literal('none'), objectIdString]).optional(),   // a folder's id, or none: files in no folder
   limit: z.coerce.number().int().min(1).max(100).default(48),
   offset: z.coerce.number().int().min(0).max(100_000).default(0),
 });
@@ -36,6 +38,7 @@ router.get('/', canRead, async (req: Request, res: Response) => {
   const repos = forProject(req.project!._id);
   const filter = {
     ...(query.kind && { kind: query.kind }),
+    ...(query.folder === 'none' ? { folderId: null } : query.folder ? { folderId: query.folder } : {}),
     ...(query.q && { $or: [{ title: { $regex: escapeRegex(query.q), $options: 'i' } }, { filename: { $regex: escapeRegex(query.q), $options: 'i' } }] }),
   };
   const [items, total] = await Promise.all([
@@ -47,7 +50,7 @@ router.get('/', canRead, async (req: Request, res: Response) => {
 
 // The file named in the upload request, checked: an allowed type that matches the content.
 async function readUpload(req: Request) {
-  if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw badRequest('Send the file as the request body');
+  const data = fileBody(req);
   let decoded: string;
   try {
     decoded = decodeURIComponent(req.get('x-filename') ?? 'file');
@@ -58,27 +61,67 @@ async function readUpload(req: Request) {
   const filename = decoded.replace(/[\u0000-\u001f\\/]+/g, '_').trim().slice(0, 200) || 'file';
   const type = assetTypeFor(req.get('content-type') ?? '', filename);
   if (!type) throw badRequest(`That kind of file can't be uploaded. Allowed: ${Object.values(ASSET_TYPES).map(t => t.ext).join(', ')}`);
-  const dims = await inspectUpload(req.body, type);
-  return { data: req.body as Buffer, filename, type, ...dims };
+  const dims = await inspectUpload(data, type);
+  return { data, filename, type, ...dims };
 }
 
-// POST /assets — upload a file
+const uploadQuery = z.object({ folder: objectIdString.optional() });
+
+// POST /assets?folder= — upload a file, into a folder or none
 router.post('/', canUpload, rawBody, async (req: Request, res: Response) => {
+  const { folder } = parseBody(uploadQuery, req.query);
   const file = await readUpload(req);
   const repos = forProject(req.project!._id);
+  if (folder && !(await repos.assetFolders.findOne({ _id: folder }))) throw badRequest('That folder doesn’t exist in this project');
   const now = new Date();
   const asset: AssetDoc = {
     _id: new ObjectId(), projectId: req.project!._id, filename: file.filename,
     title: file.filename.replace(/\.[^.]+$/, ''), alt: '', contentType: file.type, kind: ASSET_TYPES[file.type]!.kind, size: file.data.length,
     ...(file.width && { width: file.width, height: file.height }),
-    version: 1, variants: [], createdBy: req.user!.id, updatedBy: req.user!.id, createdAt: now, updatedAt: now,
+    version: 1, variants: [], folderId: folder ?? null, createdBy: req.user!.id, updatedBy: req.user!.id, createdAt: now, updatedAt: now,
   };
   await getStore().put(originalKey(asset), file.data, file.type);
   await withTransaction(async session => {
+    if (folder) await claimFolder(repos, folder, session);
     await repos.assets.insertOne(asset, { session });
     await recordAudit({ projectId: req.project!._id, actorId: req.user!.id, action: 'asset.uploaded', target: target('asset', asset._id), details: { filename: asset.filename } }, session);
   });
   res.status(201).json(assetDto(asset));
+});
+
+const moveBody = z.object({
+  assetIds: z.array(objectIdString).min(1).max(100),
+  folderId: objectIdString.nullable(),          // null: out of any folder
+});
+
+// POST /assets/move { assetIds, folderId } — into a folder, or out of their folder
+router.post('/move', canUpload, async (req: Request, res: Response) => {
+  const body = parseBody(moveBody, req.body);
+  const repos = forProject(req.project!._id);
+  const moved = await withTransaction(async session => {
+    const folder = body.folderId ? await claimFolder(repos, body.folderId, session) : null;
+    // In the order given, so the audit log lists them that way.
+    const order = body.assetIds.map(String);
+    const assets = (await repos.assets.find({ _id: { $in: body.assetIds } }, { session }).toArray())
+      .sort((a, b) => order.indexOf(a._id.toHexString()) - order.indexOf(b._id.toHexString()));
+    if (assets.length !== new Set(body.assetIds.map(String)).size) throw notFound('File not found');
+    const fromIds = [...new Set(assets.flatMap(a => (a.folderId ? [a.folderId.toHexString()] : [])))].map(id => new ObjectId(id));
+    const from = new Map((await repos.assetFolders.find({ _id: { $in: fromIds } }, { session }).toArray()).map(f => [f._id.toHexString(), f.name]));
+    // Files already there aren't moved (nor audited).
+    const into = folder?._id.toHexString() ?? null;
+    const changing = assets.filter(a => (a.folderId?.toHexString() ?? null) !== into);
+    if (changing.length) {
+      await repos.assets.updateMany({ _id: { $in: changing.map(a => a._id) } }, { $set: { folderId: folder?._id ?? null, updatedBy: req.user!.id, updatedAt: new Date() } }, { session });
+    }
+    for (const a of changing) {
+      await recordAudit({
+        projectId: req.project!._id, actorId: req.user!.id, action: 'asset.moved', target: target('asset', a._id),
+        details: { filename: a.filename, from: a.folderId ? from.get(a.folderId.toHexString()) ?? null : null, to: folder?.name ?? null },
+      }, session);
+    }
+    return changing.length;
+  });
+  res.json({ moved });
 });
 
 async function loadAsset(req: Request<{ id: string }>) {

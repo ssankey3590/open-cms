@@ -8,6 +8,7 @@ import type { EntryValues } from './entries';
 import { BLOCK_KEY, subfields, type FieldDef } from './fields';
 import { isTableEmpty, isTableValue } from './tables';
 import { isDiagramValue } from './diagrams';
+import { assetIdOf, captionOf } from './captions';
 import { nextHeadingNumber, type Outline } from './headingNumbers';
 import {
   PLACEHOLDER,
@@ -92,7 +93,8 @@ export function formatValue(value: unknown, field: FieldDef | null, refs: Refere
   if (Array.isArray(value)) return value.map(v => formatValue(v, field && { ...field, multiple: false } as FieldDef, refs)).filter(Boolean).join(', ');
   if (isBlank(value)) return '';
   if (field?.type === 'select') return field.options.choices.find(c => c.value === value)?.label ?? String(value);
-  if (field?.type === 'reference' || field?.type === 'asset') return refs[String(value)] ?? '';   // a missing one prints nothing
+  if (field?.type === 'reference') return refs[String(value)] ?? '';   // a missing one prints nothing
+  if (field?.type === 'asset') return refs[assetIdOf(value) ?? ''] ?? '';
   if (isRichTextDoc(value)) return richTextPlain(value);
   // Markdown prints as its text: formatted only where a template prints formatted text.
   if (field && isMarkdownField(field)) return richTextPlain(markdownFieldDoc(field, value));
@@ -235,14 +237,16 @@ function resolveBlocks(blocks: TemplateBlock[], ctx: Context, scopes: Scope[], o
       case 'image': {
         const found = lookup(b.path, ctx, scopes);
         const value = found && !('index' in found) ? found.value : null;
-        // A file field holds an asset id; a diagram field a value naming its render.
-        const id = typeof value === 'string' ? value : isDiagramValue(value) ? value.id ?? '' : '';
+        // A file field holds an asset id; a diagram field a value naming its render. The
+        // picture's own caption comes before the template's.
+        const id = assetIdOf(value) ?? (isDiagramValue(value) ? value.id ?? '' : '');
         const img = ctx.images[id];
         const source = sourceOf(b.path, ctx, scopes)?.path;
         if (img) {
+          const caption = captionOf(value) || (b.caption ? text(b.caption) : '');
           push({
             kind: 'picture', assetId: id, src: img.src, width: img.width, height: img.height, alt: img.alt,
-            widthPercent: b.width ?? 100, ...(b.caption && { caption: text(b.caption) }), ...(source && { source }),
+            widthPercent: b.width ?? 100, ...(caption && { caption }), ...(source && { source }),
           });
         } else if (id && ctx.refs[id]) {
           // A file that isn't an image: its title.

@@ -2,7 +2,7 @@
 // Zod at the route edge, so these types describe what is already in the database.
 import type { ObjectId } from 'mongodb';
 import type {
-  AssetKind, CustomRole, NotificationSettings, NotificationType, DocxTag, FieldDef, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, TeamRole, TemplateBlock,
+  AssetKind, CustomRole, CustomStage, NotificationSettings, NotificationType, DocxTag, FieldDef, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, TeamRole, TemplateBlock,
   TemplateTheme, Translations, UserPreferences, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
@@ -54,6 +54,12 @@ export interface ProjectDoc {
   membershipVersion: number;    // bumped by owner changes so concurrent ones conflict (see members.ts)
   locales?: Locale[];           // see services/locales.ts (projectLocales) for projects without
   defaultLocale?: string;       // fixed once set: entries' `fields` are in this locale
+  // Review stages of its own between In review and Approved, in order (shared/workflow.ts);
+  // absent: none. workflowVersion is bumped on every change of them (stale → 409), and moving
+  // an entry into one writes lastStageMoveAt in its transaction, so the two conflict.
+  workflowStages?: CustomStage[];
+  workflowVersion?: number;
+  lastStageMoveAt?: Date;
   createdBy: ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -144,6 +150,9 @@ export interface EntryDoc {
   // the Trash they move to trashedUniqueKeys, so they're free until it's restored.
   uniqueKeys?: string[];
   trashedUniqueKeys?: string[];
+  // The texts of its text fields and translations, a part per value (shared/search.ts): what
+  // the entries list's search looks in besides the title. Absent when there are none.
+  search?: SearchPart[];
 }
 
 // History. Autosaves by the same person in quick succession are merged into one
@@ -281,6 +290,41 @@ export interface ScheduledActionDoc {
   cancelledBy?: ObjectId;
 }
 
+// Project-scoped. A comment on an entry (docs/design.md §4 "Comments"). A thread's first
+// comment has threadId = its own _id and carries the thread's field and resolved state;
+// replies point at it. Deleted with their entry when it's deleted for good.
+export interface EntryCommentDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  entryId: ObjectId;
+  threadId: ObjectId;
+  field?: string;               // first comment: the top-level field uid it's about
+  body: string;                 // '' once deleted
+  mentions: ObjectId[];         // project members mentioned in body
+  createdBy: ObjectId;
+  createdAt: Date;
+  editedAt?: Date;
+  deletedAt?: Date;             // a first comment deleted while its thread had replies
+  resolvedAt?: Date;            // first comment: the thread is resolved
+  resolvedBy?: ObjectId;
+}
+
+// Project-scoped. One open entry editor (a browser tab) of one person: the editor's
+// heartbeat (PUT …/presence) moves seenAt and expiresAt on; the TTL index drops it
+// once it's no longer heard from, and reads skip ones past expiresAt before that
+// (docs/design.md §4 "Edit presence").
+export interface EntryPresenceDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  entryId: ObjectId;
+  userId: ObjectId;
+  tab: string;
+  state: 'viewing' | 'editing';
+  since: Date;
+  seenAt: Date;
+  expiresAt: Date;
+}
+
 // Project-scoped. Read access to one environment's published content. Only a hash of
 // the token is stored; the token itself is shown once, when created.
 export interface DeliveryTokenDoc {
@@ -343,8 +387,24 @@ export interface AssetDoc {
   height?: number;
   version: number;              // bumped when the file is replaced; part of its URLs
   variants: string[];           // transforms cached for this version
+  folderId?: ObjectId | null;   // its asset folder; none (or null) = "No folder"
   createdBy: ObjectId;
   updatedBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// Project-scoped. A folder in the asset library (one level, shared/assetFolders.ts).
+// nameKey (folderNameKey) is unique per project; version is bumped by every change that
+// depends on the folder existing (uploads into it, moves into it), so deleting it
+// write-conflicts with them instead of leaving files in a deleted folder.
+export interface AssetFolderDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  name: string;
+  nameKey: string;
+  version: number;
+  createdBy: ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -479,6 +539,7 @@ export interface NotificationDoc {
   actorId?: ObjectId;            // who did it (none for a failed scheduled action)
   action?: 'publish' | 'unpublish';   // schedule_failed
   detail?: string;               // schedule_failed: why
+  stage?: string;                // review_requested: the name of the project's own stage it went to
   createdAt: Date;
   readAt?: Date;
 }

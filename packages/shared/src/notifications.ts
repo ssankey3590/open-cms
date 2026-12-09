@@ -10,6 +10,7 @@ export const NOTIFICATION_TYPES = [
   'schedule_failed',    // a scheduled action you set up failed
   'added_to_project',
   'added_to_team',
+  'mentioned',          // someone mentioned you in a comment on an entry
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 export type NotificationSettings = Record<NotificationType, boolean>;
@@ -21,6 +22,7 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   schedule_failed: true,
   added_to_project: true,
   added_to_team: true,
+  mentioned: true,
 };
 
 // Settings' toggles.
@@ -31,10 +33,11 @@ export const NOTIFICATION_LABELS: Record<NotificationType, string> = {
   schedule_failed: 'Scheduled publishing I set up fails',
   added_to_project: 'I’m added to a project',
   added_to_team: 'I’m added to a team',
+  mentioned: 'Someone mentions me in a comment',
 };
 
 // Notifications about entries link to them; the others to the project or team.
-export const ENTRY_NOTIFICATION_TYPES: readonly NotificationType[] = ['review_requested', 'approved', 'returned_to_draft', 'schedule_failed'];
+export const ENTRY_NOTIFICATION_TYPES: readonly NotificationType[] = ['review_requested', 'approved', 'returned_to_draft', 'schedule_failed', 'mentioned'];
 
 // The newest ones the bell lists, and how often the app asks for the unread count.
 export const NOTIFICATIONS_LIST_MAX = 50;
@@ -47,6 +50,7 @@ export interface NotificationTextInput {
   actor: string | null;     // who did it; null when nobody did (or they're gone)
   action?: 'publish' | 'unpublish' | undefined;   // schedule_failed
   detail?: string | undefined;                    // schedule_failed: why
+  stage?: string | undefined;                     // review_requested: a project's own stage it was sent to
 }
 
 export function notificationText(n: NotificationTextInput): string {
@@ -54,6 +58,7 @@ export function notificationText(n: NotificationTextInput): string {
   const one = n.count <= 1;
   switch (n.type) {
     case 'review_requested':
+      if (n.stage) return one ? `${who} sent “${n.title}” to ${n.stage}` : `${who} sent ${n.count} entries to ${n.stage}`;
       return one ? `${who} submitted “${n.title}” for review` : `${who} submitted ${n.count} entries for review`;
     case 'approved':
       return one ? `${who} approved “${n.title}”` : `${who} approved ${n.count} of your entries`;
@@ -65,5 +70,7 @@ export function notificationText(n: NotificationTextInput): string {
       return `${who} added you to the project “${n.title}”`;
     case 'added_to_team':
       return `${who} added you to the team “${n.title}”`;
+    case 'mentioned':
+      return one ? `${who} mentioned you in a comment on “${n.title}”` : `${who} mentioned you in comments on ${n.count} entries`;
   }
 }

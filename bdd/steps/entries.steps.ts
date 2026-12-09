@@ -13,6 +13,7 @@ import {
   renderHtml,
   resolveDocument,
   setValueAt,
+  tableToSpreadsheet,
   targetAt,
   toUid,
   valueAt as entryValueAt,
@@ -29,6 +30,8 @@ import {
 import { collections } from '../../server/src/db/mongo';
 import { readSpreadsheet } from '../../server/src/services/spreadsheets';
 import { Autosaver, type SaveStatus } from '../../client/src/utils/autosaver';
+import { beat } from './presence.steps';
+import { stageKey, stageOrder } from './workflow.steps';
 import { documentViewPage } from '../../client/src/utils/documentView';
 import { stepOfPath, stepPaths, type StepFields } from '../../client/src/utils/entrySteps';
 import { passTime } from '../support/clock';
@@ -66,8 +69,13 @@ When('{string} saves version {int} of the entry {string} with:', async function 
   remember(this, await this.send(actor, 'PUT', entryPath(this, title), { fields: this.json(fields), version }));
 });
 
+// As the entry editor does: loads the entry, then says the person has it open
+// (presence.steps.ts). The Then steps see the entry's response.
 When('{string} opens the entry {string}', async function (this: OpenCMSWorld, actor: string, title: string) {
-  await this.send(actor, 'GET', entryPath(this, title));
+  const res = await this.send(actor, 'GET', entryPath(this, title));
+  if (res.status !== 200) return;
+  await beat(this, actor, title, false);
+  this.response = res;
 });
 
 When('{string} deletes the entry {string}', async function (this: OpenCMSWorld, actor: string, title: string) {
@@ -225,14 +233,7 @@ Given('the {string} content type now requires a text field {string}', async func
 
 // ── Finding entries ─────────────────────────────────────────────────────────────────
 
-const STAGE: Record<string, string> = { draft: 'draft', 'in review': 'in_review', approved: 'approved' };
 const STAGE_NAME: Record<string, string> = { draft: 'Draft', in_review: 'In review', approved: 'Approved' };
-
-function stage(name: string): string {
-  const s = STAGE[name.trim().toLowerCase()];
-  if (!s) throw new Error(`Unknown workflow stage "${name}" (draft, in review or approved)`);
-  return s;
-}
 
 When('{string} lists the entries', async function (this: OpenCMSWorld, actor: string) {
   await this.send(actor, 'GET', this.projectPath('/entries'));
@@ -245,7 +246,7 @@ When('{string} lists the entries with the filters:', async function (this: OpenC
   for (const [key, value] of Object.entries(table.rowsHash())) {
     switch (key.trim().toLowerCase()) {
       case 'content type': query.set('contentType', value.split(',').map(t => toUid(t.trim())).join(',')); break;
-      case 'stage': query.set('stage', stage(value)); break;
+      case 'stage': query.set('stage', await stageKey(this, value)); break;
       case 'only mine': query.set('mine', yes(value) ? 'true' : 'false'); break;
       case 'search': query.set('q', value); break;
       case 'page size': query.set('limit', value); break;
@@ -256,11 +257,15 @@ When('{string} lists the entries with the filters:', async function (this: OpenC
   await this.send(actor, 'GET', `${this.projectPath('/entries')}?${query.toString()}`);
 });
 
-// | title | content type | stage | created by | can edit |   (title and any of the others)
+// | title | content type | stage | created by | can edit | found in | excerpt |   (title and any of the others;
+// "found in" and "excerpt" say where a search found the entry when not in its title)
 Then('the entries listed are:', function (this: OpenCMSWorld, table: DataTable) {
   const res = this.lastResponse();
   assert.equal(res.status, 200, describeResponse(res));
-  type Item = { title: string; contentType: { title: string }; workflowStage: string; createdBy: { name: string }; canEdit: boolean };
+  type Item = {
+    title: string; contentType: { title: string }; workflowStage: string; createdBy: { name: string }; canEdit: boolean;
+    match?: { field: string; text: string };
+  };
   const rows = table.hashes();
   const actual = (res.body.items as Item[]).map((item, i) => {
     const columns: Record<string, string> = {
@@ -269,6 +274,8 @@ Then('the entries listed are:', function (this: OpenCMSWorld, table: DataTable) 
       stage: STAGE_NAME[item.workflowStage] ?? item.workflowStage,
       'created by': item.createdBy.name,
       'can edit': item.canEdit ? 'yes' : 'no',
+      'found in': item.match?.field ?? '',
+      excerpt: item.match?.text ?? '',
     };
     return Object.fromEntries(Object.keys(rows[i] ?? rows[0] ?? { title: '' }).map(k => [k, columns[k]]));
   });
@@ -316,8 +323,8 @@ Given('the project has {int} more {string} entries', async function (this: OpenC
 // Moved there by one of the project's owners. Stages: "draft", "in review", "approved".
 Given('the entry {string} has reached the {string} stage', async function (this: OpenCMSWorld, title: string, to: string) {
   const owner = await this.ownerOf();
-  const target = stage(to);
-  const order = ['draft', 'in_review', 'approved'];
+  const target = await stageKey(this, to);
+  const order = await stageOrder(this);
   const { workflowStage } = await entryNow(this, title);
   for (const next of order.slice(order.indexOf(workflowStage) + 1, order.indexOf(target) + 1)) {
     await this.must(owner, 'POST', entryPath(this, title, '/workflow'), { to: next, version: (await entryNow(this, title)).version });
@@ -327,15 +334,15 @@ Given('the entry {string} has reached the {string} stage', async function (this:
 
 When('{string} moves the entry {string} to {string} with the comment {string}', async function (this: OpenCMSWorld, actor: string, title: string, to: string, comment: string) {
   const { version } = await entryNow(this, title);
-  await this.send(actor, 'POST', entryPath(this, title, '/workflow'), { to: stage(to), version, comment });
+  await this.send(actor, 'POST', entryPath(this, title, '/workflow'), { to: await stageKey(this, to), version, comment });
 });
 
 When('{string} moves version {int} of the entry {string} to {string}', async function (this: OpenCMSWorld, actor: string, version: number, title: string, to: string) {
-  await this.send(actor, 'POST', entryPath(this, title, '/workflow'), { to: stage(to), version });
+  await this.send(actor, 'POST', entryPath(this, title, '/workflow'), { to: await stageKey(this, to), version });
 });
 
 Then('the entry {string} has the stage {string}', async function (this: OpenCMSWorld, title: string, expected: string) {
-  assert.equal((await entryNow(this, title)).workflowStage, stage(expected));
+  assert.equal((await entryNow(this, title)).workflowStage, await stageKey(this, expected));
 });
 
 // "allowed" (it succeeds) or "refused" (403: their role doesn't allow it).
@@ -370,7 +377,7 @@ Then('the audit log records these stage changes of the entry {string}:', async f
   const columns = table.raw()[0] ?? [];
   const actual = records.map(r => {
     const all: Record<string, string> = {
-      from: STAGE_NAME[String(r.details.from)] ?? '', to: STAGE_NAME[String(r.details.to)] ?? '',
+      from: String(r.details.fromName ?? STAGE_NAME[String(r.details.from)] ?? ''), to: String(r.details.toName ?? STAGE_NAME[String(r.details.to)] ?? ''),
       by: r.actor?.name ?? '', comment: String(r.details.comment ?? ''), 'by editing': r.details.byEdit ? 'yes' : 'no',
     };
     return Object.fromEntries(columns.map(c => [c, all[c]]));
@@ -415,6 +422,28 @@ Then('the history of the entry {string} holds {int} version(s)', async function 
 
 When('{string} views version {int} of the entry {string}', async function (this: OpenCMSWorld, actor: string, version: number, title: string) {
   await this.send(actor, 'GET', entryPath(this, title, `/versions/${version}`));
+});
+
+When('{string} compares version {int} of the entry {string} with the current one', async function (this: OpenCMSWorld, actor: string, version: number, title: string) {
+  await this.send(actor, 'GET', entryPath(this, title, `/versions/compare?from=${version}`));
+});
+
+When('{string} compares version {int} of the entry {string} with version {int}', async function (this: OpenCMSWorld, actor: string, from: number, title: string, to: number) {
+  await this.send(actor, 'GET', entryPath(this, title, `/versions/compare?from=${from}&to=${to}`));
+});
+
+// | field | change | before | after |   the changes in the last comparison, in order (field: its label).
+Then('the comparison shows:', function (this: OpenCMSWorld, table: DataTable) {
+  const res = this.lastResponse();
+  assert.equal(res.status, 200, describeResponse(res));
+  type Change = { label: string; kind: string; before: string; after: string };
+  const actual = (res.body.changes as Change[]).map(c => ({ field: c.label, change: c.kind, before: c.before, after: c.after }));
+  assert.deepStrictEqual(actual, table.hashes());
+});
+
+Then('the comparison shows no changes', function (this: OpenCMSWorld) {
+  const res = this.lastResponse();
+  assert.deepStrictEqual(res.body.changes, [], describeResponse(res));
 });
 
 // As the history panel does: the old version's values, saved over the current version.
@@ -555,6 +584,78 @@ Then('the columns offered are:', function (this: OpenCMSWorld, table: DataTable)
   assert.equal(res.status, 200, describeResponse(res));
   const actual = (res.body.columns as { key: string; label: string }[]).map(c => ({ column: c.key, heading: c.label }));
   assert.deepStrictEqual(actual, table.hashes());
+});
+
+// ── Importing entries ───────────────────────────────────────────────────────────────
+
+// First row: the headings. Cells take {entry:Title} and \n for a line break. Written as CSV
+// by the app's own spreadsheet writer, as the export makes it.
+Given('a spreadsheet {string}:', function (this: OpenCMSWorld, name: string, table: DataTable) {
+  const [header = [], ...rows] = table.raw().map(row => row.map(c => this.interpolate(c).replace(/\\n/g, '\n')));
+  this.vars.set(`file:${name}`, Buffer.from(tableToSpreadsheet({ header, rows }, 'csv', 'Sheet')));
+});
+
+interface ImportPreviewRow { row: number; action: string; title: string; problems: { column: string | null; message: string }[] }
+
+async function sendImport(world: OpenCMSWorld, actor: string, name: string, contentType: string, path: string, query: Record<string, string>) {
+  const data = world.vars.get(`file:${name}`);
+  if (!Buffer.isBuffer(data)) throw new Error(`No file called "${name}" in this scenario`);
+  const qs = new URLSearchParams({ contentType: toUid(contentType), ...query });
+  await world.send(actor, 'POST', `${world.projectPath(`/entries/${path}`)}?${qs}`, undefined, {
+    headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(name) },
+    raw: data,
+  });
+  const res = world.lastResponse();
+  // Entries the import made can be named in later steps.
+  for (const r of (res.status === 200 && Array.isArray(res.body?.rows) ? res.body.rows : []) as { id?: string; title?: string }[]) {
+    if (r.id && r.title) world.entries.set(r.title, r.id);
+  }
+}
+
+When('{string} previews importing {string} as {string} entries', async function (this: OpenCMSWorld, actor: string, name: string, contentType: string) {
+  await sendImport(this, actor, name, contentType, 'import/preview', {});
+});
+
+When('{string} previews importing {string} as {string} entries, updating existing ones', async function (this: OpenCMSWorld, actor: string, name: string, contentType: string) {
+  await sendImport(this, actor, name, contentType, 'import/preview', { update: 'true' });
+});
+
+When('{string} imports {string} as {string} entries', async function (this: OpenCMSWorld, actor: string, name: string, contentType: string) {
+  await sendImport(this, actor, name, contentType, 'import', {});
+});
+
+When('{string} imports {string} as {string} entries, updating existing ones', async function (this: OpenCMSWorld, actor: string, name: string, contentType: string) {
+  await sendImport(this, actor, name, contentType, 'import', { update: 'true' });
+});
+
+When('{string} imports {string} as {string} entries, skipping rows with problems', async function (this: OpenCMSWorld, actor: string, name: string, contentType: string) {
+  await sendImport(this, actor, name, contentType, 'import', { skipProblems: 'true' });
+});
+
+// | row | action | title | problems |   problems as "Heading: message", separated by "; "
+Then('the import preview\'s rows are:', function (this: OpenCMSWorld, table: DataTable) {
+  const res = this.lastResponse();
+  assert.equal(res.status, 200, describeResponse(res));
+  const actual = (res.body.rows as ImportPreviewRow[]).map(r => ({
+    row: String(r.row), action: r.action, title: r.title,
+    problems: r.problems.map(p => p.column ? `${p.column}: ${p.message}` : p.message).join('; '),
+  }));
+  assert.deepStrictEqual(actual, table.hashes().map(r => ({ row: r.row!, action: r.action!, title: r.title!, problems: r.problems!.trim() })));
+});
+
+// | heading | reason |   unknown, read_only or duplicate
+Then('the import preview leaves out the columns:', function (this: OpenCMSWorld, table: DataTable) {
+  const res = this.lastResponse();
+  assert.equal(res.status, 200, describeResponse(res));
+  const actual = (res.body.columns as { heading: string; ignored?: string }[]).filter(c => c.ignored).map(c => ({ heading: c.heading, reason: c.ignored! }));
+  assert.deepStrictEqual(actual, table.hashes());
+});
+
+Then('the import made {int} entry/entries and updated {int}', function (this: OpenCMSWorld, created: number, updated: number) {
+  const res = this.lastResponse();
+  assert.equal(res.status, 200, describeResponse(res));
+  assert.equal(res.body.created, created, describeResponse(res));
+  assert.equal(res.body.updated, updated, describeResponse(res));
 });
 
 // ── Autosave (client/src/utils/autosaver.ts, with real timers) ──────────────────────
@@ -932,10 +1033,10 @@ Then('going to {string} jumps to {string}', function (this: OpenCMSWorld, name: 
 interface BulkResult { id: string; title: string; ok: boolean; error?: { code: string; message: string } }
 
 // The entries are named by title, separated by commas: "Alpha, Beta".
-async function bulkAction(world: OpenCMSWorld, actor: string, titles: string, body: { action: BulkAction; environments?: string[]; at?: string; to?: string }) {
+async function bulkAction(world: OpenCMSWorld, actor: string, titles: string, body: { action: BulkAction; environments?: string[]; at?: string; to?: string }, stageName?: string) {
   const entryIds = titles.split(',').map(t => world.entryId(t.trim()));
   await world.send(actor, 'POST', world.projectPath('/entries/bulk'), { ...body, entryIds });
-  world.vars.set('bulk verb', bulkVerb(body.action, { to: body.to as WorkflowStage | undefined, scheduled: !!body.at }));
+  world.vars.set('bulk verb', bulkVerb(body.action, { to: body.to as WorkflowStage | undefined, scheduled: !!body.at, stageName }));
 }
 
 const environmentList = (s: string) => s.split(',').map(e => e.trim());
@@ -959,6 +1060,11 @@ When('{string} selects the entries {string} and submits them for review', async 
 
 When('{string} selects the entries {string} and approves them', async function (this: OpenCMSWorld, actor: string, titles: string) {
   await bulkAction(this, actor, titles, { action: 'workflow', to: 'approved' });
+});
+
+// A stage by name: "Legal review" (or "approved", "in review"…).
+When('{string} selects the entries {string} and moves them to {string}', async function (this: OpenCMSWorld, actor: string, titles: string, stage: string) {
+  await bulkAction(this, actor, titles, { action: 'workflow', to: await stageKey(this, stage) }, stage);
 });
 
 When('{string} selects the entries {string} and returns them to draft', async function (this: OpenCMSWorld, actor: string, titles: string) {

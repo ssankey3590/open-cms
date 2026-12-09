@@ -14,9 +14,11 @@ Configuration, first match wins:
   python3 opencms.py import-table <project> <entry id> budget costs.xlsx --sheet Q4
   python3 opencms.py export-table <project> <entry id> budget --format xlsx --out ./out/
   python3 opencms.py export-entries <project> product --columns title,price,parts.name --out ./out/
+  python3 opencms.py import-entries <project> product products.xlsx --update --preview
   python3 opencms.py import-diagram <project> <entry id> process_flow flow.drawio --out flow.png
   python3 opencms.py export-diagram <project> <entry id> process_flow --out ./out/
   python3 opencms.py import-diagram <project> <entry id> body flow.drawio        # a rich text field: adds it at the end
+  python3 opencms.py set-caption <project> <entry id> hero "The new pier at dawn"
 
 Every command prints JSON. On an error it prints {"error", "status", "details"}
 to stderr and exits 1; details carry validation issues to fix. When OpenCMS asks
@@ -100,16 +102,24 @@ def utc_time(value: str) -> str:
 BULK_LIMIT = 100
 BULK_ACTIONS = {
     "publish": ("publish", None), "unpublish": ("unpublish", None), "submit": ("workflow", "in_review"),
-    "approve": ("workflow", "approved"), "return-to-draft": ("workflow", "draft"), "trash": ("trash", None),
+    "approve": ("workflow", "approved"), "return-to-draft": ("workflow", "draft"), "move": ("workflow", None), "trash": ("trash", None),
     "restore": ("restore", None), "delete-forever": ("delete_forever", None),
 }
 STAGE_VERBS = {"in_review": "submitted for review", "approved": "approved", "draft": "returned to draft"}
+BUILT_IN_STAGES = ("draft", "in_review", "approved")
 
 
-def bulk_verb(action: str, to: str | None = None, scheduled: bool = False) -> str:
+def split_list(value: str | None) -> list[str] | None:
+    """"a, b" → ["a", "b"]; None stays None (not given)."""
+    return None if value is None else [x.strip() for x in value.split(",") if x.strip()]
+
+
+def bulk_verb(action: str, to: str | None = None, scheduled: bool = False, stage_name: str | None = None) -> str:
     if action in ("publish", "unpublish"):
         return f"scheduled to {action}" if scheduled else f"{action}ed"
-    return STAGE_VERBS[to or "draft"] if action == "workflow" else {
+    if action == "workflow":
+        return STAGE_VERBS.get(to or "draft") or f"moved to {stage_name or 'another stage'}"
+    return {
         "trash": "moved to the Trash", "restore": "restored", "delete_forever": "deleted forever"}[action]
 
 
@@ -495,7 +505,7 @@ class OpenCMS:
 
     def notifications(self, unread: bool = False) -> list:
         """Your newest notifications (at most 50), newest first: [{id, type (review_requested, approved, returned_to_draft,
-        schedule_failed, added_to_project, added_to_team), text, title, count (entries, more than 1 for a bulk action), read,
+        schedule_failed, added_to_project, added_to_team, mentioned), text, title, count (entries, more than 1 for a bulk action), read,
         createdAt, actor {id, name} or null, projectId, teamId, entryId (one entry) or null, entryIds}]. unread: only unread
         ones. Ones about projects you can no longer see are left out."""
         return self.get("/notifications", unread="true") if unread else self.get("/notifications")
@@ -972,6 +982,8 @@ class OpenCMS:
     # ── Entries ───────────────────────────────────────────────────────────────
 
     def entries(self, pid: str, content_type: str | None = None, q: str | None = None, limit: int = 100, offset: int = 0) -> dict:
+        """{items, total}: q finds words in titles and text fields; an entry found in a field has
+        match = {field, text} (the field's name and the words around them)."""
         return self.get(f"/projects/{pid}/entries", contentType=content_type, q=q, limit=limit, offset=offset)
 
     def entry(self, pid: str, eid: str) -> dict:
@@ -1026,6 +1038,52 @@ class OpenCMS:
         """One saved version of an entry, with its field values."""
         return self.get(f"/projects/{pid}/entries/{eid}/versions/{version}")
 
+    def compare_versions(self, pid: str, eid: str, version: int, to: int | None = None) -> dict:
+        """What changed from one saved version to another (to), or to the entry as it is now (no to):
+        {from, to (current: true for now), changes: [{path, label, kind: changed | added | removed, before, after,
+        note?}]}. Values are text: linked entries by title, files by name, list items numbered from 1."""
+        return self.request("GET", f"/projects/{pid}/entries/{eid}/versions/compare",
+                            query={"from": version, **({"to": to} if to is not None else {})})
+
+    # ── Comments on entries ──────────────────────────────────────────────────
+
+    def comments(self, pid: str, eid: str, open_only: bool = False) -> dict:
+        """An entry's comment threads, oldest first: {threads: [{id, field (top-level field uid) or null, fieldName, resolved,
+        resolvedBy, comments: [{id, body, author {id, name}, createdAt, editedAt, deleted, mentions [{id, name}], mine}]}],
+        open, total}. open_only: only threads that aren't resolved."""
+        return self.request("GET", f"/projects/{pid}/entries/{eid}/comments", query={"open": "true"} if open_only else None)
+
+    def mentionable(self, pid: str, eid: str) -> list:
+        """The people a comment can mention: [{id, name, email}]. Write "@" and their name (or email) in the text."""
+        return self.get(f"/projects/{pid}/entries/{eid}/comments/people")
+
+    def comment(self, pid: str, eid: str, text: str, field: str | None = None, reply_to: str | None = None) -> dict:
+        """Starts a thread (on one top-level field: its uid) or replies in the thread of reply_to (any comment id in it).
+        "@Name" or "@email" of a project member mentions them: they get a notification. Returns the thread."""
+        body: dict = {"body": text}
+        if field: body["field"] = field
+        if reply_to: body["replyTo"] = reply_to
+        return self.post(f"/projects/{pid}/entries/{eid}/comments", body)
+
+    def edit_comment(self, pid: str, eid: str, comment_id: str, text: str) -> dict:
+        """Changes one of your own comments (people newly mentioned are told). Returns the thread."""
+        return self.patch(f"/projects/{pid}/entries/{eid}/comments/{comment_id}", {"body": text})
+
+    def delete_comment(self, pid: str, eid: str, comment_id: str) -> dict:
+        """Deletes one of your own comments (a thread's first comment shows as deleted while it has replies)."""
+        self.delete(f"/projects/{pid}/entries/{eid}/comments/{comment_id}")
+        return {"deleted": True}
+
+    def resolve_comment(self, pid: str, eid: str, comment_id: str, reopen: bool = False) -> dict:
+        """Resolves (or reopens) the thread of a comment. Returns the thread."""
+        return self.post(f"/projects/{pid}/entries/{eid}/comments/{comment_id}/{'reopen' if reopen else 'resolve'}", {})
+
+    def presence(self, pid: str, eid: str) -> dict:
+        """Who has the entry open in the app right now: {people: [{id, name, state ("viewing" or "editing": changed it in
+        the last minute), since, seenAt, you}], editing (people other than you editing)}. Check it before changing an entry:
+        saving while someone is editing makes their next save a conflict, and they lose what they typed since."""
+        return self.get(f"/projects/{pid}/entries/{eid}/presence")
+
     def restore_entry(self, pid: str, eid: str, version: int) -> dict:
         """Restores an earlier version: its field values are saved as a new version (as the history panel does), so
         nothing is lost. An approved entry goes back to draft."""
@@ -1059,9 +1117,75 @@ class OpenCMS:
         return self.put(f"/projects/{pid}/entries/{eid}/translations/{locale}", {"fields": fields, "version": cur["version"]})
 
     def move_entry(self, pid: str, eid: str, to: str, comment: str | None = None) -> dict:
-        """Workflow: to = in_review | approved | draft."""
+        """Workflow: to = in_review (submit), approved, draft, or one of the project's own stages (by name or key, see
+        workflow_stages). The entry's actions.transitions say where it can go next."""
         cur = self.entry(pid, eid)
-        return self.post(f"/projects/{pid}/entries/{eid}/workflow", {"to": to, "version": cur["version"], **({"comment": comment} if comment else {})})
+        return self.post(f"/projects/{pid}/entries/{eid}/workflow", {"to": self.stage_key(pid, to), "version": cur["version"], **({"comment": comment} if comment else {})})
+
+    # ── Workflow stages ───────────────────────────────────────────────────────
+
+    def workflow_stages(self, pid: str) -> dict:
+        """The project's workflow: {workflow: [{stage, name, entries}] (every stage in order: Draft, In review, its own, Approved),
+        stages: [{key, name, enter, leave, enterNames, leaveNames, entries}] (its own: enter = the roles that may move entries
+        into it, leave = those that may move them out, on or back to draft; owners always may), version, canManage}."""
+        return self.get(f"/projects/{pid}/workflow")
+
+    def stage_key(self, pid: str, ref: str) -> str:
+        """A stage's key from its key or its name (whatever its case): draft, in_review, approved or stage:…"""
+        if ref in BUILT_IN_STAGES or ref.startswith("stage:"):
+            return ref
+        for s in self.workflow_stages(pid)["workflow"]:
+            if s["name"].casefold() == ref.strip().casefold():
+                return s["stage"]
+        raise OpenCMSError(404, f'No workflow stage "{ref}" in this project')
+
+    def _role_keys(self, pid: str, refs: list[str] | None, roles: dict) -> list[str]:
+        return [self.find_role(pid, r, roles)["role"] for r in (refs or [])]
+
+    def _save_stages(self, pid: str, page: dict, stages: list[dict]) -> dict:
+        body = [{**({"key": s["key"]} if s.get("key") else {}), "name": s["name"], "enter": s["enter"], "leave": s["leave"]} for s in stages]
+        return self.put(f"/projects/{pid}/workflow", {"stages": body, "version": page["version"]})
+
+    def _find_stage(self, page: dict, ref: str) -> int:
+        for i, s in enumerate(page["stages"]):
+            if ref == s["key"] or ref.strip().casefold() == s["name"].casefold():
+                return i
+        raise OpenCMSError(404, f'No stage "{ref}" of the project\'s own: {", ".join(s["name"] for s in page["stages"]) or "it has none"}')
+
+    def add_stage(self, pid: str, name: str, moved_in_by: list[str] | None = None, moved_out_by: list[str] | None = None,
+                  before: str | None = None) -> dict:
+        """Adds a review stage between In review and Approved (owners): last, or before another of the project's own stages.
+        moved_in_by / moved_out_by: roles (keys or names) that may move entries into / out of it; owners always may. Returns
+        the workflow."""
+        page, roles = self.workflow_stages(pid), self.roles(pid)
+        stages = list(page["stages"])
+        new = {"name": name, "enter": self._role_keys(pid, moved_in_by, roles), "leave": self._role_keys(pid, moved_out_by, roles)}
+        stages.insert(self._find_stage(page, before) if before else len(stages), new)
+        return self._save_stages(pid, page, stages)
+
+    def change_stage(self, pid: str, stage: str, name: str | None = None, moved_in_by: list[str] | None = None,
+                     moved_out_by: list[str] | None = None, before: str | None = None, last: bool = False) -> dict:
+        """Renames one of the project's own stages, changes who may move entries into or out of it (the whole list of roles), or
+        moves it before another stage (or last). Entries in it stay in it. Returns the workflow."""
+        page, roles = self.workflow_stages(pid), self.roles(pid)
+        stages = list(page["stages"])
+        i = self._find_stage(page, stage)
+        s = {**stages[i]}
+        if name is not None: s["name"] = name
+        if moved_in_by is not None: s["enter"] = self._role_keys(pid, moved_in_by, roles)
+        if moved_out_by is not None: s["leave"] = self._role_keys(pid, moved_out_by, roles)
+        stages[i] = s
+        if before or last:
+            stages.pop(i)
+            stages.insert(len(stages) if last else self._find_stage({"stages": stages}, before), s)
+        return self._save_stages(pid, page, stages)
+
+    def remove_stage(self, pid: str, stage: str) -> dict:
+        """Removes one of the project's own stages. Refused (409 stage_in_use) while entries are in it: move them first.
+        Returns the workflow."""
+        page = self.workflow_stages(pid)
+        i = self._find_stage(page, stage)
+        return self._save_stages(pid, page, [s for j, s in enumerate(page["stages"]) if j != i])
 
     def publish(self, pid: str, eid: str, environments: list[str]) -> dict:
         cur = self.entry(pid, eid)
@@ -1089,9 +1213,10 @@ class OpenCMS:
         return self.delete(f"/projects/{pid}/scheduled/{scheduled_id}")
 
     def bulk(self, pid: str, action: str, ids: list[str] | None = None, content_type: str | None = None, stage: str | None = None,
-             mine: bool = False, environments: list[str] | None = None, at: str | None = None) -> dict:
+             mine: bool = False, environments: list[str] | None = None, at: str | None = None, to: str | None = None) -> dict:
         """Does one thing to many entries at once (at most 100), as the app's selection toolbar does: action publish,
-        unpublish (environments, default production; at: later, as for schedule), submit, approve, return-to-draft, trash,
+        unpublish (environments, default production; at: later, as for schedule), submit, approve, return-to-draft, move (to: a
+        stage by name or key, e.g. one of the project's own; each entry moves if it's that entry's next stage), trash,
         or, for entries in the Trash, restore and delete-forever (can't be undone: ask the user first). Pick the entries by
         id, or with filters: content_type, plus stage and mine (entries you created; in the Trash, ones you deleted). Each
         entry is checked like doing it alone, so the ones that can't be done are skipped with the reason:
@@ -1099,7 +1224,13 @@ class OpenCMS:
         name = action.replace("_", "-")
         if name not in BULK_ACTIONS:
             raise OpenCMSError(400, f"Unknown bulk action {action!r}: one of {', '.join(BULK_ACTIONS)}")
-        api_action, to = BULK_ACTIONS[name]
+        api_action, fixed_to = BULK_ACTIONS[name]
+        if name == "move" and not to:
+            raise OpenCMSError(400, "Say which stage to move the entries to (to)")
+        to = fixed_to or (self.stage_key(pid, to) if name == "move" else None)
+        stage_name = next((s["name"] for s in self.workflow_stages(pid)["workflow"] if s["stage"] == to), None) if to and to.startswith("stage:") else None
+        if stage:
+            stage = self.stage_key(pid, stage)
         if ids and (content_type or stage or mine):
             raise OpenCMSError(400, "Pick the entries either by id or with filters (content type, stage, mine), not both")
         if not ids:
@@ -1116,7 +1247,7 @@ class OpenCMS:
         if at:
             body["at"] = utc_time(at)
         results = self.post(f"/projects/{pid}/entries/bulk", body)["results"]
-        return {"summary": bulk_summary(results, bulk_verb(api_action, to, bool(at))), "results": results}
+        return {"summary": bulk_summary(results, bulk_verb(api_action, to, bool(at), stage_name)), "results": results}
 
     def _bulk_pick(self, pid: str, in_trash: bool, content_type: str, stage: str | None, mine: bool) -> list[str]:
         if in_trash:
@@ -1134,13 +1265,52 @@ class OpenCMS:
 
     # ── Assets ────────────────────────────────────────────────────────────────
 
-    def upload_asset(self, pid: str, file: str | Path) -> dict:
-        return self.upload(f"/projects/{pid}/assets", file)
+    def upload_asset(self, pid: str, file: str | Path, folder: str | None = None) -> dict:
+        """Uploads a file to the asset library, into a folder (id or name) or none."""
+        return self.upload(f"/projects/{pid}/assets", file, query={"folder": self.find_folder(pid, folder) if folder else None})
 
-    def assets(self, pid: str, q: str | None = None, kind: str | None = None, limit: int = 48, offset: int = 0) -> dict:
-        """{items: [{id, filename, title, alt, contentType, kind, size, width?, height?, version, publicUrl, ...}], total}, newest
-        first; q searches titles and file names, kind is image or document."""
-        return self.get(f"/projects/{pid}/assets", q=q, kind=kind, limit=limit, offset=offset)
+    def assets(self, pid: str, q: str | None = None, kind: str | None = None, limit: int = 48, offset: int = 0,
+               folder: str | None = None) -> dict:
+        """{items: [{id, filename, title, alt, contentType, kind, size, width?, height?, version, folderId, publicUrl, ...}], total},
+        newest first; q searches titles and file names, kind is image or document, folder a folder (id or name) or "none"
+        (files in no folder)."""
+        f = None if not folder else "none" if folder == "none" else self.find_folder(pid, folder)
+        return self.get(f"/projects/{pid}/assets", q=q, kind=kind, limit=limit, offset=offset, folder=f)
+
+    # ── Asset folders (one level; names unique whatever their case) ───────────
+
+    def folders(self, pid: str) -> dict:
+        """{items: [{id, name, assets (how many files it holds)}], total, unfiled (files in no folder)}, by name."""
+        return self.get(f"/projects/{pid}/asset-folders")
+
+    def find_folder(self, pid: str, ref: str) -> str:
+        """A folder id by id, or by its name (whatever its case)."""
+        if re.fullmatch(r"[0-9a-f]{24}", ref):
+            return ref
+        found = [f for f in self.folders(pid)["items"] if f["name"].casefold() == ref.strip().casefold()]
+        if not found:
+            raise OpenCMSError(404, f'No folder "{ref}" in this project')
+        return found[0]["id"]
+
+    def create_folder(self, pid: str, name: str) -> dict:
+        """A new, empty folder (assets.upload). 409 folder_exists when the name is taken."""
+        return self.post(f"/projects/{pid}/asset-folders", {"name": name})
+
+    def rename_folder(self, pid: str, ref: str, name: str) -> dict:
+        """Renames a folder; its files stay in it."""
+        return self.patch(f"/projects/{pid}/asset-folders/{self.find_folder(pid, ref)}", {"name": name})
+
+    def delete_folder(self, pid: str, ref: str) -> dict:
+        """Deletes an empty folder (409 folder_not_empty while it holds files: move them first)."""
+        fid = self.find_folder(pid, ref)
+        self.delete(f"/projects/{pid}/asset-folders/{fid}")
+        return {"deleted": fid}
+
+    def move_assets(self, pid: str, refs: list[str], folder: str | None) -> dict:
+        """Moves files (ids, titles or file names; at most 100) into a folder (id or name), or out of any folder when folder
+        is None. Returns {moved}: files already there don't count."""
+        ids = [self.find_asset(pid, r) for r in refs]
+        return self.post(f"/projects/{pid}/assets/move", {"assetIds": ids, "folderId": self.find_folder(pid, folder) if folder else None})
 
     def find_asset(self, pid: str, ref: str) -> str:
         """An asset id by id, or by its exact title or file name."""
@@ -1397,8 +1567,8 @@ class OpenCMS:
                        stage: str | None = None, mine: bool = False, search: str | None = None) -> dict:
         """Saves entries of one content type as an .xlsx or .csv file, a row per entry (newest change first), written
         by the server exactly as the entries list's "Export…" / "Export all…" make it. entry_ids: these entries (default:
-        all of the content type, up to 1000, or only those matching stage (draft, in_review, approved), mine (created by
-        you) and search (in titles), the entries list's filters); columns: keys or labels from entry_columns (default:
+        all of the content type, up to 1000, or only those matching stage (draft, in_review, approved, or one of the project's own by name), mine (created by
+        you) and search (in titles and text fields), the entries list's filters); columns: keys or labels from entry_columns (default:
         every field's); locale: the language to export (default: the project's default). out: a file or a folder
         (default: "<content type>.<fmt>" in the current folder). Returns {path, filename, size, entries, columns}."""
         if fmt not in ("xlsx", "csv"):
@@ -1410,7 +1580,7 @@ class OpenCMS:
         keys = [by_label.get(c, c) for c in columns] if columns else None
         body = {"contentType": content_type, "format": fmt, **({"entryIds": entry_ids} if entry_ids else {}),
                 **({"columns": keys} if keys else {}), **({"locale": locale} if locale else {}),
-                **({"stage": stage} if stage else {}), **({"mine": True} if mine else {}), **({"q": search} if search else {})}
+                **({"stage": self.stage_key(pid, stage)} if stage else {}), **({"mine": True} if mine else {}), **({"q": search} if search else {})}
         headers: dict = {}
         data = self.request("POST", f"/projects/{pid}/entries/spreadsheet", body, raw=True, response_headers=headers)
         filename = safe_filename(info["contentType"]["title"], fmt, "entries")
@@ -1422,6 +1592,18 @@ class OpenCMS:
         chosen = keys or [c["key"] for c in info["columns"] if not c["key"].startswith("$")]
         return {"path": str(path.resolve()), "filename": path.name, "size": len(data),
                 "entries": int(headers.get("x-entry-count", 0)), "columns": [labels[k] for k in chosen if k in labels]}
+
+    def import_entries(self, pid: str, content_type: str, file: str | Path, update: bool = False, preview: bool = False,
+                       skip_problems: bool = False) -> dict:
+        """Makes entries of one content type from an .xlsx or .csv file whose columns are the export's (headings or keys
+        from entry_columns; "Entry ID" says which entry a row updates), as the entries list's "Import…" does: a draft per row,
+        or with update=True, a save of the entry whose Entry ID the row has (the file's columns over the entry's values).
+        preview=True saves nothing: {columns: [{heading, key, label, ignored?}], rows: [{row, action, id?, title, problems:
+        [{column, message}]}], counts}. Otherwise {created, updated, skipped, rows: [{row, action, ok, id?, title, error?}]};
+        rows with problems are never saved, and without skip_problems a file with any is refused (400 import_problems,
+        with the preview in details)."""
+        query = {"contentType": content_type, **({"update": "true"} if update else {}), **({"skipProblems": "true"} if skip_problems else {})}
+        return self.upload(f"/projects/{pid}/entries/import{'/preview' if preview else ''}", file, content_type="application/octet-stream", query=query)
 
     # ── Diagrams ──────────────────────────────────────────────────────────────
 
@@ -1435,10 +1617,11 @@ class OpenCMS:
         return r
 
     def import_diagram(self, pid: str, eid: str, field: str, file: str | Path, out: str | Path | None = None,
-                       replace: int | None = None) -> dict:
+                       replace: int | None = None, caption: str | None = None) -> dict:
         """Puts a .drawio file in an entry's diagram field (a uid, or group.uid) and saves the entry.
         In a rich text field, the diagram is added at the end of the text, or replaces the text's
-        diagram number `replace` (1 is the first), as the editor's draw.io button does."""
+        diagram number `replace` (1 is the first), as the editor's draw.io button does. A diagram
+        that's replaced keeps its caption unless `caption` gives another ("" removes it)."""
         cur = self.entry(pid, eid)
         f = diagram_target(cur, field)
         xml = read_diagram(file)
@@ -1449,16 +1632,19 @@ class OpenCMS:
             if replace is not None:
                 if not 1 <= replace <= len(nodes):
                     raise OpenCMSError(400, f'The entry\'s "{field}" has {len(nodes)} diagram(s): there\'s no diagram {replace} to replace')
-                nodes[replace - 1]["attrs"] = {"xml": xml}
+                old = nodes[replace - 1].get("attrs") or {}
+                nodes[replace - 1]["attrs"] = with_caption({"xml": xml}, old.get("caption") if caption is None else caption)
                 number = replace
             else:
-                doc.setdefault("content", []).append({"type": "diagram", "attrs": {"xml": xml}})
+                doc.setdefault("content", []).append({"type": "diagram", "attrs": with_caption({"xml": xml}, caption)})
                 number = len(nodes) + 1
             fields = set_path(dict(cur["fields"]), field, doc)
         else:
             if replace is not None:
                 raise OpenCMSError(400, f'"{field}" is a diagram field: it holds one diagram, which an import replaces (leave out replace)')
-            fields = set_path(dict(cur["fields"]), field, {"xml": xml})
+            old = get_path(cur["fields"], field)
+            kept = old.get("caption") if isinstance(old, dict) and caption is None else caption
+            fields = set_path(dict(cur["fields"]), field, with_caption({"xml": xml}, kept))
         saved = self.put(f"/projects/{pid}/entries/{eid}", {"fields": fields, "version": cur["version"]})
         value = get_path(saved["fields"], field)
         diagram = rich_diagrams(value)[number - 1]["attrs"] if number else value
@@ -1469,6 +1655,44 @@ class OpenCMS:
         picture = saved.get("diagrams", {}).get(diagram["id"])
         if out and picture:
             result["png"] = self.save_picture(picture["url"], out)
+        return result
+
+    def set_caption(self, pid: str, eid: str, field: str, caption: str, number: int | None = None) -> dict:
+        """Sets the caption printed under a picture and saves the entry: an image or file field's image
+        (a uid, or group.uid; in a list, its picture `number`, 1 is the first), a diagram field's
+        diagram, or picture `number` of a rich text field (its images and diagrams, in order).
+        "" removes the caption. Returns {entry, version, field, number?, caption}."""
+        cur = self.entry(pid, eid)
+        f = find_field(cur["contentType"]["schema"], field)
+        if not f or f.get("type") not in ("asset", "diagram", "rich_text"):
+            raise OpenCMSError(400, f'"{field}" isn\'t an image, diagram or rich text field of this entry\'s content type ({cur["contentType"]["uid"]})')
+        value = copy.deepcopy(get_path(cur["fields"], field))
+        listed = f["type"] == "rich_text" or (f["type"] == "asset" and f.get("multiple"))
+        if number is not None and not listed:
+            raise OpenCMSError(400, f'"{field}" holds one picture (leave out number)')
+        n = number or 1
+        if f["type"] == "diagram":
+            if not isinstance(value, dict) or not value.get("xml"):
+                raise OpenCMSError(400, f'The entry\'s "{field}" has no diagram to caption')
+            value = with_caption(value, caption)
+        elif f["type"] == "rich_text":
+            pictures = rich_pictures(value)
+            if not 1 <= n <= len(pictures):
+                raise OpenCMSError(400, f'The entry\'s "{field}" has {len(pictures)} picture(s): there\'s no picture {n}')
+            pictures[n - 1]["attrs"] = with_caption(dict(pictures[n - 1].get("attrs") or {}), caption)
+        else:
+            items = value if f.get("multiple") else [value]
+            items = [x for x in (items or []) if x]
+            if not 1 <= n <= len(items):
+                raise OpenCMSError(400, f'The entry\'s "{field}" has {len(items)} pictures: there\'s no picture {n}' if listed
+                                   else f'The entry\'s "{field}" has no image to caption')
+            asset_id = items[n - 1]["assetId"] if isinstance(items[n - 1], dict) else items[n - 1]
+            items[n - 1] = {"assetId": asset_id, "caption": caption} if caption.strip() else asset_id
+            value = items if f.get("multiple") else items[0]
+        saved = self.put(f"/projects/{pid}/entries/{eid}", {"fields": set_path(dict(cur["fields"]), field, value), "version": cur["version"]})
+        result = {"entry": eid, "version": saved["version"], "field": field, "caption": " ".join(caption.split())}
+        if listed:
+            result["number"] = n
         return result
 
     def export_diagram(self, pid: str, eid: str, field: str, out: str | Path | None = None, number: int | None = None) -> dict:
@@ -1630,6 +1854,28 @@ def rich_diagrams(doc) -> list[dict]:
                 walk(n.get("content"))
     if isinstance(doc, dict):
         walk(doc.get("content"))
+    return out
+
+
+def rich_pictures(doc) -> list[dict]:
+    """The image and diagram nodes of a rich text document, in order (the objects themselves)."""
+    out: list[dict] = []
+    def walk(nodes):
+        for n in nodes or []:
+            if isinstance(n, dict):
+                if n.get("type") in ("image", "diagram"):
+                    out.append(n)
+                walk(n.get("content"))
+    if isinstance(doc, dict):
+        walk(doc.get("content"))
+    return out
+
+
+def with_caption(value: dict, caption: str | None) -> dict:
+    """A diagram value or a rich text picture's attributes with `caption` (none when it's empty)."""
+    out = {k: v for k, v in value.items() if k != "caption"}
+    if caption and caption.strip():
+        out["caption"] = caption
     return out
 
 
@@ -1994,7 +2240,9 @@ def main(argv: list[str] | None = None) -> int:
         (("--only",), {"help": "items to import, comma-separated kind:uid (e.g. section:risks)"}), ack)
     cmd("add-page", "add a page (a section) to a flexible document's entry", pid, (("entry",), {}), (("section",), {"help": "section uid"}),
         (("--values",), {"help": "JSON of the page's field values, @file or -"}), (("--position",), {"type": int, "help": "where to put it (0 = first; default last)"}))
-    cmd("entries", "a project's entries", pid, (("--content-type",), {}), (("--q",), {}), (("--limit",), {"type": int, "default": 100}))
+    cmd("entries", "a project's entries, newest first", pid, (("--content-type",), {}),
+        (("--search", "--q"), {"dest": "q", "help": "words in the title or any text field (each found entry's match says where)"}),
+        (("--limit",), {"type": int, "default": 100}))
     cmd("entry", "one entry", pid, (("entry",), {}))
     cmd("create-entry", "a new draft entry", pid, (("content_type",), {}), (("fields",), {"help": "JSON object of field values, @file or -"}))
     cmd("update-entry", "save field values (merged into the current ones unless --replace)", pid, (("entry",), {}),
@@ -2008,10 +2256,32 @@ def main(argv: list[str] | None = None) -> int:
     cmd("empty-trash", "delete everything in the Trash forever (can't be undone)", pid)
     cmd("history", "an entry's saved versions, newest first", pid, (("entry",), {}))
     cmd("entry-version", "one saved version of an entry, with its values", pid, (("entry",), {}), (("version",), {"type": int}))
+    cmd("compare-versions", "what changed from a saved version to now (or to another version)", pid, (("entry",), {}),
+        (("version",), {"type": int}), (("--to",), {"type": int, "help": "compare with this version instead of the entry as it is now"}))
+    cmd("comments", "an entry's comment threads, oldest first", pid, (("entry",), {}),
+        (("--open",), {"action": "store_true", "help": "only threads that aren't resolved"}))
+    cmd("mentionable", "the people a comment on the entry can mention with @name", pid, (("entry",), {}))
+    cmd("comment", "comment on an entry (\"@Name\" mentions a project member), or reply in a thread", pid, (("entry",), {}),
+        (("text",), {}), (("--field",), {"help": "the top-level field uid the comment is about"}),
+        (("--reply-to",), {"help": "a comment id: reply in its thread"}))
+    cmd("edit-comment", "change one of your comments", pid, (("entry",), {}), (("comment",), {"help": "comment id"}), (("text",), {}))
+    cmd("delete-comment", "delete one of your comments", pid, (("entry",), {}), (("comment",), {"help": "comment id"}))
+    cmd("resolve-comment", "resolve a comment's thread", pid, (("entry",), {}), (("comment",), {"help": "comment id"}),
+        (("--reopen",), {"action": "store_true", "help": "reopen it instead"}))
+    cmd("presence", "who has the entry open in the app right now, viewing or editing", pid, (("entry",), {}))
     cmd("restore", "save an earlier version's values as the entry's newest version", pid, (("entry",), {}), (("version",), {"type": int}))
     cmd("exports", "an entry's recent exports", pid, (("entry",), {}))
     cmd("download-export", "save a finished export's file", pid, (("export",), {"help": "export id"}), (("--out",), {"help": "file or folder"}))
-    cmd("workflow", "move an entry: in_review, approved or draft", pid, (("entry",), {}), (("to",), {"choices": ["in_review", "approved", "draft"]}), (("--comment",), {}))
+    cmd("workflow", "move an entry: in_review, approved, draft or one of the project's own stages", pid, (("entry",), {}),
+        (("to",), {"help": "the stage: in_review, approved, draft, or a stage's name (see stages)"}), (("--comment",), {}))
+    roles_arg = {"help": "roles (keys or names), comma-separated; owners always may"}
+    cmd("stages", "a project's workflow: every stage in order, and its own stages with who may move entries in and out", pid)
+    cmd("add-stage", "add a review stage between In review and Approved (owners)", pid, (("name",), {}),
+        (("--moved-in-by",), roles_arg), (("--moved-out-by",), roles_arg), (("--before",), {"help": "before this stage of its own (default: last)"}))
+    cmd("change-stage", "rename one of the project's own stages, change who may move entries in or out, or move it", pid,
+        (("stage",), {"help": "its name or key"}), (("--name",), {}), (("--moved-in-by",), roles_arg), (("--moved-out-by",), roles_arg),
+        (("--before",), {"help": "move it before this stage of its own"}), (("--last",), {"action": "store_true", "help": "move it last"}))
+    cmd("remove-stage", "remove one of the project's own stages (no entries may be in it)", pid, (("stage",), {"help": "its name or key"}))
     cmd("publish", "publish the saved entry", pid, (("entry",), {}), (("--env",), {"default": "production", "help": "comma-separated environment uids"}))
     cmd("unpublish", "take an entry off environments", pid, (("entry",), {}), (("--env",), {"default": "production"}))
     at = (("--at",), {"required": True, "help": "when: ISO 8601, e.g. 2026-12-24T09:00 (local time) or 2026-12-24T15:00Z"})
@@ -2022,13 +2292,21 @@ def main(argv: list[str] | None = None) -> int:
     cmd("bulk", "do one thing to many entries at once (at most 100); skipped ones say why", pid,
         (("action",), {"choices": list(BULK_ACTIONS)}),
         (("--ids",), {"help": "comma-separated entry ids"}), (("--content-type",), {"help": "or pick every entry of this content type..."}),
-        (("--stage",), {"choices": ["draft", "in_review", "approved"], "help": "...in this stage"}),
+        (("--stage",), {"help": "...in this stage (draft, in_review, approved, or a stage's name)"}),
         (("--mine",), {"action": "store_true", "help": "...that you created (in the Trash: that you deleted)"}),
+        (("--to",), {"help": "move: the stage to move them to (its name, or in_review, approved, draft)"}),
         (("--env",), {"default": "production", "help": "publish / unpublish: comma-separated environment uids"}),
         (("--at",), {"help": "publish / unpublish later: ISO 8601, e.g. 2026-12-24T09:00 (local time)"}))
-    cmd("upload", "upload a file to the asset library", pid, (("file",), {}))
+    cmd("upload", "upload a file to the asset library", pid, (("file",), {}), (("--folder",), {"help": "into this folder (id or name)"}))
     cmd("assets", "a project's files, newest first", pid, (("--search",), {}), (("--kind",), {"choices": ["image", "document"]}),
+        (("--folder",), {"help": "only this folder's files (id or name), or none: files in no folder"}),
         (("--limit",), {"type": int, "default": 48}))
+    cmd("folders", "a project's asset folders, with how many files each holds", pid)
+    cmd("create-folder", "make an asset folder", pid, (("name",), {}))
+    cmd("rename-folder", "rename an asset folder (its files stay in it)", pid, (("folder",), {"help": "id or name"}), (("name",), {}))
+    cmd("delete-folder", "delete an empty asset folder", pid, (("folder",), {"help": "id or name"}))
+    cmd("move-assets", "move files into a folder, or out of their folder", pid, (("assets",), {"nargs": "+", "help": "ids, titles or file names"}),
+        (("--folder",), {"help": "id or name"}), (("--no-folder",), {"action": "store_true", "help": "out of any folder"}))
     cmd("asset", "one file, with the entries using it", pid, (("asset",), {"help": "id, title or file name"}))
     cmd("update-asset", "change a file's title or alt text", pid, (("asset",), {}), (("--title",), {}), (("--alt",), {}))
     cmd("replace-asset", "replace a file (entries using it get the new one)", pid, (("asset",), {}), (("file",), {}))
@@ -2072,15 +2350,25 @@ def main(argv: list[str] | None = None) -> int:
         (("content_type",), {}), (("--ids",), {"help": "only these entry ids, comma-separated (default: all of the content type)"}),
         (("--columns",), {"help": "column keys or labels from entry-columns, comma-separated (default: every field's)"}),
         (("--format",), {"choices": ["xlsx", "csv"], "default": "xlsx"}), (("--locale",), {}), (("--out",), {"help": "file or folder"}),
-        (("--stage",), {"choices": ["draft", "in_review", "approved"], "help": "without --ids: only entries at this stage"}),
+        (("--stage",), {"help": "without --ids: only entries at this stage (draft, in_review, approved, or a stage's name)"}),
         (("--mine",), {"action": "store_true", "help": "without --ids: only entries you created"}),
-        (("--search",), {"help": "without --ids: only entries with this in their title"}))
+        (("--search",), {"help": "without --ids: only entries with this in their title or text fields"}))
+    cmd("import-entries", "make (or, with --update, update) entries of one content type from an Excel (.xlsx) or CSV file in the export's columns", pid,
+        (("content_type",), {}), (("file",), {}),
+        (("--update",), {"action": "store_true", "help": "rows with an Entry ID update that entry (default: such rows are a problem)"}),
+        (("--preview",), {"action": "store_true", "help": "only say what each row would do and what's wrong with it; save nothing"}),
+        (("--skip-problems",), {"action": "store_true", "help": "import the other rows when some have problems"}))
     cmd("render-diagram", "draw a .drawio file as OpenCMS prints it (checks it; --out saves the PNG)", pid, (("file",), {}),
         (("--out",), {"help": "save the rendered PNG here"}))
     cmd("import-diagram", "put a .drawio file in an entry's diagram field, or add it to a rich text field, and save it", pid, (("entry",), {}),
         (("field",), {"help": "the diagram or rich text field's uid (group.uid inside a group)"}), (("file",), {}),
         (("--out",), {"help": "save the rendered PNG here"}),
-        (("--replace",), {"type": int, "help": "rich text: replace the text's diagram number N (1 is the first) instead of adding one at the end"}))
+        (("--replace",), {"type": int, "help": "rich text: replace the text's diagram number N (1 is the first) instead of adding one at the end"}),
+        (("--caption",), {"help": "the caption printed under it (a replaced diagram keeps its own unless given; \"\" removes it)"}))
+    cmd("set-caption", "set the caption printed under an image, a diagram, or a picture in rich text, and save the entry", pid, (("entry",), {}),
+        (("field",), {"help": "the image, file, diagram or rich text field's uid (group.uid inside a group)"}),
+        (("caption",), {"help": "the caption (\"\" removes it)"}),
+        (("--number",), {"type": int, "help": "a list of images, or rich text: which picture (default 1; rich text counts images and diagrams)"}))
     cmd("export-diagram", "save an entry's diagram field, or a diagram in a rich text field, as a .drawio file", pid, (("entry",), {}),
         (("field",), {"help": "the diagram or rich text field's uid (group.uid inside a group)"}), (("--out",), {"help": "file or folder"}),
         (("--number",), {"type": int, "help": "rich text: which of the text's diagrams (default 1)"}))
@@ -2222,6 +2510,14 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "empty-trash": result = g.empty_trash(project())
             elif c == "history": result = g.entry_history(project(), args.entry)
             elif c == "entry-version": result = g.entry_version(project(), args.entry, args.version)
+            elif c == "comments": result = g.comments(project(), args.entry, args.open)
+            elif c == "mentionable": result = g.mentionable(project(), args.entry)
+            elif c == "comment": result = g.comment(project(), args.entry, args.text, args.field, args.reply_to)
+            elif c == "edit-comment": result = g.edit_comment(project(), args.entry, args.comment, args.text)
+            elif c == "delete-comment": result = g.delete_comment(project(), args.entry, args.comment)
+            elif c == "resolve-comment": result = g.resolve_comment(project(), args.entry, args.comment, args.reopen)
+            elif c == "presence": result = g.presence(project(), args.entry)
+            elif c == "compare-versions": result = g.compare_versions(project(), args.entry, args.version, args.to)
             elif c == "restore": result = g.restore_entry(project(), args.entry, args.version)
             elif c == "exports": result = g.entry_exports(project(), args.entry)
             elif c == "download-export": result = g.download_export(project(), args.export, args.out)
@@ -2229,6 +2525,11 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "content-type-history": result = g.content_type_versions(project(), args.uid)
             elif c == "delete-global-field": result = g.delete_global_field(project(), args.uid)
             elif c == "workflow": result = g.move_entry(project(), args.entry, args.to, args.comment)
+            elif c == "stages": result = g.workflow_stages(project())
+            elif c == "add-stage": result = g.add_stage(project(), args.name, split_list(args.moved_in_by), split_list(args.moved_out_by), args.before)
+            elif c == "change-stage":
+                result = g.change_stage(project(), args.stage, args.name, split_list(args.moved_in_by), split_list(args.moved_out_by), args.before, args.last)
+            elif c == "remove-stage": result = g.remove_stage(project(), args.stage)
             elif c == "publish": result = g.publish(project(), args.entry, args.env.split(","))
             elif c == "unpublish": result = g.unpublish(project(), args.entry, args.env.split(","))
             elif c in ("schedule-publish", "schedule-unpublish"):
@@ -2237,15 +2538,23 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "cancel-scheduled": result = g.cancel_scheduled(project(), args.scheduled)
             elif c == "bulk":
                 result = g.bulk(project(), args.action, args.ids.split(",") if args.ids else None, args.content_type, args.stage,
-                                args.mine, args.env.split(","), args.at)
-            elif c == "upload": result = g.upload_asset(project(), args.file)
+                                args.mine, args.env.split(","), args.at, args.to)
+            elif c == "upload": result = g.upload_asset(project(), args.file, args.folder)
+            elif c == "folders": result = g.folders(project())
+            elif c == "create-folder": result = g.create_folder(project(), args.name)
+            elif c == "rename-folder": result = g.rename_folder(project(), args.folder, args.name)
+            elif c == "delete-folder": result = g.delete_folder(project(), args.folder)
+            elif c == "move-assets":
+                if bool(args.folder) == bool(args.no_folder):
+                    raise OpenCMSError(400, "Give --folder <folder> or --no-folder")
+                result = g.move_assets(project(), args.assets, args.folder)
             elif c == "templates": result = g.templates(project(), args.content_type)
             elif c == "template": result = g.template(project(), args.template)
             elif c == "update-template": result = g.update_template(project(), args.template, read_json(args.changes))
             elif c == "delete-template": result = g.delete_template(project(), args.template)
             elif c == "download-word-template": result = g.download_word_template(project(), args.template, args.out)
             elif c == "replace-word-template": result = g.replace_word_template(project(), args.template, args.file)
-            elif c == "assets": result = g.assets(project(), args.search, args.kind, args.limit)
+            elif c == "assets": result = g.assets(project(), args.search, args.kind, args.limit, folder=args.folder)
             elif c == "asset": result = g.asset(project(), args.asset)
             elif c == "update-asset": result = g.update_asset(project(), args.asset, args.title, args.alt)
             elif c == "replace-asset": result = g.replace_asset(project(), args.asset, args.file)
@@ -2276,8 +2585,11 @@ def main(argv: list[str] | None = None) -> int:
                 split = lambda v: [x.strip() for x in v.split(",") if x.strip()] if v else None  # noqa: E731
                 result = g.export_entries(project(), args.content_type, split(args.ids), split(args.columns), args.format, args.locale, args.out,
                                           args.stage, args.mine, args.search)
+            elif c == "import-entries":
+                result = g.import_entries(project(), args.content_type, args.file, args.update, args.preview, args.skip_problems)
             elif c == "render-diagram": result = g.render_diagram(project(), args.file, args.out)
-            elif c == "import-diagram": result = g.import_diagram(project(), args.entry, args.field, args.file, args.out, args.replace)
+            elif c == "import-diagram": result = g.import_diagram(project(), args.entry, args.field, args.file, args.out, args.replace, args.caption)
+            elif c == "set-caption": result = g.set_caption(project(), args.entry, args.field, args.caption, args.number)
             elif c == "export-diagram": result = g.export_diagram(project(), args.entry, args.field, args.out, args.number)
             elif c == "blueprints": result = g.blueprints(project())
             elif c == "install-blueprint": result = g.install_blueprint(project(), args.blueprint)

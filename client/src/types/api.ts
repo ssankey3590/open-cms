@@ -2,7 +2,7 @@
 import type {
   AssetKind, NotificationType,
   DocumentTemplateDef, EntryValues, FieldDef, FormLayout, LayoutIssue, MemberRole, OrgRole, OutputFormat, Permission, SchemaChange, SchemaIssue, TemplateKind,
-  Locale, ScheduleAction, ScheduledStatus, TeamRole, TemplateIssue, Translations, UserPreferences, WebhookEvent, WorkflowStage,
+  CustomStage, Locale, ScheduleAction, ScheduledStatus, SearchPart, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
 export interface User {
@@ -207,7 +207,7 @@ export interface Person { id: string; name: string | null }
 export interface EntryActions {
   canEdit: boolean;
   canDelete: boolean;
-  transitions: { to: WorkflowStage; label: string }[];
+  transitions: { to: WorkflowStage; label: string; requiresValid: boolean }[];
   canExport: boolean;
   canPublish: boolean;
   canUnpublish: boolean;
@@ -222,6 +222,7 @@ export interface Entry {
   fields: EntryValues;
   version: number;
   workflowStage: WorkflowStage;
+  stageName: string;
   contentTypeVersion: number;
   hiddenFields: string[];
   referenced: Record<string, { title: string; contentTypeUid: string }>;   // entries its references link to, by id
@@ -248,15 +249,27 @@ export interface EntrySummary {
   title: string;
   contentType: { uid: string; title: string };
   workflowStage: WorkflowStage;
+  stageName: string;
   version: number;
   createdBy: Person;
   updatedBy: Person;
   updatedAt: string;
   canEdit: boolean;
   publishedIn: string[];
+  match?: SearchPart;           // with a search: the field it was found in (not the title) and the words around it
 }
 
 export interface EntryList { items: EntrySummary[]; total: number }
+
+// GET /projects/:id/workflow: the project's own stages, and every stage in order.
+export interface WorkflowStageInfo extends CustomStage { enterNames: string[]; leaveNames: string[]; entries: number }
+export interface WorkflowPage {
+  version: number;
+  maxStages: number;
+  canManage: boolean;
+  stages: WorkflowStageInfo[];
+  workflow: { stage: WorkflowStage; name: string; entries: number }[];
+}
 
 // GET /projects/:id/trash
 export interface TrashItem {
@@ -302,6 +315,13 @@ export interface EntryVersion {
 }
 
 export interface EntryVersionDetail extends EntryVersion { fields: EntryValues; contentTypeVersion: number }
+
+// GET /entries/:id/versions/compare: `to` is another version, or the entry as it is now.
+export interface VersionComparison {
+  from: EntryVersion;
+  to: (EntryVersion & { current?: undefined }) | { version: number; title: string; workflowStage: WorkflowStage; updatedAt: string; current: true };
+  changes: VersionChange[];
+}
 
 // error.details for 400 invalid_entry
 export interface InvalidEntryDetails { code: 'invalid_entry'; errors: Record<string, string> }
@@ -446,6 +466,7 @@ export interface Asset {
   width?: number;
   height?: number;
   version: number;
+  folderId: string | null;  // its asset folder, or null: in no folder
   fileUrl: string;      // the API's file URL (logged-in users); add ?w=&h=&fit=&format= to resize
   publicUrl: string;    // signed URL anyone can load (what websites get)
   createdAt: string;
@@ -455,6 +476,10 @@ export interface Asset {
 export interface AssetDetail extends Asset { usedBy: { id: string; title: string }[]; publishedUses: number }
 
 export interface AssetList { items: Asset[]; total: number }
+
+export interface AssetFolder { id: string; name: string; assets: number; createdAt: string; updatedAt: string }
+
+export interface AssetFolderList { items: AssetFolder[]; total: number; unfiled: number }
 
 // GET /api/notifications (server/src/services/notifications.ts notificationDtos)
 export interface AppNotification {
@@ -470,4 +495,32 @@ export interface AppNotification {
   teamId: string | null;
   entryId: string | null;   // one entry; null for a bulk action's
   entryIds: string[];
+}
+
+// GET /api/projects/:id/entries/:entryId/comments (server/src/services/comments.ts)
+export interface EntryComment {
+  id: string;
+  body: string;
+  author: { id: string; name: string | null };
+  createdAt: string;
+  editedAt: string | null;
+  deleted: boolean;
+  mentions: { id: string; name: string | null }[];
+  mine: boolean;
+}
+
+export interface CommentThread {
+  id: string;
+  field: string | null;
+  fieldName: string | null;
+  resolved: boolean;
+  resolvedAt: string | null;
+  resolvedBy: { id: string; name: string | null } | null;
+  comments: EntryComment[];
+}
+
+export interface CommentList {
+  threads: CommentThread[];
+  open: number;
+  total: number;
 }

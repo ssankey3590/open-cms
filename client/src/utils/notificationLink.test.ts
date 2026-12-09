@@ -13,6 +13,10 @@ describe('notificationLink', () => {
     expect(notificationLink({ ...base, count: 2, entryId: null, entryIds: ['e1', 'e2'] })).toBe('/projects/p1?tab=entries');
   });
 
+  it('opens the entry with its comments for a mention', () => {
+    expect(notificationLink({ ...base, type: 'mentioned' })).toBe('/projects/p1/entries/e1?comments=open');
+  });
+
   it('opens the project or the team someone was added to', () => {
     expect(notificationLink({ ...base, type: 'added_to_project', entryId: null, entryIds: [] })).toBe('/projects/p1');
     expect(notificationLink({ ...base, type: 'added_to_team', projectId: null, teamId: 't1', entryId: null, entryIds: [] })).toBe('/teams/t1');

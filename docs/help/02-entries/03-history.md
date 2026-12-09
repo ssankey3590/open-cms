@@ -4,10 +4,17 @@ Every entry keeps its earlier versions. Select **History** at the top of the ent
 in from the right, over the entry, and lists them under **Versions**, newest first, with who saved
 each one and when. Close it with **×**, the Esc key, or by clicking the dimmed page beside it.
 
-- **View** shows that version's values.
+- **View** opens that version. Its **Changes** tab sets it side by side with the entry as it is
+  now, field by field, and lists only what differs: each field is marked **Changed**, **Added**
+  (it was empty in that version) or **Removed** (it's empty now), with the old value on the left
+  and the new one on the right. To compare it with another version instead, pick that version
+  under **Compare with**. Items of a list are numbered from 1 ("Contacts › 2 › Email"), and linked
+  entries and files show by name. When the text looks the same, a note says that only formatting,
+  pictures or diagrams changed.
+- The **Values** tab shows the whole version as a form.
 - **Restore this version** brings those values back and closes the panel, so you see them in the
-  entry. Restoring is saved like any other edit, so the version you replace stays in the history
-  too.
+  entry. Check **Changes** first to see what restoring will change. Restoring is saved like any
+  other edit, so the version you replace stays in the history too.
 
 Because entries save as you type, your saves within ten minutes of each other are kept as a single
 version. Stage changes and restores always get a version of their own.

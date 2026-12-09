@@ -1,3 +1,4 @@
+import MarkdownIt from 'markdown-it';
 import { describe, expect, it } from 'vitest';
 import type { DocumentIR, DocNode } from './document';
 import type { FieldDef } from './fields';
@@ -50,27 +51,15 @@ describe('markdownExportNames', () => {
 });
 
 describe('escapeMarkdown', () => {
-  it('escapes what would become formatting, links or HTML', () => {
-    expect(escapeMarkdown('Launch *now* <b>today</b> [x](y) `c` ~s~ a|b _u_ \\')).toBe('Launch \\*now\\* \\<b\\>today\\</b\\> \\[x\\](y) \\`c\\` \\~s\\~ a\\|b \\_u\\_ \\\\');
-  });
-
-  it('escapes headings, quotes, lists and rules only at the start of a line', () => {
-    expect(escapeMarkdown('# Not a heading')).toBe('\\# Not a heading');
-    expect(escapeMarkdown('1. Not a list')).toBe('1\\. Not a list');
-    expect(escapeMarkdown('2) Not a list')).toBe('2\\) Not a list');
-    expect(escapeMarkdown('- no')).toBe('\\- no');
-    expect(escapeMarkdown('+ no')).toBe('\\+ no');
-    expect(escapeMarkdown('---')).toBe('\\---');
-    expect(escapeMarkdown('===')).toBe('\\===');
-    expect(escapeMarkdown('C# 3.5 - 1. x')).toBe('C# 3.5 - 1. x');
-  });
-
-  it('keeps entities as text', () => {
-    expect(escapeMarkdown('R&D &amp; &#169;')).toBe('R&D \\&amp; \\&#169;');
+  it('keeps text as it was typed, with no escape characters', () => {
+    expect(escapeMarkdown('this process_name_type.c')).toBe('this process_name_type.c');
+    expect(escapeMarkdown('Launch *now* <b>today</b> [x](y) `c` ~s~ a|b _u_ \\ R&D &amp;')).toBe('Launch *now* <b>today</b> [x](y) `c` ~s~ a|b _u_ \\ R&D &amp;');
+    expect(escapeMarkdown('# Not a heading')).toBe('# Not a heading');
+    expect(escapeMarkdown('1. Not a list')).toBe('1. Not a list');
   });
 
   it('keeps line breaks as line breaks', () => {
-    expect(escapeMarkdown('Line one\n# two')).toBe('Line one\\\n\\# two');
+    expect(escapeMarkdown('Line one\n# two')).toBe('Line one\\\n# two');
   });
 });
 
@@ -87,7 +76,7 @@ describe('renderMarkdown', () => {
       { kind: 'list', ordered: false, items: ['a', 'b\nc'] },
       { kind: 'list', ordered: true, items: ['one', 'two'] },
     ])).toBe([
-      '# Harbor \\*opens\\*',
+      '# Harbor *opens*',
       '*Page*',
       '## 1.2 Numbered',
       'Line one\\\nLine two',
@@ -109,20 +98,26 @@ describe('renderMarkdown', () => {
     ].join('\n\n') + '\n');
   });
 
+  it('keeps backslashes before a "|" in a cell as text', () => {
+    const out = md([{ kind: 'table', header: ['Path', 'Note'], rows: [['C:\\ | D:\\', 'x\\|y and a\\\\|b']] }]);
+    expect(out).toBe('| Path | Note |\n| --- | --- |\n| C:\\ \\| D:\\ | x\\\\\\|y and a\\\\\\\\\\|b |\n');
+    const cells = [...new MarkdownIt().render(out).matchAll(/<td>(.*?)<\/td>/g)].map(m => m[1]);
+    expect(cells).toEqual(['C:\\ | D:\\', 'x\\|y and a\\\\|b']);
+  });
+
   it('saves pictures and diagrams in the folder once each, and links to them', () => {
     const media = new MarkdownMedia('Harbor opens_images');
     const out = md([
       { kind: 'picture', assetId: ASSET_ID, src: PNG, width: 40, height: 30, alt: 'The [pier]', widthPercent: 100, caption: 'At dawn' },
       { kind: 'picture', assetId: DIAGRAM_ID, src: PNG, width: 40, height: 30, alt: '', widthPercent: 100 },
       { kind: 'picture', assetId: ASSET_ID, src: PNG, width: 40, height: 30, alt: 'Again', widthPercent: 50 },
-      { kind: 'image', svg: '<svg/>', width: 10, height: 10, alt: 'Context diagram' },
+      { kind: 'image', svg: '<svg/>', width: 10, height: 10, alt: 'Context diagram', caption: 'Figure 1\nSystem' },
     ], media);
     expect(out).toBe([
-      '![The \\[pier\\]](Harbor%20opens_images/image-1.png)',
-      '*At dawn*',
+      '<figure>\n\n![The \\[pier\\]](Harbor%20opens_images/image-1.png)\n\n<figcaption>At dawn</figcaption>\n</figure>',
       '![Diagram](Harbor%20opens_images/diagram-1.png)',
       '![Again](Harbor%20opens_images/image-1.png)',
-      '![Context diagram](Harbor%20opens_images/diagram-2.svg)',
+      '<figure>\n\n![Context diagram](Harbor%20opens_images/diagram-2.svg)\n\n<figcaption>Figure 1<br>System</figcaption>\n</figure>',
     ].join('\n\n') + '\n');
     expect(media.files).toEqual([
       { path: 'Harbor opens_images/image-1.png', src: PNG },
@@ -155,7 +150,7 @@ describe('renderMarkdown', () => {
       ],
     }], media)).toBe([
       '## Times',
-      '\\# We open **Monday** ***at*** the [harbor](https://example.com/a_%28b%29) ``x`y`` ~~old~~\\\nnext',
+      '# We open **Monday** ***at*** the [harbor](https://example.com/a_%28b%29) ``x`y`` ~~old~~\\\nnext',
       '- Boats\n- *Ferries*\n\n  More',
       '3. Book\n4. Sail',
       '> Finally.\n>\n> Really.',
@@ -201,9 +196,9 @@ describe('Markdown templates', () => {
     ]);
   });
 
-  it('prints values as escaped text, and generated Markdown as it is', () => {
-    expect(printMarkdownTag('*a*')).toBe('\\*a\\*');
-    expect(printMarkdownTag(['*a*', '<b>'])).toBe('\\*a\\*, \\<b\\>');
+  it('prints values as they were typed, and generated Markdown as it is', () => {
+    expect(printMarkdownTag('*a* process_name')).toBe('*a* process_name');
+    expect(printMarkdownTag(['*a*', '<b>'])).toBe('*a*, <b>');
     expect(printMarkdownTag(true)).toBe('Yes');
     expect(printMarkdownTag(new MarkdownText(() => '**x**'))).toBe('**x**');
     expect(printMarkdownTag([new MarkdownText(() => '![a](a.png)'), new MarkdownText(() => '![b](b.png)')])).toBe('![a](a.png)\n\n![b](b.png)');
@@ -233,7 +228,7 @@ describe('Markdown templates', () => {
     expect(printMarkdownTag(data.photo)).toBe('![harbor](H_images/image-1.png)');
     expect(printMarkdownTag(data.file)).toBe('Brochure');
     expect(printMarkdownTag(data.body)).toBe('**Hi**');
-    expect(printMarkdownTag(data.title)).toBe('\\*T\\*');
+    expect(printMarkdownTag(data.title)).toBe('*T*');
     expect(data.$title).toBe('T');
     expect(media.files.map(f => f.path)).toEqual(['H_images/diagram-1.png', 'H_images/image-1.png']);
   });

@@ -2,7 +2,8 @@ Feature: Markdown exports
   Any entry can also be exported as Markdown, from the default template or a template designed
   in the editor. The download is a zip file holding the entry's Markdown file and, beside it, a
   folder of the pictures and diagrams the document shows, which the Markdown links to. Values
-  are written as text: what someone typed never turns into Markdown formatting.
+  are written as they were typed, with no escape characters added. A picture with a caption is
+  written as a figure, so Markdown viewers show the caption under it.
 
   Background:
     Given a project "Field Guide" with members:
@@ -100,6 +101,85 @@ Feature: Markdown exports
     And the exported zip's "Harbor opens_images/image-1.png" is a PNG of 40 by 30 pixels
     And the exported zip's "Harbor opens_images/diagram-1.png" is a PNG of 240 by 160 pixels
 
+  Scenario: Pictures and diagrams with a caption are written as figures
+    Given the project has a content type "Process" with fields:
+      | uid   | name  | type    | required |
+      | title | Title | text    | yes      |
+      | flow  | Flow  | diagram |          |
+    And "Eddie Editor" has created a "Process" entry with:
+      """
+      { "title": "Boarding", "flow": { "xml": "<mxGraphModel><root><mxCell id=\"0\"/></root></mxGraphModel>", "caption": "How boarding works" } }
+      """
+    And "Eddie Editor" has created a "Page" entry with:
+      """
+      {
+        "title": "Harbor opens",
+        "photo": { "assetId": "{var:harbor.png}", "caption": "The new pier" },
+        "body": { "type": "doc", "content": [
+          { "type": "image", "attrs": { "assetId": "{var:harbor.png}", "alt": "The pier at dawn", "caption": "At dawn" } },
+          { "type": "image", "attrs": { "assetId": "{var:harbor.png}", "alt": "Again" } }
+        ] }
+      }
+      """
+    When "Eddie Editor" exports the entry "Harbor opens" as Markdown
+    And the job worker runs
+    Then the exported Markdown shows:
+      """
+      ## Photo
+
+      <figure>
+
+      ![harbor](Harbor%20opens_images/image-1.png)
+
+      <figcaption>The new pier</figcaption>
+      </figure>
+
+      ## Body
+
+      <figure>
+
+      ![The pier at dawn](Harbor%20opens_images/image-1.png)
+
+      <figcaption>At dawn</figcaption>
+      </figure>
+
+      ![Again](Harbor%20opens_images/image-1.png)
+      """
+    When "Eddie Editor" exports the entry "Boarding" as Markdown
+    And the job worker runs
+    Then the exported Markdown shows:
+      """
+      ## Flow
+
+      <figure>
+
+      ![Diagram](Boarding_images/diagram-1.png)
+
+      <figcaption>How boarding works</figcaption>
+      </figure>
+      """
+
+  Scenario: A template's caption makes a figure too
+    Given the project has a document template "Poster" for "Page" with layout:
+      """
+      [{ "type": "image", "path": "photo", "caption": "Front of {{title}}" }]
+      """
+    And "Eddie Editor" has created a "Page" entry with:
+      """
+      { "title": "Harbor opens", "photo": "{var:harbor.png}" }
+      """
+    When "Eddie Editor" exports the entry "Harbor opens" as Markdown with the template "Poster"
+    And the job worker runs
+    Then the exported Markdown reads:
+      """
+      <figure>
+
+      ![harbor](Harbor%20opens_images/image-1.png)
+
+      <figcaption>Front of Harbor opens</figcaption>
+      </figure>
+      """
+
   Scenario: Rich text keeps its formatting
     Given "Eddie Editor" has created a "Page" entry with:
       """
@@ -145,24 +225,43 @@ Feature: Markdown exports
       > Finally.
       """
 
-  Scenario: Values are written as text, never as Markdown
+  Scenario: Values are written as they were typed, with no escape characters
     Given "Eddie Editor" has created a "Page" entry with:
       """
-      { "title": "Launch *now* <b>today</b>", "summary": "# Not a heading\n1. Not a list\n[a link](https://example.com)" }
+      { "title": "Launch this process_name_type.c <b>today</b>", "summary": "# Not a heading\n1. Not a list\n[a link](https://example.com)" }
       """
-    When "Eddie Editor" exports the entry "Launch *now* <b>today</b>" as Markdown
+    When "Eddie Editor" exports the entry "Launch this process_name_type.c <b>today</b>" as Markdown
     And the job worker runs
     Then the exported zip holds the files:
-      | Launch _now_ _b_today_b_.md |
+      | Launch this process_name_type.c _b_today_b_.md |
     And the exported Markdown shows:
       """
-      # Launch \*now\* \<b\>today\</b\>
+      # Launch this process_name_type.c <b>today</b>
       """
     And the exported Markdown shows:
       """
-      \# Not a heading\
-      1\. Not a list\
-      \[a link\](https://example.com)
+      # Not a heading\
+      1. Not a list\
+      [a link](https://example.com)
+      """
+
+  Scenario: A backslash before a "|" in a table cell stays in the cell's text
+    Given the project has a content type "Tips" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "commands", "displayName": "Commands", "type": "table" }
+      ]
+      """
+    And "Eddie Editor" has created a "Tips" entry with:
+      """
+      { "title": "Search tips", "commands": { "header": ["Command"], "rows": [["grep 'cat\\|dog'"]] } }
+      """
+    When "Eddie Editor" exports the entry "Search tips" as Markdown
+    And the job worker runs
+    Then the exported Markdown shows:
+      """
+      | grep 'cat\\\|dog' |
       """
 
   Scenario: A designed template's lists, tables and blocks for Markdown only

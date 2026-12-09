@@ -25,9 +25,12 @@ export function useDiagramSource(projectId: string, initial: Record<string, Diag
 // What the import buttons take.
 export const DRAWIO_FILE_ACCEPT = '.drawio,.dio,.xml,application/xml,text/xml';
 
+// A diagram value with its render (the caption is the form's to keep).
+export type RenderedDiagram = Required<Omit<DiagramValue, 'caption'>>;
+
 // Has the server render `xml` (which also checks it) and remembers the picture: the value
 // to store, with the render's id and size, or the problem.
-export async function renderDiagram(source: DiagramSource, xml: string): Promise<{ value: Required<DiagramValue> } | { error: string }> {
+export async function renderDiagram(source: DiagramSource, xml: string): Promise<{ value: RenderedDiagram } | { error: string }> {
   const problem = diagramXmlProblem(xml);
   if (problem) return { error: problem };
   try {

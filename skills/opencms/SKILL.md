@@ -43,8 +43,18 @@ python3 scripts/opencms.py blueprints "Demo Project"                       # bui
 python3 scripts/opencms.py install-blueprint "Demo Project" "Meeting notes"   # by id, uid or title, as a copy
 python3 scripts/opencms.py create-entry "Demo Project" press_release @values.json
 python3 scripts/opencms.py update-entry "Demo Project" <entry id> '{"summary": "New text"}'
-python3 scripts/opencms.py workflow "Demo Project" <entry id> in_review
+python3 scripts/opencms.py workflow "Demo Project" <entry id> in_review   # or approved, draft, or a stage's name ("Legal review")
+python3 scripts/opencms.py stages "Demo Project"                           # every stage in order; the project's own with who may move in and out
+python3 scripts/opencms.py add-stage "Demo Project" "Legal review" --moved-in-by editor --moved-out-by "Legal reviewer"   # owners; --before <stage>
+python3 scripts/opencms.py change-stage "Demo Project" "Legal review" --name "Legal sign-off"   # --moved-in-by, --moved-out-by, --before, --last
+python3 scripts/opencms.py remove-stage "Demo Project" "Legal sign-off"     # only with no entries in it
+python3 scripts/opencms.py bulk "Demo Project" move --to "Legal review" --content-type press_release --stage in_review
 python3 scripts/opencms.py history "Demo Project" <entry id>               # saved versions; entry-version for one's values
+python3 scripts/opencms.py compare-versions "Demo Project" <entry id> 3     # what changed since version 3 (--to N: against version N)
+python3 scripts/opencms.py comments "Demo Project" <entry id>              # comment threads (--open: unresolved only)
+python3 scripts/opencms.py comment "Demo Project" <entry id> "@Eddie Editor please check" --field summary   # or --reply-to <comment id>
+python3 scripts/opencms.py resolve-comment "Demo Project" <entry id> <comment id>   # --reopen; edit-comment, delete-comment (your own), mentionable
+python3 scripts/opencms.py presence "Demo Project" <entry id>              # who has it open in the app: viewing or editing
 python3 scripts/opencms.py restore "Demo Project" <entry id> 3              # version 3's values, saved as the newest version
 python3 scripts/opencms.py delete-entry "Demo Project" <entry id>          # only once the user has confirmed: to the Trash for
                                                                           # 30 days (also delete-content-type, delete-global-field, remove-translation)
@@ -65,6 +75,8 @@ python3 scripts/opencms.py upload "Demo Project" ./photo.png               # →
 python3 scripts/opencms.py assets "Demo Project" --search harbor           # files; asset <id|title|name> for one (and its uses)
 python3 scripts/opencms.py update-asset "Demo Project" photo.png --title "Harbor" --alt "Boats at the quay"
 python3 scripts/opencms.py download-asset "Demo Project" Harbor --width 800 --format webp --out ./   # also replace-asset, delete-asset
+python3 scripts/opencms.py create-folder "Demo Project" Logos             # folders: folders, rename-folder, delete-folder (empty ones only)
+python3 scripts/opencms.py move-assets "Demo Project" logo.png mark.png --folder Logos   # or --no-folder; upload --folder, assets --folder <name|none>
 python3 scripts/opencms.py template "Demo Project" "Press kit"             # layout (block) or placeholders (Word, Markdown); update-template
 python3 scripts/opencms.py download-word-template "Demo Project" "Brief (Word)" --out ./   # then replace-word-template; delete-template
 python3 scripts/opencms.py export "Demo Project" <entry id> --format md --out ./   # a zip: <entry>.md + <entry>_images/ (pictures, diagrams)
@@ -73,12 +85,16 @@ python3 scripts/opencms.py upload-markdown-template "Demo Project" brief "Brief 
 python3 scripts/opencms.py import-table "Demo Project" <entry id> budget ./costs.xlsx   # spreadsheet → table field
 python3 scripts/opencms.py export-table "Demo Project" <entry id> budget --out ./      # table field → .xlsx (or --format csv)
 python3 scripts/opencms.py entry-columns "Demo Project" product                 # what entries can be exported with
+python3 scripts/opencms.py entries "Demo Project" --search "north pier"   # titles and text fields; match: {field, text} says where
 python3 scripts/opencms.py export-entries "Demo Project" product --columns title,price --out ./   # entries → .xlsx, a row each
 python3 scripts/opencms.py export-entries "Demo Project" product --stage approved --format csv     # only approved ones (also --mine, --search)
+python3 scripts/opencms.py import-entries "Demo Project" product ./products.xlsx --preview   # a row each → drafts; --preview saves nothing
+python3 scripts/opencms.py import-entries "Demo Project" product ./product.xlsx --update     # rows with an Entry ID update it (--skip-problems)
 python3 scripts/opencms.py render-diagram "Demo Project" ./flow.drawio --out flow.png   # check a draw.io diagram
 python3 scripts/opencms.py import-diagram "Demo Project" <entry id> process_flow ./flow.drawio   # → diagram field
 python3 scripts/opencms.py import-diagram "Demo Project" <entry id> body ./flow.drawio   # → end of a rich text field (--replace N)
 python3 scripts/opencms.py export-diagram "Demo Project" <entry id> process_flow --out ./   # diagram field → .drawio
+python3 scripts/opencms.py set-caption "Demo Project" <entry id> hero "The new pier at dawn"   # printed under the picture (--number N in lists and rich text)
 python3 scripts/opencms.py print-as-table "Demo Project" sdp revision_history   # a group list → a table in Word / PDF
 python3 scripts/opencms.py markdown-field "Demo Project" sdp summary   # text holds Markdown: previewed, printed formatted (--off)
 python3 scripts/opencms.py unique-field "Demo Project" product sku    # no two entries may share a value (--off)
@@ -160,6 +176,16 @@ The `api` command reaches every endpoint the app uses (see `reference/api.md`). 
 - **Signing out is only when asked.** `end-other-sessions` signs the user out of every browser,
   including the one they're using (Claude's token isn't a session, so none is "this one");
   `sign-out-user` does the same to someone else. Say so first. Tokens keep working either way.
+- **Mentions notify people.** "@Name" in a comment tells that project member; mention someone
+  only when the user asks to, and use `mentionable` for the exact names.
+- **Entries follow the project's workflow stages.** With stages of its own, an entry in review
+  is sent on stage by stage ("Send to Legal review"), not approved at once; the entry's
+  `actions.transitions` list where you may move it next. Removing a stage needs it empty.
+- **Check who's editing before changing an entry.** Run `presence` first: if `editing` is above
+  0, someone is changing it in the app right now and your save would make their next save a
+  conflict (they lose what they typed since). Tell the user who, and go ahead only if they say so.
+- **Show what restoring changes.** Before `restore`, run `compare-versions` for that version and
+  show the user its changes (each field's `before` and `after`); restore only once they agree.
 - **Shortening a retention period deletes records for good** at the next daily clean-up (the
   audit log, entry history, export files): `set-retention` only when asked, and say what the
   new period removes first. History always keeps each entry's latest 20 versions.
@@ -185,6 +211,11 @@ The `api` command reaches every endpoint the app uses (see `reference/api.md`). 
   `import-diagram` from a `.drawio` file, after checking the picture with `render-diagram --out`;
   offer a flowchart when content describes a process (**opencms-diagrams** skill). `export-diagram`
   saves one as a `.drawio` file.
+- **Pictures have captions.** Images (in image fields and rich text) and diagrams take a one-line
+  caption printed under them in documents (Markdown: a `<figure>` with a `<figcaption>`) and sent to
+  websites. When a source document has a figure caption ("Figure 3: Harbor layout"), set it with
+  `set-caption` (or `import-diagram --caption`) rather than typing it as a paragraph; see
+  "Captions" in `reference/content-model.md`.
 
 ## Reference
 

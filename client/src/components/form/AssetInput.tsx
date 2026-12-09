@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { FieldDef } from '@opencms/shared';
+import { assetIdOf, assetValue, captionOf, type FieldDef } from '@opencms/shared';
 import { AssetLibrary, AssetThumb } from '../assets/AssetLibrary';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -10,9 +10,13 @@ import Typography from '@mui/material/Typography';
 import CloseIcon from '@mui/icons-material/Close';
 import { Dialog } from '../ui';
 import { useAssets } from './assetContext';
+import { CAPTIONED_PICTURE_WIDTH, CaptionField } from './CaptionField';
+
+interface Chosen { id: string; caption: string }
 
 // Picks the file(s) an asset field holds: previews of what's chosen, and a dialog with
-// the project's assets (where files can be uploaded too).
+// the project's assets (where files can be uploaded too). Each image in an image field has
+// a caption box under it; the value is then { assetId, caption } (the id alone without one).
 export function AssetInput({ field, value, onChange, disabled }: {
   field: Extract<FieldDef, { type: 'asset' }>;
   value: unknown;
@@ -27,30 +31,43 @@ export function AssetInput({ field, value, onChange, disabled }: {
     return <Typography variant="body2" color="text.secondary">{imagesOnly ? 'An image' : 'A file'} from the project’s assets. Files are chosen when editing an entry.</Typography>;
   }
 
-  const ids = field.multiple
-    ? (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [])
-    : typeof value === 'string' && value ? [value] : [];
-  const set = (next: string[]) => onChange(field.multiple ? next : next[0] ?? '');
-  const canAdd = !disabled && (field.multiple || ids.length === 0);
+  const items: Chosen[] = (field.multiple ? (Array.isArray(value) ? value : []) : [value])
+    .flatMap(v => { const id = assetIdOf(v); return id ? [{ id, caption: captionOf(v) }] : []; });
+  const set = (next: Chosen[]) => {
+    const values = next.map(c => assetValue(c.id, c.caption));
+    onChange(field.multiple ? values : values[0] ?? '');
+  };
+  const canAdd = !disabled && (field.multiple || items.length === 0);
+  const width = imagesOnly ? CAPTIONED_PICTURE_WIDTH : 160;
 
   return (
     <Stack spacing={1}>
-      {ids.length > 0 && (
+      {items.length > 0 && (
         <Stack component="ul" direction="row" spacing={1.5} useFlexGap aria-label={`${field.displayName}: chosen files`} sx={{ flexWrap: 'wrap', listStyle: 'none', m: 0, p: 0 }}>
-          {ids.map((id, i) => {
-            const a = source.known[id];
+          {items.map((item, i) => {
+            const a = source.known[item.id];
             const label = a ? a.title : 'Missing file';
             return (
-              <Paper component="li" variant="outlined" key={`${i}:${id}`} sx={{ width: 160, overflow: 'hidden' }}>
+              <Paper component="li" variant="outlined" key={`${i}:${item.id}`} sx={{ width, overflow: 'hidden' }}>
                 <Box sx={{ height: 96 }}>
                   {a
-                    ? <AssetThumb asset={a} size={160} />
+                    ? <AssetThumb asset={a} size={width} />
                     : <Typography variant="body2" color="error" sx={{ display: 'flex', height: '100%', alignItems: 'center', justifyContent: 'center' }}>Missing file</Typography>}
                 </Box>
                 <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', justifyContent: 'space-between', pl: 1, pr: 0.5, py: 0.5 }}>
                   <Typography variant="caption" noWrap sx={{ minWidth: 0 }}>{label}</Typography>
-                  {!disabled && <IconButton size="small" color="error" aria-label={`Remove ${label}`} title="Remove" onClick={() => set(ids.filter((_, j) => j !== i))}><CloseIcon fontSize="small" /></IconButton>}
+                  {!disabled && <IconButton size="small" color="error" aria-label={`Remove ${label}`} title="Remove" onClick={() => set(items.filter((_, j) => j !== i))}><CloseIcon fontSize="small" /></IconButton>}
                 </Stack>
+                {imagesOnly && (
+                  <Box sx={{ px: 1, pb: 1 }}>
+                    <CaptionField
+                      name={field.multiple ? `${field.displayName} ${i + 1}: caption` : `${field.displayName}: caption`}
+                      value={item.caption}
+                      disabled={disabled}
+                      onChange={caption => set(items.map((c, j) => (j === i ? { ...c, caption } : c)))}
+                    />
+                  </Box>
+                )}
               </Paper>
             );
           })}
@@ -67,7 +84,7 @@ export function AssetInput({ field, value, onChange, disabled }: {
             kind={imagesOnly ? 'image' : undefined}
             canUpload={source.canUpload}
             pickUploaded
-            onPick={a => { source.remember(a); set(field.multiple ? [...ids, a.id] : [a.id]); setPicking(false); }}
+            onPick={a => { source.remember(a); set([...(field.multiple ? items : []), { id: a.id, caption: '' }]); setPicking(false); }}
           />
         )}
       </Dialog>

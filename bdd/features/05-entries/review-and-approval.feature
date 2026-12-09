@@ -85,7 +85,7 @@ Feature: Review and approval
       """
     When "Eddie Editor" moves the entry "Kickoff" to "approved"
     Then the request is refused with status 400
-    And the error message contains "can't move from draft to approved"
+    And the error message contains "can't move from Draft to Approved"
 
   Scenario: Approving checks the entry against its content type again
     Given "Cora Contributor" has created a "Brief" entry with:

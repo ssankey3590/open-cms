@@ -48,9 +48,11 @@ Feature: Claude Desktop's connector
       | opencms_copy_field      |
       | opencms_markdown_field  |
       | opencms_unique_field    |
+      | opencms_set_caption     |
       | opencms_import_table    |
       | opencms_export_table    |
       | opencms_export_entries  |
+      | opencms_import_entries  |
       | opencms_team_members    |
       | opencms_project_members |
       | opencms_roles           |
@@ -70,6 +72,7 @@ Feature: Claude Desktop's connector
       | opencms_delete          |
       | opencms_trash           |
       | opencms_assets          |
+      | opencms_asset_folders   |
       | opencms_template        |
       | opencms_environments    |
       | opencms_delivery_tokens |
@@ -81,6 +84,9 @@ Feature: Claude Desktop's connector
       | opencms_sessions        |
       | opencms_retention       |
       | opencms_notifications   |
+      | opencms_comments        |
+      | opencms_presence        |
+      | opencms_workflow_stages |
       | opencms_delete_project  |
       | opencms_api             |
     And every tool says what it does and which arguments it needs
@@ -119,6 +125,21 @@ Feature: Claude Desktop's connector
       { "total": 1, "items": [{ "title": "Ferry timetable" }] }
       """
 
+  Scenario: Searching entries by the text in their fields with a tool
+    Given "Olive Owner" has created a "Press release" entry with:
+      """
+      { "title": "Harbor opens", "contacts": [{ "name": "Ada Lovelace" }] }
+      """
+    When Claude Desktop calls the tool "opencms_list_entries" with:
+      """
+      { "project": "harbor-site", "query": "lovelace" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "total": 1, "items": [{ "title": "Harbor opens", "match": { "field": "Contacts › Name", "text": "Ada Lovelace" } }] }
+      """
+
   Scenario: Exporting entries to a spreadsheet on this computer
     Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
     When Claude Desktop calls the tool "opencms_export_entries" with:
@@ -133,6 +154,40 @@ Feature: Claude Desktop's connector
     And the spreadsheet "Press release.csv" the tool saved has the rows:
       | Headline     |
       | Harbor opens |
+
+  Scenario: Importing entries from a spreadsheet on this computer
+    Given a file "releases.csv" on Claude's computer containing:
+      """
+      Headline,Contacts › Name
+      Ferry timetable,Ada
+      Night market,Cy
+      """
+    When Claude Desktop calls the tool "opencms_import_entries" with:
+      """
+      { "project": "Harbor Site", "content_type": "press_release", "path": "{folder}/releases.csv", "preview": true }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "counts": { "rows": 2, "create": 2, "update": 0, "problems": 0 } }
+      """
+    When Claude Desktop calls the tool "opencms_import_entries" with:
+      """
+      { "project": "Harbor Site", "content_type": "press_release", "path": "{folder}/releases.csv" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "created": 2, "updated": 0, "skipped": 0 }
+      """
+    When Claude Desktop calls the tool "opencms_list_entries" with:
+      """
+      { "project": "harbor-site", "content_type": "press_release" }
+      """
+    Then the tool's result contains:
+      """
+      { "total": 2 }
+      """
 
   Scenario: Changing a team's members with a tool
     Given a user "Pat Person"
@@ -358,6 +413,56 @@ Feature: Claude Desktop's connector
     Then the tool call succeeds
     And the Word file "press-release.docx" the tool saved mentions "{{title}}"
 
+  Scenario: Captioning an image and a diagram with tools
+    Given the project has a content type "Gallery" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "photo", "displayName": "Photo", "type": "asset", "options": { "kind": "image" } },
+        { "uid": "flow", "displayName": "Flow", "type": "diagram" },
+        { "uid": "body", "displayName": "Body", "type": "rich_text" }
+      ]
+      """
+    And "Olive Owner" has uploaded the file "harbor.png"
+    And "Olive Owner" has created a "Gallery" entry with:
+      """
+      { "title": "Harbor", "photo": "{var:harbor.png}",
+        "body": { "type": "doc", "content": [{ "type": "image", "attrs": { "assetId": "{var:harbor.png}", "alt": "Pier" } }] } }
+      """
+    When Claude Desktop calls the tool "opencms_set_caption" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor}", "field": "photo", "caption": "The new pier" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "field": "photo", "caption": "The new pier" }
+      """
+    When Claude Desktop calls the tool "opencms_set_caption" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor}", "field": "body", "number": 1, "caption": "At dawn" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_import_diagram" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor}", "field": "flow", "caption": "Boarding",
+        "xml": "<mxfile><diagram id=\"d\" name=\"Page-1\"><mxGraphModel><root><mxCell id=\"0\"/></root></mxGraphModel></diagram></mxfile>" }
+      """
+    Then the tool call succeeds
+    And the entry "Harbor" holds:
+      """
+      {
+        "photo": { "assetId": "{var:harbor.png}", "caption": "The new pier" },
+        "flow": { "caption": "Boarding" },
+        "body": { "type": "doc", "content": [{ "type": "image", "attrs": { "assetId": "{var:harbor.png}", "alt": "Pier", "caption": "At dawn" } }] }
+      }
+      """
+    When Claude Desktop calls the tool "opencms_set_caption" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor}", "field": "title", "caption": "Nope" }
+      """
+    Then the tool call fails saying "isn't an image, diagram or rich text field"
+
   Scenario: Making a Markdown template and exporting an entry with it, with tools
     Given the job worker is running
     And "Olive Owner" has created a "Press release" entry titled "Harbor opens"
@@ -453,6 +558,25 @@ Feature: Claude Desktop's connector
       """
     When Claude Desktop calls the tool "opencms_entry_history" with:
       """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens today}", "compare": 1 }
+      """
+    Then the tool's result contains:
+      """
+      {
+        "from": { "version": 1 }, "to": { "version": 2, "current": true },
+        "changes": [{ "label": "Headline", "kind": "changed", "before": "Harbor opens", "after": "Harbor opens today" }]
+      }
+      """
+    When Claude Desktop calls the tool "opencms_entry_history" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens today}", "compare": 2, "with": 1 }
+      """
+    Then the tool's result contains:
+      """
+      { "from": { "version": 2 }, "to": { "version": 1 }, "changes": [{ "before": "Harbor opens today", "after": "Harbor opens" }] }
+      """
+    When Claude Desktop calls the tool "opencms_entry_history" with:
+      """
       { "project": "Harbor Site", "entry_id": "{entry:Harbor opens today}", "restore": 1 }
       """
     Then the tool's result contains:
@@ -537,6 +661,166 @@ Feature: Claude Desktop's connector
     Then the tool's result contains:
       """
       { "filename": "harbor.png", "usedBy": [] }
+      """
+
+  Scenario: Sorting files into folders with a tool
+    Given "Olive Owner" has uploaded the file "harbor.png"
+    When Claude Desktop calls the tool "opencms_asset_folders" with:
+      """
+      { "project": "Harbor Site", "action": "create", "name": "Photos" }
+      """
+    Then the tool's result contains:
+      """
+      { "name": "Photos", "assets": 0 }
+      """
+    When Claude Desktop calls the tool "opencms_assets" with:
+      """
+      { "project": "Harbor Site", "action": "move", "assets": ["harbor.png"], "folder": "Photos" }
+      """
+    Then the tool's result contains:
+      """
+      { "moved": 1 }
+      """
+    When Claude Desktop calls the tool "opencms_assets" with:
+      """
+      { "project": "Harbor Site", "folder": "Photos" }
+      """
+    Then the tool's result contains:
+      """
+      { "total": 1, "items": [{ "filename": "harbor.png" }] }
+      """
+    When Claude Desktop calls the tool "opencms_asset_folders" with:
+      """
+      { "project": "Harbor Site", "action": "delete", "folder": "Photos" }
+      """
+    Then the tool call fails saying "Move or delete its 1 file first"
+    When Claude Desktop calls the tool "opencms_asset_folders" with:
+      """
+      { "project": "Harbor Site", "action": "rename", "folder": "Photos", "name": "Harbor" }
+      """
+    And Claude Desktop calls the tool "opencms_asset_folders" with:
+      """
+      { "project": "Harbor Site" }
+      """
+    Then the tool's result contains:
+      """
+      { "unfiled": 0, "items": [{ "name": "Harbor", "assets": 1 }] }
+      """
+
+  Scenario: Discussing an entry in comments with a tool
+    Given "Eddie Editor" is an editor of the project
+    And "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    When Claude Desktop calls the tool "opencms_comments" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "action": "add", "text": "@Eddie Editor please check the contacts", "field": "contacts" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "field": "contacts", "fieldName": "Contacts", "comments": [{ "mentions": [{ "name": "Eddie Editor" }] }] }
+      """
+    And the tool's result "comments.0.id" is remembered as "question"
+    And the first notification of "Eddie Editor" says "Olive Owner mentioned you in a comment on “Harbor opens”"
+    When Claude Desktop calls the tool "opencms_comments" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "action": "reply", "comment": "{var:question}", "text": "Done." }
+      """
+    And Claude Desktop calls the tool "opencms_comments" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "action": "resolve", "comment": "{var:question}" }
+      """
+    Then the tool's result contains:
+      """
+      { "resolved": true, "comments": [{ "body": "@Eddie Editor please check the contacts" }, { "body": "Done." }] }
+      """
+    When Claude Desktop calls the tool "opencms_comments" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}" }
+      """
+    Then the tool's result contains:
+      """
+      { "open": 0, "threads": [{ "resolved": true }] }
+      """
+    When Claude Desktop calls the tool "opencms_comments" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "action": "edit", "comment": "{var:question}", "text": "Please check the contacts" }
+      """
+    Then the tool's result contains:
+      """
+      { "comments": [{ "body": "Please check the contacts" }, { "body": "Done." }] }
+      """
+    When Claude Desktop calls the tool "opencms_comments" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "action": "delete", "comment": "{var:question}" }
+      """
+    Then the tool's result contains:
+      """
+      { "deleted": true }
+      """
+    When Claude Desktop calls the tool "opencms_comments" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "action": "people" }
+      """
+    Then the tool's result contains:
+      """
+      [{ "name": "Eddie Editor" }, { "name": "Olive Owner" }]
+      """
+
+  Scenario: Seeing who has an entry open with a tool
+    Given "Eddie Editor" is an editor of the project
+    And "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And "Eddie Editor" is editing the entry "Harbor opens"
+    When Claude Desktop calls the tool "opencms_presence" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "editing": 1, "people": [{ "name": "Eddie Editor", "state": "editing" }] }
+      """
+
+  Scenario: Adding a review stage and moving an entry into it with tools
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And the entry "Harbor opens" has reached the "in review" stage
+    When Claude Desktop calls the tool "opencms_workflow_stages" with:
+      """
+      { "project": "Harbor Site", "action": "add", "name": "Legal review", "moved_in_by": ["editor"], "moved_out_by": ["admin"] }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "stages": [{ "name": "Legal review", "enter": ["editor"], "leave": ["admin"] }] }
+      """
+    When Claude Desktop calls the tool "opencms_move_entry" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "to": "Legal review" }
+      """
+    Then the tool call succeeds
+    And the entry "Harbor opens" has the stage "Legal review"
+    When Claude Desktop calls the tool "opencms_workflow_stages" with:
+      """
+      { "project": "Harbor Site", "action": "change", "stage": "Legal review", "name": "Legal sign-off" }
+      """
+    Then the tool's result contains:
+      """
+      { "stages": [{ "name": "Legal sign-off", "entries": 1 }] }
+      """
+    When Claude Desktop calls the tool "opencms_bulk" with:
+      """
+      { "project": "Harbor Site", "action": "move", "to": "approved", "entry_ids": ["{entry:Harbor opens}"] }
+      """
+    Then the tool's result contains:
+      """
+      { "summary": "1 approved" }
+      """
+    When Claude Desktop calls the tool "opencms_workflow_stages" with:
+      """
+      { "project": "Harbor Site", "action": "remove", "stage": "Legal sign-off" }
+      """
+    Then the tool's result contains:
+      """
+      { "stages": [], "workflow": [{ "name": "Draft" }, { "name": "In review" }, { "name": "Approved" }] }
       """
 
   Scenario: Doing one thing to many entries at once with a tool

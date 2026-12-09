@@ -10,6 +10,8 @@ describe('notificationText', () => {
 
   it('counts the entries of a bulk action', () => {
     expect(notificationText({ type: 'review_requested', count: 3, title: 'Kickoff', actor: 'Ava Author' })).toBe('Ava Author submitted 3 entries for review');
+    expect(notificationText({ type: 'review_requested', count: 1, title: 'Kickoff', actor: 'Eddie Editor', stage: 'Legal review' })).toBe('Eddie Editor sent “Kickoff” to Legal review');
+    expect(notificationText({ type: 'review_requested', count: 2, title: 'Kickoff', actor: 'Eddie Editor', stage: 'Legal review' })).toBe('Eddie Editor sent 2 entries to Legal review');
     expect(notificationText({ type: 'approved', count: 2, title: 'Kickoff', actor: 'Eddie Editor' })).toBe('Eddie Editor approved 2 of your entries');
     expect(notificationText({ type: 'returned_to_draft', count: 2, title: 'Kickoff', actor: 'Eddie Editor' })).toBe('Eddie Editor returned 2 of your entries to draft');
   });
