@@ -275,14 +275,19 @@ class OpenCMS:
     def create_content_type(self, pid: str, definition: dict) -> dict:
         return self.post(f"/projects/{pid}/content-types", definition)
 
-    def update_content_type(self, pid: str, uid: str, changes: dict, acknowledge: bool = False) -> dict:
-        """Saves changes over the current version (title, description, titleField, schema, formLayout)."""
+    def update_content_type(self, pid: str, uid: str, changes: dict, acknowledge: bool = False, remove_from_templates: bool = False) -> dict:
+        """Saves changes over the current version (title, description, titleField, schema, formLayout). A save that removes
+        fields the content type's block templates print lists them in the 409's details.templateFields (path,
+        entriesWithValue, templates); remove_from_templates=True (with acknowledge, templates.manage) also takes them out of
+        those templates. Ask the user first."""
         cur = self.content_type(pid, uid)
         body = {k: cur.get(k) for k in ("title", "description", "titleField", "schema", "formLayout")}
         body.update(changes)
         body["version"] = cur["version"]
         if acknowledge:
             body["acknowledgeBreakingChanges"] = True
+        if remove_from_templates:
+            body["removeFromTemplates"] = True
         return self.put(f"/projects/{pid}/content-types/{uid}", body)
 
     def delete_content_type(self, pid: str, uid: str) -> dict:
@@ -2166,7 +2171,8 @@ def main(argv: list[str] | None = None) -> int:
     cmd("content-type", "one content type with its schema", pid, (("uid",), {}))
     cmd("create-content-type", "from JSON {title, uid?, description?, titleField?, schema, formLayout?}", pid, (("definition",), {"help": "JSON, @file or -"}))
     cmd("update-content-type", "save changes (JSON with any of title, description, titleField, schema, formLayout)", pid, (("uid",), {}),
-        (("changes",), {"help": "JSON, @file or -"}), (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"}))
+        (("changes",), {"help": "JSON, @file or -"}), (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"}),
+        (("--remove-from-templates",), {"action": "store_true", "help": "also take removed fields out of the document templates that print them"}))
     cmd("delete-content-type", "delete a content type with its templates (none of its entries may be left); can't be undone", pid, (("uid",), {}))
     cmd("content-type-history", "every save of a content type's schema, newest first", pid, (("uid",), {}))
     cmd("delete-global-field", "delete a global field no content type uses", pid, (("uid",), {}))
@@ -2480,7 +2486,7 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "content-types": result = g.content_types(project())
             elif c == "content-type": result = g.content_type(project(), args.uid)
             elif c == "create-content-type": result = g.create_content_type(project(), read_json(args.definition))
-            elif c == "update-content-type": result = g.update_content_type(project(), args.uid, read_json(args.changes), args.acknowledge)
+            elif c == "update-content-type": result = g.update_content_type(project(), args.uid, read_json(args.changes), args.acknowledge, args.remove_from_templates)
             elif c == "move-field":
                 result = g.move_field(project(), args.content_type, args.field, args.into, args.after, args.acknowledge, args.global_field)
             elif c == "copy-field":

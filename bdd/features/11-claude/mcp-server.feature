@@ -941,6 +941,43 @@ Feature: Claude Desktop's connector
     Then the tool call succeeds
     And the entry "Harbor opens" is gone for good
 
+  Scenario: Removing a field from a content type and from the templates that print it, with a tool
+    Given the project has a document template "Press kit" for "Press release" with layout:
+      """
+      [{ "type": "heading", "level": 1, "text": "{{title}}" }, { "type": "table", "path": "contacts", "alias": "row", "columns": [{ "header": "Name", "text": "{{row.name}}" }, { "header": "Email", "text": "{{row.email}}" }] }]
+      """
+    And "Olive Owner" has created a "Press release" entry with:
+      """
+      { "title": "Harbor opens", "contacts": [{ "name": "Ann", "email": "ann@harbor.example" }] }
+      """
+    When Claude Desktop calls the tool "opencms_update_content_type" with:
+      """
+      { "project": "Harbor Site", "uid": "press_release", "changes": { "schema": [
+        { "uid": "title", "displayName": "Headline", "type": "text", "required": true },
+        { "uid": "contacts", "displayName": "Contacts", "type": "group", "multiple": true, "fields": [{ "uid": "name", "displayName": "Name", "type": "text", "required": true }] }
+      ] } }
+      """
+    Then the tool call fails with:
+      """
+      { "status": 409, "details": { "code": "breaking_changes", "templateFields": [{ "path": "Contacts › Email", "entriesWithValue": 1 }] } }
+      """
+    When Claude Desktop calls the tool "opencms_update_content_type" with:
+      """
+      { "project": "Harbor Site", "uid": "press_release", "acknowledge_breaking_changes": true, "remove_from_templates": true, "changes": { "schema": [
+        { "uid": "title", "displayName": "Headline", "type": "text", "required": true },
+        { "uid": "contacts", "displayName": "Contacts", "type": "group", "multiple": true, "fields": [{ "uid": "name", "displayName": "Name", "type": "text", "required": true }] }
+      ] } }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_template" with:
+      """
+      { "project": "Harbor Site", "template": "Press kit" }
+      """
+    Then the tool's result contains:
+      """
+      { "version": 3, "layout": [{ "type": "heading" }, { "type": "table", "columns": [{ "header": "Name" }] }] }
+      """
+
   Scenario: Changing and deleting a template with a tool
     Given the project has a document template "Press kit" for "Press release"
     When Claude Desktop calls the tool "opencms_template" with:

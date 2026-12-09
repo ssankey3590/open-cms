@@ -7,18 +7,20 @@ export interface SchemaChange {
   path: string;          // display path, e.g. 'Contacts › Email'
   message: string;
   breaking: boolean;
+  removed?: string[];    // a removed field or block type: its uid chain (shared/fieldMoves.ts)
 }
 
 export function diffSchemas(before: FieldDef[], after: FieldDef[]): SchemaChange[] {
   const changes: SchemaChange[] = [];
 
-  const walk = (a: FieldDef[], b: FieldDef[], prefix: string) => {
+  const walk = (a: FieldDef[], b: FieldDef[], prefix: string, chain: string[]) => {
     const byUid = new Map(a.map(f => [f.uid, f]));
     const label = (f: FieldDef) => (prefix ? `${prefix} › ${f.displayName}` : f.displayName);
-    const add = (f: FieldDef, message: string, breaking: boolean) => changes.push({ path: label(f), message, breaking });
+    const add = (f: FieldDef, message: string, breaking: boolean, removed?: string[]) =>
+      changes.push({ path: label(f), message, breaking, ...(removed && { removed }) });
 
     for (const old of a) {
-      if (!b.some(f => f.uid === old.uid)) add(old, `Removed (uid "${old.uid}"). Existing values will be hidden.`, true);
+      if (!b.some(f => f.uid === old.uid)) add(old, `Removed (uid "${old.uid}"). Existing values will be hidden.`, true, [...chain, old.uid]);
     }
 
     for (const f of b) {
@@ -40,19 +42,19 @@ export function diffSchemas(before: FieldDef[], after: FieldDef[]): SchemaChange
 
       for (const message of tightened(old, f)) add(f, message, true);
 
-      if (old.type === 'group' && f.type === 'group') walk(old.fields, f.fields, label(f));
+      if (old.type === 'group' && f.type === 'group') walk(old.fields, f.fields, label(f), [...chain, f.uid]);
       if (old.type === 'blocks' && f.type === 'blocks') {
         for (const ob of old.blocks) {
           const nb = f.blocks.find(b => b.uid === ob.uid);
-          if (!nb) add(f, `Block type "${ob.displayName}" removed (uid "${ob.uid}"). Existing blocks of that type are kept in drafts, but must be removed before review or publishing.`, true);
-          else walk(ob.fields, nb.fields, `${label(f)} › ${nb.displayName}`);
+          if (!nb) add(f, `Block type "${ob.displayName}" removed (uid "${ob.uid}"). Existing blocks of that type are kept in drafts, but must be removed before review or publishing.`, true, [...chain, f.uid, ob.uid]);
+          else walk(ob.fields, nb.fields, `${label(f)} › ${nb.displayName}`, [...chain, f.uid, nb.uid]);
         }
         for (const nb of f.blocks) if (!old.blocks.some(b => b.uid === nb.uid)) add(f, `Block type "${nb.displayName}" added`, false);
       }
     }
   };
 
-  walk(before, after, '');
+  walk(before, after, '', []);
   return changes;
 }
 
