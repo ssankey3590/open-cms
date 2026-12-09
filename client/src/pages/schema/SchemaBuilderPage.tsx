@@ -134,7 +134,8 @@ export function ReusableBlockBuilderPage() {
   const contentTypes = useApi<SchemaSummary[]>(`${base}/content-types`);
 
   const back = { label: 'Content model', to: `/projects/${projectId}?tab=model` };
-  if (block.loading || access.loading || contentTypes.loading) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
+  // Only the first load replaces the page: reloads after a save or an update keep it, and the update's message, in place.
+  if ((block.loading && !block.data) || access.loading || contentTypes.loading) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
   if (!block.data || !access.data || !contentTypes.data) {
     return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{block.error || access.error || contentTypes.error || 'Not found'}</ErrorText></AppShell>;
   }
@@ -157,7 +158,9 @@ export function ReusableBlockBuilderPage() {
         onReload={block.reload}
       />
       <Box sx={{ mt: 3 }}>
+        {/* Starts afresh for each new version (what needs updating changes), not after an update. */}
         <ReusableBlockUpdates
+          key={block.data.version}
           path={`${base}/reusable-blocks/${uid}`}
           block={block.data}
           canApply={access.data.permissions.includes('content_types.manage')}
