@@ -1,9 +1,9 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { CUSTOMIZABLE_ROLES, MAX_FIELD_MOVES, UID_PATTERN, checkMoves, moveChanges, resolveSchema, toUid, searchSignature, uniqueSignature, withMovesMade, type FieldDef } from '@opencms/shared';
+import { CUSTOMIZABLE_ROLES, MAX_FIELD_MOVES, UID_PATTERN, toUid, type FieldDef } from '@opencms/shared';
 import { collections, withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
-import { HttpError, badRequest, conflict, notFound, stale } from '../http/errors';
+import { HttpError, conflict, notFound } from '../http/errors';
 import { parseBody } from '../http/validate';
 import { requireAnyPermission, requirePermission } from '../middleware/access';
 import { recordAudit, target } from '../services/audit';
@@ -11,18 +11,16 @@ import {
   checkContentTypeSchema,
   checkFormLayout,
   contentTypeDto,
-  diffContentType,
   loadContentTypeUids,
   loadGlobalFieldMap,
+  loadReusableVersions,
   parseUid,
   requireAcknowledgement,
   snapshotContentType,
 } from '../services/schemas';
 import { teamSectionBlocks } from '../services/sections';
-import { moveEntryValues } from '../services/fieldMoves';
+import { contentTypeReach, planContentTypeSave, saveContentType, staleContentType } from '../services/contentTypeSaves';
 import { notTrashed } from '../services/entries';
-import { recomputeUniqueKeys } from '../services/uniqueValues';
-import { rebuildSearch } from '../services/search';
 
 // Mounted at /api/projects/:projectId/content-types (after loadProject).
 const router = Router({ mergeParams: true });
@@ -70,7 +68,8 @@ router.post('/', canManage, async (req: Request, res: Response) => {
 
   const titleField = body.titleField ?? 'title';
   // It may link to itself (e.g. related articles).
-  const schema = checkContentTypeSchema(body.schema ?? DEFAULT_SCHEMA, titleField, globalFields, [...await loadContentTypeUids(repos), uid], await teamSectionBlocks(req.project!.teamId));
+  const schema = checkContentTypeSchema(body.schema ?? DEFAULT_SCHEMA, titleField, globalFields, [...await loadContentTypeUids(repos), uid], await teamSectionBlocks(req.project!.teamId),
+    await loadReusableVersions(repos, body.schema));
   const formLayout = checkFormLayout(body.formLayout ?? { steps: [] }, schema);
   if (await repos.contentTypes.findOne({ uid })) throw conflict(`A content type with uid "${uid}" already exists`);
 
@@ -122,47 +121,16 @@ router.put('/:uid', canManage, async (req: Request<{ uid: string }>, res: Respon
 
   const current = await repos.contentTypes.findOne({ uid });
   if (!current) throw notFound('Content type not found');
-  if (current.version !== body.version) {
-    throw stale('This content type was changed by someone else. Reload and try again.');
-  }
+  if (current.version !== body.version) throw staleContentType();
 
   const globalFields = await loadGlobalFieldMap(repos);
-  const schema = checkContentTypeSchema(body.schema, body.titleField, globalFields, await loadContentTypeUids(repos), await teamSectionBlocks(req.project!.teamId));
+  const reusable = await loadReusableVersions(repos, body.schema);
+  const schema = checkContentTypeSchema(body.schema, body.titleField, globalFields, await loadContentTypeUids(repos), await teamSectionBlocks(req.project!.teamId), reusable);
   const formLayout = checkFormLayout(body.formLayout ?? current.formLayout ?? { steps: [] }, schema);
-  const [before, after] = [resolveSchema(current.schema, globalFields), resolveSchema(schema, globalFields)];
-  const moveProblems = checkMoves(body.moves, before, after, { before: current.schema, after: schema });
-  if (moveProblems.length) throw badRequest(`Some moves can't be made: ${moveProblems.join('; ')}`, { code: 'invalid_moves', problems: moveProblems });
-  // Compared as if the moves had been made in the old schema: a moved field isn't "removed".
-  const changes = [...diffContentType(withMovesMade(current.schema, body.moves), schema, globalFields), ...moveChanges(body.moves, before, after)];
-  if (changes.some(c => c.breaking)) {
-    const [entryCount, publishedCount] = await Promise.all([
-      repos.entries.countDocuments({ contentTypeUid: uid }),
-      repos.published.countDocuments({ contentTypeUid: uid }),
-    ]);
-    requireAcknowledgement(changes, body.acknowledgeBreakingChanges, { entryCount, publishedCount });
-  }
+  const plan = await planContentTypeSave(repos, current, { title: body.title, description: body.description, titleField: body.titleField, schema, formLayout }, body.moves, globalFields);
+  if (plan.changes.some(c => c.breaking)) requireAcknowledgement(plan.changes, body.acknowledgeBreakingChanges, await contentTypeReach(repos, uid));
 
-  const next = { title: body.title, description: body.description, titleField: body.titleField, schema, formLayout };
-  await withTransaction(async session => {
-    const result = await repos.contentTypes.updateOne(
-      { uid, version: body.version },
-      { $set: { ...next, updatedBy: req.user!.id, updatedAt: new Date() }, $inc: { version: 1 } },
-      { session },
-    );
-    if (result.matchedCount === 0) throw stale('This content type was changed by someone else. Reload and try again.');
-
-    await snapshotContentType(repos, { uid, version: body.version + 1, ...next }, globalFields, 'updated', req.user!.id, session);
-    const entriesMoved = await moveEntryValues(repos, uid, body.version + 1, body.moves, before, after, req.user!.id, session);
-    // The keys entries' unique values reserve (409 duplicate_values while entries share one).
-    if (body.moves.length || uniqueSignature(before) !== uniqueSignature(after)) await recomputeUniqueKeys(repos, uid, after, session);
-    // What the search looks in (text fields added, removed, renamed or moved).
-    if (body.moves.length || searchSignature(before) !== searchSignature(after)) await rebuildSearch(repos, uid, after, session);
-    await recordAudit({
-      projectId: req.project!._id, actorId: req.user!.id, action: 'content_type.updated', target: target('content_type', uid),
-      details: { version: body.version + 1, changes: changes.map(c => `${c.path}: ${c.message}`), ...(body.moves.length && { moves: body.moves, entriesMoved }) },
-    }, session);
-  });
-
+  await withTransaction(session => saveContentType(repos, plan, req.user!.id, 'updated', session));
   res.json(contentTypeDto((await repos.contentTypes.findOne({ uid }))!));
 });
 
@@ -236,12 +204,12 @@ router.get('/:uid/versions', canRead, async (req: Request<{ uid: string }>, res:
   })));
 });
 
-// Titles of the content types and global fields with a reference field linking to `uid`.
+// Titles of the content types, global fields and reusable blocks with a reference field linking to `uid`.
 async function referencingSchemas(repos: ReturnType<typeof forProject>, uid: string): Promise<string[]> {
   const links = (fields: FieldDef[]): boolean => fields.some(f =>
     (f.type === 'reference' && f.refTo.includes(uid)) || (f.type === 'group' && links(f.fields)) || (f.type === 'blocks' && f.blocks.some(b => links(b.fields))));
-  const [types, globals] = await Promise.all([repos.contentTypes.find({ uid: { $ne: uid } }).toArray(), repos.globalFields.find().toArray()]);
-  return [...types, ...globals].filter(s => links(s.schema)).map(s => s.title);
+  const [types, globals, blocks] = await Promise.all([repos.contentTypes.find({ uid: { $ne: uid } }).toArray(), repos.globalFields.find().toArray(), repos.reusableBlocks.find().toArray()]);
+  return [...types, ...globals, ...blocks.map(b => ({ title: b.title, schema: b.fields }))].filter(s => links(s.schema)).map(s => s.title);
 }
 
 export default router;

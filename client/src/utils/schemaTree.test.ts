@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FieldDef } from '@opencms/shared';
 import {
-  allUidChains, appendField, canMoveTo, dropMovesUnder, originOf, pasteField, pasteProblem, placeChoices, recordMove, renameInMoves, followsDisplayName, getField, issueTarget, moveField, moveFieldTo, placeField, removeField, uidChain, uidFromName, uniqueUid, updateField,
+  allUidChains, appendField, canMoveTo, dropMovesUnder, inReusableBlock, originOf, pasteField, pasteProblem, placeChoices, recordMove, renameInMoves, followsDisplayName, getField, issueTarget, moveField, moveFieldTo, placeField, removeField, uidChain, uidFromName, uniqueUid, updateField,
 } from './schemaTree';
 
 const text = (uid: string): FieldDef => ({ uid, displayName: uid, type: 'text' });
@@ -262,5 +262,52 @@ describe('copy and paste', () => {
     expect(pasteProblem(schema, library, [1], 'content-type')).toMatch(/top-level/);
     expect(pasteProblem([library], library, [], 'content-type')).toMatch(/Only one field/);
     expect(pasteProblem([library], group, [0], 'content-type')).toMatch(/team’s sections/);
+  });
+});
+
+describe('reusable blocks in the tree', () => {
+  const media = { uid: 'media', displayName: 'Media', type: 'group' as const, fields: [text('caption'), { uid: 'extra', displayName: 'Extra', type: 'group' as const, fields: [text('note')] }], source: { uid: 'media_panel', version: 2 } };
+  const schema: FieldDef[] = [
+    text('title'),
+    { uid: 'body', displayName: 'Body', type: 'blocks', blocks: [{ uid: 'quote', displayName: 'Quote', type: 'group', fields: [text('text')] }, media] },
+    { uid: 'box', displayName: 'Box', type: 'group', fields: [text('inside')] },
+  ];
+
+  it('knows which fields belong to a reusable block', () => {
+    expect(inReusableBlock(schema, [1, 1, 0])).toBe(true);
+    expect(inReusableBlock(schema, [1, 1, 1, 0])).toBe(true);
+    // The block type itself is the content type's: its name and help text can change.
+    expect(inReusableBlock(schema, [1, 1])).toBe(false);
+    expect(inReusableBlock(schema, [1, 0, 0])).toBe(false);
+    expect(inReusableBlock(schema, [0])).toBe(false);
+  });
+
+  it('keeps fields from moving into or out of a reusable block', () => {
+    expect(canMoveTo(schema, [2, 0], [1, 1])).toBe(false);
+    expect(canMoveTo(schema, [1, 1, 0], [2])).toBe(false);
+    expect(canMoveTo(schema, [1, 1, 0], [1, 1, 1])).toBe(false);
+    // The block type moves among the others.
+    expect(canMoveTo(schema, [1, 1], [1])).toBe(true);
+  });
+
+  it('refuses a paste into a reusable block', () => {
+    expect(pasteProblem(schema, text('more'), [1, 1], 'content-type')).toBe('The fields of a reusable block are changed in the reusable block');
+    expect(pasteProblem(schema, text('more'), [1, 1, 1], 'content-type')).toBe('The fields of a reusable block are changed in the reusable block');
+    expect(pasteProblem(schema, text('more'), [1, 0], 'content-type')).toBeNull();
+  });
+
+  it('pastes a copy of a reusable block as a block type of its own', () => {
+    const pasted = pasteField(schema, media, [1], 'content-type');
+    expect(getField(pasted.schema, pasted.path)).toEqual({ uid: 'media_copy', displayName: 'Media (copy)', type: 'group', fields: media.fields });
+  });
+
+  it('applies a reusable block’s own rules to what’s pasted into one', () => {
+    const blocks: FieldDef = { uid: 'inner', displayName: 'Inner', type: 'blocks', blocks: [] };
+    const global: FieldDef = { uid: 'addr', displayName: 'Address', type: 'global_field', globalFieldUid: 'address' };
+    expect(pasteProblem([text('a')], blocks, [], 'reusable-block')).toBe('A reusable block can’t contain a modular blocks field');
+    expect(pasteProblem([text('a')], global, [], 'reusable-block')).toBe('A reusable block can’t contain a global field');
+    expect(pasteProblem([text('a')], { uid: 'who', displayName: 'Who', type: 'reference', refTo: ['person'] }, [], 'reusable-block')).toBeNull();
+    const pasted = pasteField([text('a')], { ...text('name'), localized: true }, [], 'reusable-block');
+    expect(getField(pasted.schema, pasted.path)).toEqual(text('name'));
   });
 });

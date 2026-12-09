@@ -87,6 +87,7 @@ Feature: Claude Desktop's connector
       | opencms_comments        |
       | opencms_presence        |
       | opencms_workflow_stages |
+      | opencms_reusable_blocks |
       | opencms_delete_project  |
       | opencms_api             |
     And every tool says what it does and which arguments it needs
@@ -316,6 +317,49 @@ Feature: Claude Desktop's connector
     Then the tool's result contains:
       """
       { "uid": "address", "version": 2, "schema": [{ "uid": "street" }, { "uid": "city" }] }
+      """
+
+  Scenario: Making a reusable block and updating a content type to its new version with a tool
+    Given the project has a content type "Story" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "body", "displayName": "Body", "type": "blocks", "blocks": [
+          { "uid": "quote", "displayName": "Quote", "type": "group", "fields": [{ "uid": "text", "displayName": "Text", "type": "text" }] }
+        ] }
+      ]
+      """
+    When Claude Desktop calls the tool "opencms_reusable_blocks" with:
+      """
+      { "project": "Harbor Site", "action": "create", "definition": { "title": "Media panel", "fields": [{ "uid": "caption", "displayName": "Caption", "type": "text" }] } }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_reusable_blocks" with:
+      """
+      { "project": "Harbor Site", "action": "add_to_content_type", "uid": "media_panel", "content_type": "story", "blocks_field": "body" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_reusable_blocks" with:
+      """
+      { "project": "Harbor Site", "action": "update", "uid": "media_panel", "changes": { "fields": [{ "uid": "credit", "displayName": "Credit", "type": "text" }] } }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_reusable_blocks" with:
+      """
+      { "project": "Harbor Site", "action": "apply", "uid": "media_panel", "content_types": ["story"] }
+      """
+    Then the tool call fails with:
+      """
+      { "status": 409, "details": { "code": "breaking_changes" } }
+      """
+    When Claude Desktop calls the tool "opencms_reusable_blocks" with:
+      """
+      { "project": "Harbor Site", "action": "apply", "uid": "media_panel", "content_types": ["story"], "acknowledge": true }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "updated": [{ "uid": "story", "version": 3 }] }
       """
 
   Scenario: Taking an entry through review and publishing it with tools

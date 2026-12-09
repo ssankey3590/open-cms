@@ -1,7 +1,11 @@
 import type { ClientSession, ObjectId } from 'mongodb';
 import {
   UID_PATTERN,
+  blockSources,
   diffSchemas,
+  reusableBlockIssues,
+  versionKey,
+  withReusableBlocks,
   validateFormLayout,
   resolveSchema,
   validateSchema,
@@ -11,6 +15,7 @@ import {
   type FieldDef,
   type FormLayout,
   type GlobalFieldMap,
+  type ReusableBlockVersions,
   type SchemaChange,
 } from '@opencms/shared';
 import type { ProjectRepos } from '../db/projectScope';
@@ -33,12 +38,21 @@ export async function loadGlobalFieldMap(repos: ProjectRepos, session?: ClientSe
   return Object.fromEntries(docs.map(g => [g.uid, { title: g.title, schema: g.schema }]));
 }
 
+// The versions of reusable blocks a (not yet checked) schema asks for, for checkContentTypeSchema.
+export async function loadReusableVersions(repos: ProjectRepos, schema: unknown, session?: ClientSession): Promise<ReusableBlockVersions> {
+  const wanted = blockSources(schema);
+  if (wanted.length === 0) return {};
+  const docs = await repos.reusableBlockVersions.find({ $or: wanted.map(w => ({ blockUid: w.uid, version: w.version })) }, { session }).toArray();
+  return Object.fromEntries(docs.map(d => [versionKey({ uid: d.blockUid, version: d.version }), { fields: d.fields, ...(d.titleField && { titleField: d.titleField }) }]));
+}
+
 // 400 with the builder-friendly issue list ({ path, message }) when invalid. A blocks
 // field that uses the team's sections gets them (`sections`, from teamSectionBlocks),
-// whatever block types the request sent.
-export function checkContentTypeSchema(schema: unknown, titleField: string, globalFields: GlobalFieldMap, contentTypes: string[], sections: BlockDef[]): FieldDef[] {
-  const result = validateSchema(withLibrarySections(schema, sections), { globalFields, contentTypes });
-  const issues = result.schema ? validateTitleField(result.schema, titleField) : result.issues;
+// whatever block types the request sent; a block type that uses a reusable block gets
+// that version's fields (`reusable`, from loadReusableVersions).
+export function checkContentTypeSchema(schema: unknown, titleField: string, globalFields: GlobalFieldMap, contentTypes: string[], sections: BlockDef[], reusable: ReusableBlockVersions): FieldDef[] {
+  const result = validateSchema(withReusableBlocks(withLibrarySections(schema, sections), reusable), { globalFields, contentTypes });
+  const issues = result.schema ? [...reusableBlockIssues(result.schema, reusable), ...validateTitleField(result.schema, titleField)] : result.issues;
   if (!result.schema || issues.length) throw badRequest('Invalid schema', { code: 'invalid_schema', issues });
   return result.schema;
 }

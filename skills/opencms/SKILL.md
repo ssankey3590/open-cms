@@ -39,6 +39,8 @@ python3 scripts/opencms.py content-type "Demo Project" meeting_notes        # sc
 python3 scripts/opencms.py create-content-type "Demo Project" @press_release.json
 python3 scripts/opencms.py create-project "Demo Team" "Intranet"           # team admins; you own it
 python3 scripts/opencms.py update-global-field "Demo Project" address @address.json   # content types using it get it too
+python3 scripts/opencms.py add-reusable-block "Demo Project" article body media_panel   # a reusable block as a block type of a blocks field
+python3 scripts/opencms.py reusable-block-updates "Demo Project" media_panel   # what its latest version would change; then apply-reusable-block
 python3 scripts/opencms.py blueprints "Demo Project"                       # built-in and team library items
 python3 scripts/opencms.py install-blueprint "Demo Project" "Meeting notes"   # by id, uid or title, as a copy
 python3 scripts/opencms.py create-entry "Demo Project" press_release @values.json
@@ -207,6 +209,11 @@ The `api` command reaches every endpoint the app uses (see `reference/api.md`). 
   each) rather than asking for a new content type. When a document needs a kind of page the team
   doesn't have, suggest a new section to a team admin (`create-section`); it reaches every project
   of the team (see "Flexible documents" in `reference/content-model.md`).
+- **Reusable blocks change content types only when asked.** `update-reusable-block` saves a new
+  version; content types keep theirs. Show the user `reusable-block-updates` before
+  `apply-reusable-block`, and ask before `--acknowledge` (see "Reusable blocks" in
+  `reference/content-model.md`). When several content types need the same block type, suggest a
+  reusable block rather than copying it.
 - **Diagrams are draw.io XML.** Fill `diagram` fields, or add diagrams to rich text, with
   `import-diagram` from a `.drawio` file, after checking the picture with `render-diagram --out`;
   offer a flowchart when content describes a process (**opencms-diagrams** skill). `export-diagram`

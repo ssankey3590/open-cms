@@ -142,7 +142,7 @@ TOOLS: list[dict] = [
                      "required": ["project", "content_type", "field"]}},
     {"name": "opencms_copy_field",
      "description": "Copy a field with everything in it (a group's fields, a blocks field's block types) and paste it into the same or another "
-                    "schema, as the builder's Copy and Paste do. source and to: a content type's uid, global:<uid> for a global field or "
+                    "schema, as the builder's Copy and Paste do. source and to: a content type's uid, global:<uid> for a global field, block:<uid> for a reusable block or "
                     "section:<uid> for a section of the project's team. field and into are uid paths (contacts.email; sections.hero is a block "
                     "type of the blocks field sections; into '' is the top level, into a blocks field pastes a group or block type as a block "
                     "type). A taken uid gets a new one, a taken name ' (copy)'. Only new fields: values aren't copied.",
@@ -162,7 +162,7 @@ TOOLS: list[dict] = [
                     "Markdown preview; documents print it formatted where the template prints formatted text (the default template, a "
                     "richText block) and as plain text in {{placeholders}}; websites get the Markdown as typed. Not for a field with a "
                     "format (email, URL…), a list of values or the title field.",
-     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "schema": S("a content type's uid, global:<uid> or section:<uid>"),
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "schema": S("a content type's uid, global:<uid>, block:<uid> or section:<uid>"),
                      "field": S("the field's uid path (contacts.note; through blocks, pages.quote.text)"),
                      "markdown": {"type": "boolean", "description": "default true"}}, "required": ["project", "schema", "field"]}},
     {"name": "opencms_unique_field",
@@ -386,6 +386,26 @@ TOOLS: list[dict] = [
                      "moved_in_by": {"type": "array", "items": {"type": "string"}, "description": "add / change: roles that may move entries into it"},
                      "moved_out_by": {"type": "array", "items": {"type": "string"}, "description": "add / change: roles that may move entries out of it"},
                      "before": S("add / change: put it before this stage of its own"), "last": {"type": "boolean", "description": "change: move it last"}},
+                     "required": ["project"]}},
+    {"name": "opencms_reusable_blocks",
+     "description": "Reusable blocks: block types defined once for the project (an image with a caption, a quote…) that the modular "
+                    "blocks fields of many content types offer, each place at a version. action list, get (uid: its fields and usedBy, "
+                    "the content types using it and at which version), create (definition: {title, uid?, description?, titleField?, "
+                    "fields}; the fields of a block type, no blocks, global fields, translatable or unique fields), update (uid, changes: "
+                    "any of title, description, titleField, fields, moves; saves a new version and changes no content type), delete "
+                    "(uid; only while no content type uses it), add_to_content_type (uid, content_type, blocks_field: the blocks field's "
+                    "uid path; optional as_uid, name), updates (uid: what the latest version would change in each content type using an "
+                    "older one) and apply (uid, content_types: default all on an older version; gives them the latest version, values of "
+                    "moved fields move along; changes that could affect entries fail with 409 breaking_changes until acknowledge is true: "
+                    "show them to the user first).",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "get", "create", "update", "delete", "add_to_content_type", "updates", "apply"]),
+                     "uid": S("the reusable block's uid"), "definition": OBJ("create: {title, uid?, description?, titleField?, fields}"),
+                     "changes": OBJ("update: any of title, description, titleField, fields, moves"),
+                     "content_type": S("add_to_content_type: the content type's uid"), "blocks_field": S("add_to_content_type: the blocks field's uid path"),
+                     "as_uid": S("add_to_content_type: the block type's uid (default: the block's)"), "name": S("add_to_content_type: its name (default: the block's title)"),
+                     "content_types": {"type": "array", "items": {"type": "string"}, "description": "apply: content type uids (default: all on an older version)"},
+                     "acknowledge": {"type": "boolean", "description": "apply: confirm changes that could affect existing entries"}},
                      "required": ["project"]}},
     {"name": "opencms_bulk",
      "description": "Do one thing to many entries at once (at most 100), as the app's selection toolbar does: action publish or "
@@ -706,6 +726,20 @@ def call_tool(name: str, a: dict):
         if action == "change":
             return g.change_stage(p, a["stage"], a.get("name"), a.get("moved_in_by"), a.get("moved_out_by"), a.get("before"), bool(a.get("last")))
         if action == "remove": return g.remove_stage(p, a["stage"])
+        raise OpenCMSError(400, f"Unknown action {action}")
+    if name == "opencms_reusable_blocks":
+        p, action = pid(), a.get("action") or "list"
+        if action == "list": return g.reusable_blocks(p)
+        if action == "create": return g.create_reusable_block(p, a.get("definition") or {})
+        if not a.get("uid"):
+            raise OpenCMSError(400, f"Say which reusable block to {action}: uid")
+        if action == "get": return g.reusable_block(p, a["uid"])
+        if action == "update": return g.update_reusable_block(p, a["uid"], a.get("changes") or {})
+        if action == "delete": return g.delete_reusable_block(p, a["uid"])
+        if action == "add_to_content_type":
+            return g.add_reusable_block(p, a.get("content_type") or "", a.get("blocks_field") or "", a["uid"], a.get("as_uid"), a.get("name"))
+        if action == "updates": return g.reusable_block_updates(p, a["uid"])
+        if action == "apply": return g.apply_reusable_block(p, a["uid"], a.get("content_types"), bool(a.get("acknowledge")))
         raise OpenCMSError(400, f"Unknown action {action}")
     if name == "opencms_bulk":
         if not a.get("entry_ids") and not a.get("content_type"):

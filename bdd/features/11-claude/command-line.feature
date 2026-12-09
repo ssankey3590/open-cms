@@ -481,6 +481,48 @@ Feature: Claude's command line
       { "version": 2, "schema": [{ "uid": "street" }, { "uid": "city" }] }
       """
 
+  Scenario: Making a reusable block, offering it in a content type and updating it there
+    Given the project has a content type "Story" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "body", "displayName": "Body", "type": "blocks", "blocks": [
+          { "uid": "quote", "displayName": "Quote", "type": "group", "fields": [{ "uid": "text", "displayName": "Text", "type": "text" }] }
+        ] }
+      ]
+      """
+    When Claude runs `opencms.py create-reusable-block "Harbor Site" '{"title": "Media panel", "fields": [{"uid": "caption", "displayName": "Caption", "type": "text"}]}'`
+    Then the command succeeds
+    When Claude runs `opencms.py add-reusable-block "Harbor Site" story body media_panel`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "version": 2, "schema": [{ "uid": "title" }, { "uid": "body", "blocks": [{ "uid": "quote" }, { "uid": "media_panel", "displayName": "Media panel", "source": { "uid": "media_panel", "version": 1 } }] }] }
+      """
+    When Claude runs `opencms.py update-reusable-block "Harbor Site" media_panel '{"fields": [{"uid": "caption", "displayName": "Caption", "type": "text"}, {"uid": "credit", "displayName": "Credit", "type": "text"}]}'`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "version": 2 }
+      """
+    When Claude runs `opencms.py reusable-block-updates "Harbor Site" media_panel`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "version": 2, "contentTypes": [{ "uid": "story", "changes": [{ "path": "Body › Media panel › Credit", "message": "Added", "breaking": false }] }] }
+      """
+    When Claude runs `opencms.py apply-reusable-block "Harbor Site" media_panel`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "updated": [{ "uid": "story", "version": 3 }] }
+      """
+    When Claude runs `opencms.py reusable-block "Harbor Site" media_panel`
+    Then the command's output contains:
+      """
+      { "version": 2, "usedBy": [{ "uid": "story", "uses": [{ "label": "Body › Media panel", "version": 2 }] }] }
+      """
+
   Scenario: Adding a blueprint by its title
     When Claude runs `opencms.py blueprints "Harbor Site"`
     Then the command succeeds

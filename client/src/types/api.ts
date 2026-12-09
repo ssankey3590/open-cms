@@ -185,9 +185,39 @@ export interface GlobalField {
   usedBy: { uid: string; title: string }[];
 }
 
+// A block type defined once for the project (shared/reusableBlocks.ts). usedBy: from
+// GET /reusable-blocks/:uid, the content types using it and the version each place has.
+export interface ReusableBlock {
+  uid: string;
+  title: string;
+  description: string;
+  titleField: string | null;
+  fields: FieldDef[];
+  fieldCount: number;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  usedBy?: ReusableBlockUser[];
+}
+
+export interface ReusableBlockUser {
+  uid: string;
+  title: string;
+  version: number;
+  uses: { label: string; version: number; chain: string[] }[];
+}
+
+// GET /reusable-blocks/:uid/updates: what the latest version would change in each content
+// type using an older one (problem: why it can't be updated).
+export interface ReusableBlockUpdates {
+  uid: string;
+  version: number;
+  contentTypes: (ReusableBlockUser & { changes: SchemaChange[]; entryCount: number; problem?: string })[];
+}
+
 export interface SchemaVersion {
   version: number;
-  reason: 'created' | 'updated' | 'global_field_updated' | 'sections_updated';
+  reason: 'created' | 'updated' | 'global_field_updated' | 'sections_updated' | 'reusable_block_updated';
   createdBy: string | null;
   createdAt: string;
 }
@@ -197,7 +227,7 @@ export interface InvalidSchemaDetails { code: 'invalid_schema'; issues: SchemaIs
 export interface BreakingChangesDetails {
   code: 'breaking_changes';
   changes: SchemaChange[];
-  usedBy?: { uid: string; title: string }[];   // global fields
+  usedBy?: { uid: string; title: string }[];   // global fields, reusable block updates
   entryCount?: number;                         // content types
 }
 export interface InvalidFormLayoutDetails { code: 'invalid_form_layout'; issues: LayoutIssue[] }

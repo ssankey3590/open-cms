@@ -9,6 +9,9 @@ usually by admins ("Manage content types" and "Manage global fields" permissions
 - **Form steps** split a long form into pages. See [Form steps](03-form-steps.md).
 - **Global fields** are groups of fields you reuse across content types. See
   [Global fields](04-global-fields.md).
+- **Reusable blocks** are block types you define once and offer in the modular blocks fields of many
+  content types, updating each one to a new version when you choose. See
+  [Reusable blocks](04-reusable-blocks.md).
 - **Flexible documents** let writers add pages as they write, from the team's sections. See
   [Flexible documents](06-flexible-documents.md).
 - **Blueprints** and the **team library** copy ready-made content types between projects. See

@@ -4,7 +4,7 @@
 // team's other projects. Copies, not links (docs/design.md §2): a later change to a
 // blueprint doesn't reach projects that already have it.
 import { ObjectId } from 'mongodb';
-import { referencedGlobalFields, resolveSchema, type FieldDef } from '@opencms/shared';
+import { referencedGlobalFields, resolveSchema, withoutBlockSources, type FieldDef } from '@opencms/shared';
 import { BOSS_BLUEPRINT } from '../blueprints/boss';
 import { collections, withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
@@ -92,7 +92,8 @@ export async function installBlueprint(project: ProjectDoc, id: string, actorId:
   let templates: (Templates[number] & ReturnType<typeof checkTemplate>)[] = [];
   const now = new Date();
   if (isType) {
-    const schema = checkContentTypeSchema(bp.schema, bp.titleField!, globalFields, knownTypes, await teamSectionBlocks(project.teamId));
+    // Reusable blocks are one project's: a copy holds them as ordinary block types.
+    const schema = checkContentTypeSchema(withoutBlockSources(bp.schema), bp.titleField!, globalFields, knownTypes, await teamSectionBlocks(project.teamId), {});
     const formLayout = checkFormLayout(bp.formLayout ?? { steps: [] }, schema);
     templates = bp.templates.map(({ name, ...def }) => ({ name, ...checkTemplate(def, resolveSchema(schema, globalFields)) }));
     ct = { uid: bp.uid, title: bp.title, description: bp.description, titleField: bp.titleField!, schema, formLayout, version: 1, createdBy: actorId, updatedBy: actorId, createdAt: now, updatedAt: now };
@@ -142,7 +143,7 @@ export async function saveToLibrary(project: ProjectDoc, kind: TeamBlueprintDoc[
       repos.globalFields.find({ uid: { $in: referencedGlobalFields(ct.schema) } }).toArray(),
     ]);
     copy = {
-      title: ct.title, description: ct.description, schema: ct.schema, titleField: ct.titleField, formLayout: ct.formLayout ?? { steps: [] },
+      title: ct.title, description: ct.description, schema: withoutBlockSources(ct.schema), titleField: ct.titleField, formLayout: ct.formLayout ?? { steps: [] },
       templates: templates.map(t => ({ name: t.name, layout: t.layout, theme: t.theme, page: t.page })),
       globalFields: globals.map(g => ({ uid: g.uid, title: g.title, description: g.description, schema: g.schema })),
       sourceProjectId: project._id, updatedBy: actorId, updatedAt: now,
