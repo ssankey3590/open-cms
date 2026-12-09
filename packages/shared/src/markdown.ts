@@ -102,8 +102,18 @@ export function escapeMarkdown(text: string): string {
   return text.split(/\r?\n/).join('\\\n');
 }
 
-// A "|" escaped, so it doesn't end a table cell.
-const pipes = (text: string) => text.replace(/\|/g, '\\|');
+// A "|" escaped, so it doesn't end a table cell. A "\" just before a "|" would be read as
+// escaping it too, so the backslashes there are doubled to stay text.
+function pipes(text: string): string {
+  const parts = text.split('|');
+  return parts.map((part, i) => (i < parts.length - 1 ? part + '\\'.repeat(trailingBackslashes(part)) : part)).join('\\|');
+}
+
+function trailingBackslashes(text: string): number {
+  let n = 0;
+  while (n < text.length && text[text.length - 1 - n] === '\\') n++;
+  return n;
+}
 
 // Text in a table cell: on one line.
 const cellText = (text: string) => text.split(/\r?\n/).map(pipes).join('<br>');

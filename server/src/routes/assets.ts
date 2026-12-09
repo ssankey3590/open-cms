@@ -6,7 +6,7 @@ import { collections, withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import type { AssetDoc } from '../db/schema';
 import { HttpError, badRequest, forbidden, notFound } from '../http/errors';
-import { objectIdString, parseBody, parseId } from '../http/validate';
+import { fileBody, objectIdString, parseBody, parseId } from '../http/validate';
 import { requireAnyPermission, requirePermission } from '../middleware/access';
 import { claimFolder } from '../services/assetFolders';
 import { assetDto, assetFile, deleteAssetFiles, fileHeaders, inspectUpload, originalKey, validSignature } from '../services/assets';
@@ -50,7 +50,7 @@ router.get('/', canRead, async (req: Request, res: Response) => {
 
 // The file named in the upload request, checked: an allowed type that matches the content.
 async function readUpload(req: Request) {
-  if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw badRequest('Send the file as the request body');
+  const data = fileBody(req);
   let decoded: string;
   try {
     decoded = decodeURIComponent(req.get('x-filename') ?? 'file');
@@ -61,8 +61,8 @@ async function readUpload(req: Request) {
   const filename = decoded.replace(/[\u0000-\u001f\\/]+/g, '_').trim().slice(0, 200) || 'file';
   const type = assetTypeFor(req.get('content-type') ?? '', filename);
   if (!type) throw badRequest(`That kind of file can't be uploaded. Allowed: ${Object.values(ASSET_TYPES).map(t => t.ext).join(', ')}`);
-  const dims = await inspectUpload(req.body, type);
-  return { data: req.body as Buffer, filename, type, ...dims };
+  const dims = await inspectUpload(data, type);
+  return { data, filename, type, ...dims };
 }
 
 const uploadQuery = z.object({ folder: objectIdString.optional() });

@@ -6,7 +6,7 @@ import { withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import type { ContentTypeDoc, EntryDoc } from '../db/schema';
 import { badRequest, conflict, forbidden, notFound } from '../http/errors';
-import { parseBody, parseId } from '../http/validate';
+import { fileBody, parseBody, parseId } from '../http/validate';
 import { requireAnyPermission, requirePermission } from '../middleware/access';
 import { entryPermissions } from '../services/access';
 import { recordAudit, target } from '../services/audit';
@@ -202,7 +202,7 @@ const rawFile = express.raw({ type: () => true, limit: SPREADSHEET_LIMITS.maxByt
 // The import's file (the raw body, X-Filename its URI-encoded name), read and checked row by row.
 async function importPlan(req: Request) {
   const query = importQuery.parse(req.query);
-  if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw badRequest('Send the file as the request body');
+  const file = fileBody(req);
   let filename: string;
   try {
     filename = decodeURIComponent(req.get('x-filename') ?? '');
@@ -211,7 +211,7 @@ async function importPlan(req: Request) {
   }
   const ctx = await contextFor(req, query.contentType);
   const repos = forProject(req.project!._id);
-  const plan = await planImport(repos, ctx, actor(req), spreadsheetTable(req.body, filename), { update: query.update === 'true' });
+  const plan = await planImport(repos, ctx, actor(req), spreadsheetTable(file, filename), { update: query.update === 'true' });
   return { ctx, repos, plan, skipProblems: query.skipProblems === 'true' };
 }
 

@@ -40,6 +40,7 @@ export async function moveEntry(entry: EntryDoc, access: ProjectAccess, userId: 
   }
   const version = opts.version ?? entry.version;
   if (entry.version !== version) throw staleEntry();
+  const to = transition.to;   // the workflow's own stage key, not the request's
 
   if (transition.requiresValid) {
     const ctx = await loadContentTypeContext(repos, entry.contentTypeUid);
@@ -48,17 +49,17 @@ export async function moveEntry(entry: EntryDoc, access: ProjectAccess, userId: 
     await checkReferences(repos, ctx, entry.fields, { full: true });
   }
 
-  const next: EntryDoc = { ...entry, workflowStage: opts.to, version: entry.version + 1, updatedBy: userId, updatedAt: new Date() };
+  const next: EntryDoc = { ...entry, workflowStage: to, version: entry.version + 1, updatedBy: userId, updatedAt: new Date() };
   const comment = opts.comment || undefined;
-  const change = { from: entry.workflowStage, to: opts.to };
+  const change = { from: entry.workflowStage, to };
   const names = { fromName: label(change.from), toName: label(change.to) };
 
   await withTransaction(async session => {
     // Into one of the project's own stages: as the stages were when this began. The write
     // makes a concurrent change of the stages (which might remove this one) conflict.
-    if (opts.to.startsWith('stage:')) {
+    if (to.startsWith('stage:')) {
       const fresh = await collections().projects.updateOne(
-        { _id: entry.projectId, workflowVersion: access.workflowVersion, 'workflowStages.key': opts.to },
+        { _id: entry.projectId, workflowVersion: access.workflowVersion, 'workflowStages.key': to },
         { $set: { lastStageMoveAt: new Date() } }, { session },
       );
       if (fresh.matchedCount === 0) throw new HttpError(409, 'The workflow stages were changed meanwhile. Reload and try again.', { code: 'stale_workflow' });

@@ -92,6 +92,16 @@ describe('entry import', () => {
     expect(row!.values).toEqual(values);
   });
 
+  it('never writes onto Object.prototype, whatever a field is called', () => {
+    const odd: FieldDef[] = [{ uid: '__proto__', displayName: 'Odd', type: 'group', fields: [{ uid: 'polluted', displayName: 'Polluted', type: 'text' }] }];
+    try {
+      importRows(odd, { header: ['__proto__.polluted'], rows: [['yes']] }, []);
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).polluted;
+    }
+  });
+
   it('merges a row into an entry: groups field by field, lists item by item, blocks as a whole', () => {
     const saved = {
       title: 'Old', budget: 5, photo: 'p',

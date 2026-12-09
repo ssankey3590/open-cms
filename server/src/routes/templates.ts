@@ -6,7 +6,7 @@ import { withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import type { DocumentTemplateDoc } from '../db/schema';
 import { badRequest, notFound, stale } from '../http/errors';
-import { parseBody, parseId } from '../http/validate';
+import { fileBody, parseBody, parseId } from '../http/validate';
 import { requireAnyPermission, requirePermission } from '../middleware/access';
 import { recordAudit, target } from '../services/audit';
 import { DEFAULT_TEMPLATE_NAME, checkTemplate, defaultTemplateFor, templateDto } from '../services/documents';
@@ -74,7 +74,7 @@ const sendFile = (res: Response, file: Buffer, filename: string, type: string) =
 
 // The uploaded file and its name.
 function uploadedFile(req: Request, fallback: string) {
-  if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw badRequest(`Send the ${fallback.slice(fallback.lastIndexOf('.'))} file as the request body`);
+  const file = fileBody(req, `the ${fallback.slice(fallback.lastIndexOf('.'))} file`);
   let filename: string;
   try {
     filename = decodeURIComponent(req.get('x-filename') ?? fallback);
@@ -83,7 +83,7 @@ function uploadedFile(req: Request, fallback: string) {
   }
   // eslint-disable-next-line no-control-regex -- control characters are what this removes
   filename = filename.replace(/[\u0000-\u001f\\/]+/g, '_').trim().slice(0, 200) || fallback;
-  return { file: req.body as Buffer, filename };
+  return { file, filename };
 }
 
 function uploaded(req: Request) {

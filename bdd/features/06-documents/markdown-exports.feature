@@ -245,6 +245,25 @@ Feature: Markdown exports
       [a link](https://example.com)
       """
 
+  Scenario: A backslash before a "|" in a table cell stays in the cell's text
+    Given the project has a content type "Tips" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "commands", "displayName": "Commands", "type": "table" }
+      ]
+      """
+    And "Eddie Editor" has created a "Tips" entry with:
+      """
+      { "title": "Search tips", "commands": { "header": ["Command"], "rows": [["grep 'cat\\|dog'"]] } }
+      """
+    When "Eddie Editor" exports the entry "Search tips" as Markdown
+    And the job worker runs
+    Then the exported Markdown shows:
+      """
+      | grep 'cat\\\|dog' |
+      """
+
   Scenario: A designed template's lists, tables and blocks for Markdown only
     Given the project has a content type "Plan" with schema:
       """

@@ -1,3 +1,4 @@
+import MarkdownIt from 'markdown-it';
 import { describe, expect, it } from 'vitest';
 import type { DocumentIR, DocNode } from './document';
 import type { FieldDef } from './fields';
@@ -95,6 +96,13 @@ describe('renderMarkdown', () => {
       '| Item | Cost |\n| --- | --- |\n| Boats | 1200 |\n| Fuel<br>and oil |  |',
       '|  |  |\n| --- | --- |\n| **State** | Draft \\| final |',
     ].join('\n\n') + '\n');
+  });
+
+  it('keeps backslashes before a "|" in a cell as text', () => {
+    const out = md([{ kind: 'table', header: ['Path', 'Note'], rows: [['C:\\ | D:\\', 'x\\|y and a\\\\|b']] }]);
+    expect(out).toBe('| Path | Note |\n| --- | --- |\n| C:\\ \\| D:\\ | x\\\\\\|y and a\\\\\\\\\\|b |\n');
+    const cells = [...new MarkdownIt().render(out).matchAll(/<td>(.*?)<\/td>/g)].map(m => m[1]);
+    expect(cells).toEqual(['C:\\ | D:\\', 'x\\|y and a\\\\|b']);
   });
 
   it('saves pictures and diagrams in the folder once each, and links to them', () => {

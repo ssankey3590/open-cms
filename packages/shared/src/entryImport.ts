@@ -122,8 +122,11 @@ function place(target: Record<string, unknown>, fields: FieldDef[], steps: Colum
   if (!('field' in step)) return;
   const f = fields.find(x => x.uid === step.field);
   if (!f) return;
+  // Saved schemas only hold valid uids, but this never writes onto Object.prototype either way.
+  const key = f.uid;
+  if (key === '__proto__') return;
   if (i === steps.length - 1) {
-    if (text.trim() === '') { target[f.uid] = emptyValue(f); return; }
+    if (text.trim() === '') { target[key] = emptyValue(f); return; }
     const parts = f.multiple ? split(text, depth).filter(p => p.trim() !== '') : [text];
     const values: unknown[] = [];
     for (const part of parts) {
@@ -131,15 +134,15 @@ function place(target: Record<string, unknown>, fields: FieldDef[], steps: Colum
       if ('problem' in parsed) problem(parsed.problem);
       else values.push(parsed.value);
     }
-    target[f.uid] = f.multiple ? values : values[0] ?? emptyValue(f);
+    target[key] = f.multiple ? values : values[0] ?? emptyValue(f);
     return;
   }
   if (f.type === 'group' && !f.multiple) {
-    const inner = isObject(target[f.uid]) ? target[f.uid] as Record<string, unknown> : (target[f.uid] = {}) as Record<string, unknown>;
+    const inner = isObject(target[key]) ? target[key] as Record<string, unknown> : (target[key] = {}) as Record<string, unknown>;
     place(inner, f.fields, steps, i + 1, text, depth, refs, problem);
     return;
   }
-  const list = Array.isArray(target[f.uid]) ? target[f.uid] as Record<string, unknown>[] : (target[f.uid] = []) as Record<string, unknown>[];
+  const list = Array.isArray(target[key]) ? target[key] as Record<string, unknown>[] : (target[key] = []) as Record<string, unknown>[];
   if (text === '') return;
   const parts = split(text, depth);
   if (f.type === 'group') {

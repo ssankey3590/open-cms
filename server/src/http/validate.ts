@@ -1,6 +1,15 @@
+import type { Request } from 'express';
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
-import { notFound } from './errors';
+import { badRequest, notFound } from './errors';
+
+// The file an upload route's express.raw() read as the body; nothing else (no body, an
+// empty one) is a 400. The typeof check also shows CodeQL it's never a string or array.
+export function fileBody(req: Request, what = 'the file'): Buffer {
+  const body: unknown = req.body;
+  if (typeof body !== 'object' || !Buffer.isBuffer(body) || body.length === 0) throw badRequest(`Send ${what} as the request body`);
+  return body;
+}
 
 // Parses a request body; a ZodError becomes a 400 in errorHandler.
 export function parseBody<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
