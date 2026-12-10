@@ -99,8 +99,9 @@ describe('documents', () => {
   it('exports Markdown, as a zip with its pictures', async () => {
     await ui.exportAs('Export Markdown');
     await page.waitForSelector('::-p-xpath(//a[normalize-space()="Download Markdown"])', { timeout: 30_000 });
-    const href = await page.$eval('::-p-xpath(//a[normalize-space()="Download Markdown"])', a => (a as HTMLAnchorElement).href);
-    const file = await ui.fetchFile(href);
+    const link = await page.$eval('::-p-xpath(//a[normalize-space()="Download Markdown"])', a => ({ href: (a as HTMLAnchorElement).href, name: a.getAttribute('download') }));
+    expect(link.name).toBe('WidgetTracker - BOSS.zip');   // the context diagram is a picture
+    const file = await ui.fetchFile(link.href);
     expect(file).toMatchObject({ status: 200, type: 'application/zip' });
     expect(file.head.startsWith('PK')).toBe(true);
   });
@@ -111,6 +112,25 @@ describe('documents', () => {
     await page.waitForFunction(l => l.querySelectorAll('a[download]').length === 3, { timeout: 10_000 }, list);
     expect(await list.evaluate(l => Array.from(l.querySelectorAll('a'), a => a.textContent))).toEqual(['Download Markdown', 'Download Word', 'Download PDF']);
     await ui.closeHistory();
+  });
+
+  it('exports Markdown without pictures as the .md file alone', async () => {
+    const notes = await ui.api<{ id: string }>(`/projects/${projectId}/entries`, 'POST', { contentType: 'meeting_notes', fields: {
+      title: 'Harbor kickoff', summary: 'We agreed on the opening date.',
+    } });
+    await ui.goto(`/projects/${projectId}/entries/${notes.id}`);
+    await ui.exportAs('Export Markdown');
+    const download = '::-p-xpath(//a[normalize-space()="Download Markdown"])';
+    await page.waitForSelector(download, { timeout: 30_000 });
+    const file = await ui.download(async () => (await page.$(download))!.click());
+    expect(file.name).toBe('Harbor kickoff - Default.md');
+    const text = file.data.toString('utf8');
+    expect(text).toMatch(/^# Harbor kickoff\n/);
+    expect(text).toContain('We agreed on the opening date.');
+
+    // The test files share the database: leave Demo Project as it was.
+    await ui.api(`/projects/${projectId}/entries/${notes.id}`, 'DELETE');
+    await ui.api(`/projects/${projectId}/trash/${notes.id}`, 'DELETE');
   });
 
   it('designs a template, with a live preview', async () => {
