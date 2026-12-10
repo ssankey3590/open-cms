@@ -15,6 +15,7 @@ export * from './trash';
 export * from './scheduling';
 export * from './bulk';
 export * from './retention';
+export * from './releases';
 export * from './notifications';
 export * from './comments';
 export * from './presence';

@@ -323,6 +323,43 @@ export interface ScheduledActionDoc {
   cancelledBy?: ObjectId;
 }
 
+// Project-scoped. A content release (docs/design.md §8 "Content releases"): entries
+// published or unpublished together to one environment. `version` goes up with every change,
+// so a run whose checks were made on an older one conflicts instead of writing.
+export interface ReleaseItem {
+  entryId: ObjectId;
+  contentTypeUid: string;
+  title: string;                // the entry's title when added (kept if it's deleted)
+  action: 'publish' | 'unpublish';
+  addedBy: ObjectId;
+  addedAt: Date;
+}
+
+export interface ReleaseFailure {
+  at: Date;
+  message: string;
+  problems: { entryId: ObjectId; title: string; code: string; message: string }[];
+}
+
+export interface ReleaseDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  name: string;
+  description: string;
+  environment: string;
+  items: ReleaseItem[];
+  status: 'open' | 'scheduled' | 'released';
+  at?: Date;                    // scheduled: when it goes out
+  scheduledBy?: ObjectId;
+  failure?: ReleaseFailure;     // the last attempt's, until one succeeds
+  version: number;
+  createdBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+  releasedAt?: Date;
+  releasedBy?: ObjectId;
+}
+
 // Project-scoped. A comment on an entry (docs/design.md §4 "Comments"). A thread's first
 // comment has threadId = its own _id and carries the thread's field and resolved state;
 // replies point at it. Deleted with their entry when it's deleted for good.
@@ -571,8 +608,9 @@ export interface NotificationDoc {
   title: string;                 // the first entry's title, or the project's or team's name
   actorId?: ObjectId;            // who did it (none for a failed scheduled action)
   action?: 'publish' | 'unpublish';   // schedule_failed
-  detail?: string;               // schedule_failed: why
+  detail?: string;               // schedule_failed, release_failed: why
   stage?: string;                // review_requested: the name of the project's own stage it went to
+  releaseId?: ObjectId;          // release_failed
   createdAt: Date;
   readAt?: Date;
 }

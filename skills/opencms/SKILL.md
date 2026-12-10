@@ -70,6 +70,13 @@ python3 scripts/opencms.py schedule-publish "Demo Project" <entry id> --at 2026-
 python3 scripts/opencms.py schedule-unpublish "Demo Project" <entry id> --at 2027-01-01T00:00Z   # --at: no zone = this computer's
 python3 scripts/opencms.py scheduled "Demo Project"                        # upcoming and recent (--entry <id>); failed ones say why
 python3 scripts/opencms.py cancel-scheduled "Demo Project" <scheduled id>
+python3 scripts/opencms.py create-release "Demo Project" "Spring launch" --env production   # a named set of entries that go out
+                                                                          # together; update-release, delete-release
+python3 scripts/opencms.py add-to-release "Demo Project" <release id> <entry id> <entry id>   # --unpublish: what happens to each;
+                                                                          # remove-from-release takes one out
+python3 scripts/opencms.py releases "Demo Project" [--entry <id>]          # the project's releases, newest first; release <id> one
+python3 scripts/opencms.py run-release "Demo Project" <release id>        # publish and unpublish every entry in it, all at once
+python3 scripts/opencms.py schedule-release "Demo Project" <release id> --at 2026-12-24T09:00   # later; unschedule-release cancels
 python3 scripts/opencms.py bulk "Demo Project" approve --ids <id>,<id>    # many at once (≤ 100): publish, unpublish (--env, --at),
                                                                           # submit, approve, return-to-draft, trash, restore, delete-forever
 python3 scripts/opencms.py bulk "Demo Project" publish --content-type product --stage approved   # or picked by filters (--mine)
@@ -175,6 +182,12 @@ The `api` command reaches every endpoint the app uses (see `reference/api.md`). 
   saying which time zone the time is in. A `bulk` action is the same as doing it to each entry:
   confirm which entries (list their titles) before publishing, trashing or deleting forever, and
   show the user its `summary` and the reason each skipped entry gives.
+- **Releases go out all at once or not at all.** `run-release` (and `schedule-release`, at its time)
+  publishes or unpublishes every entry in the release together, after checking each one (the rights
+  to publish or unpublish it, that it's complete and not in the Trash): if any entry can't go,
+  nothing goes, and the error's `details.problems` say why, entry by entry. Show the user the
+  problems, fix them and send it again. Confirm the environment — and the time, for a scheduled
+  release — as for publishing. A scheduled release that can't go is open again, with `failure`.
 - **Deleting a team or a project deletes everything in it**: a project's entries, content types,
   templates, assets and files (a team: every project, plus its library and sections), and can't
   be undone. Run `delete-project` / `delete-team` without `--confirm` first, show the user the

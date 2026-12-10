@@ -66,6 +66,13 @@ describe('default role matrix', () => {
     expect(has('publisher', 'content_types.manage')).toBe(false);
   });
 
+  it('lets publishers and up manage content releases', () => {
+    expect(has('publisher', 'releases.manage')).toBe(true);
+    expect(has('admin', 'releases.manage')).toBe(true);
+    expect(has('editor', 'releases.manage')).toBe(false);
+    expect(has('author', 'releases.manage')).toBe(false);
+  });
+
   it('lets admins configure the project', () => {
     expect(has('admin', 'content_types.manage')).toBe(true);
     expect(has('admin', 'members.manage')).toBe(true);

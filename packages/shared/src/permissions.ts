@@ -44,6 +44,7 @@ export const PERMISSION_GROUPS = [
       { key: 'environments.manage', label: 'Manage environments' },
       { key: 'tokens.manage', label: 'Manage API tokens' },
       { key: 'webhooks.manage', label: 'Manage webhooks' },
+      { key: 'releases.manage', label: 'Manage releases' },
     ],
   },
   {
@@ -116,6 +117,7 @@ const PUBLISHER: Permission[] = [
   'entries.publish.any',
   'entries.unpublish.own',
   'entries.unpublish.any',
+  'releases.manage',
 ];
 
 const ADMIN: Permission[] = ALL_PERMISSIONS.filter(p => !OWNER_ONLY_PERMISSIONS.includes(p));

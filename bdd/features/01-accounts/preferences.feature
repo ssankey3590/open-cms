@@ -13,7 +13,7 @@ Feature: Preferences
     Then the preferences of "Ada Lovelace" are:
       """
       { "colorScheme": "system", "entryView": "form", "entryPageSize": 25,
-        "notifications": { "review_requested": true, "approved": true, "returned_to_draft": true, "schedule_failed": true, "added_to_project": true, "added_to_team": true, "mentioned": true } }
+        "notifications": { "review_requested": true, "approved": true, "returned_to_draft": true, "schedule_failed": true, "release_failed": true, "added_to_project": true, "added_to_team": true, "mentioned": true } }
       """
 
   Scenario: Changing a setting keeps the others
@@ -33,7 +33,7 @@ Feature: Preferences
     Then the preferences of "Ada Lovelace" are:
       """
       { "colorScheme": "dark", "entryView": "document", "entryPageSize": "all",
-        "notifications": { "review_requested": true, "approved": true, "returned_to_draft": true, "schedule_failed": true, "added_to_project": true, "added_to_team": true, "mentioned": true } }
+        "notifications": { "review_requested": true, "approved": true, "returned_to_draft": true, "schedule_failed": true, "release_failed": true, "added_to_project": true, "added_to_team": true, "mentioned": true } }
       """
 
   Scenario: Signing in brings the preferences along
@@ -56,7 +56,7 @@ Feature: Preferences
     Then the preferences of "Charles Babbage" are:
       """
       { "colorScheme": "system", "entryView": "form", "entryPageSize": 25,
-        "notifications": { "review_requested": true, "approved": true, "returned_to_draft": true, "schedule_failed": true, "added_to_project": true, "added_to_team": true, "mentioned": true } }
+        "notifications": { "review_requested": true, "approved": true, "returned_to_draft": true, "schedule_failed": true, "release_failed": true, "added_to_project": true, "added_to_team": true, "mentioned": true } }
       """
 
   Scenario: Other people never see your preferences

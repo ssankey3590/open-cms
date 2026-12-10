@@ -163,6 +163,135 @@ Feature: Claude's command line
       { "upcoming": [], "recent": [{ "action": "publish", "status": "done" }, { "action": "unpublish", "status": "cancelled" }] }
       """
 
+  Scenario: Putting a release together and sending it out, now or at a time set in advance
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And "Olive Owner" has created a "Press release" entry titled "Ferry timetable"
+    And the entry "Ferry timetable" has been published to "production"
+    And "Olive Owner" has created a "Press release" entry titled "Old news"
+    And the time 2 hours from now is remembered as "night"
+    And the time 48 hours from now is remembered as "dawn"
+    When Claude runs `opencms.py create-release "Harbor Site" "Spring launch" --env production --description "Everything about the opening"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "name": "Spring launch", "description": "Everything about the opening", "environment": "production",
+        "status": "open", "summary": "No entries yet", "createdBy": { "name": "Olive Owner" } }
+      """
+    And the command's output "id" is remembered as "release"
+    When Claude runs `opencms.py update-release "Harbor Site" {var:release} --description "The harbor's opening day"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "name": "Spring launch", "description": "The harbor's opening day" }
+      """
+    When Claude runs `opencms.py add-to-release "Harbor Site" {var:release} {entry:Harbor opens}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "summary": "1 to publish", "items": [{ "entry": { "title": "Harbor opens", "contentType": { "uid": "press_release" } }, "action": "publish", "state": "ok", "addedBy": { "name": "Olive Owner" } }] }
+      """
+    When Claude runs `opencms.py add-to-release "Harbor Site" {var:release} {entry:Ferry timetable} --unpublish`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "summary": "1 to publish, 1 to unpublish", "items": [{ "action": "publish" }, { "entry": { "title": "Ferry timetable" }, "action": "unpublish" }] }
+      """
+    When Claude runs `opencms.py releases "Harbor Site"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "releases": [{ "name": "Spring launch", "environment": "production", "status": "open", "summary": "1 to publish, 1 to unpublish" }] }
+      """
+    When Claude runs `opencms.py release "Harbor Site" {var:release}`
+    Then the command's output contains:
+      """
+      { "name": "Spring launch", "items": [{ "entry": { "title": "Harbor opens" }, "action": "publish" }, { "entry": { "title": "Ferry timetable" }, "action": "unpublish" }] }
+      """
+    When Claude runs `opencms.py add-to-release "Harbor Site" {var:release} {entry:Old news}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "summary": "2 to publish, 1 to unpublish", "items": [{ "action": "publish" }, { "action": "unpublish" }, { "entry": { "title": "Old news" }, "action": "publish", "state": "ok" }] }
+      """
+    When Claude runs `opencms.py delete-entry "Harbor Site" {entry:Old news}`
+    Then the command succeeds
+    When Claude runs `opencms.py release "Harbor Site" {var:release}`
+    Then the command's output contains:
+      """
+      { "items": [{ "action": "publish" }, { "action": "unpublish" }, { "entry": { "title": "Old news" }, "action": "publish", "state": "trashed" }] }
+      """
+    When Claude runs `opencms.py run-release "Harbor Site" {var:release}`
+    Then the command fails with status 409 and code "release_problems"
+    And the command's error contains:
+      """
+      { "error": "Nothing was released: 1 entry needs attention", "details": { "problems": [{ "title": "Old news", "message": "The entry is in the Trash" }] } }
+      """
+    And the entry "Harbor opens" isn't live anywhere
+    When Claude runs `opencms.py remove-from-release "Harbor Site" {var:release} {entry:Old news}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "summary": "1 to publish, 1 to unpublish", "items": [{ "entry": { "title": "Harbor opens" } }, { "entry": { "title": "Ferry timetable" } }] }
+      """
+    When Claude runs `opencms.py run-release "Harbor Site" {var:release}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "status": "released", "releasedBy": { "name": "Olive Owner" } }
+      """
+    And the entry "Harbor opens" is live in "production"
+    And the entry "Ferry timetable" isn't live anywhere
+    When Claude runs `opencms.py create-release "Harbor Site" "Night landing" --env production`
+    Then the command succeeds
+    And the command's output "id" is remembered as "night release"
+    When Claude runs `opencms.py add-to-release "Harbor Site" {var:night release} {entry:Ferry timetable}`
+    Then the command succeeds
+    When Claude runs `opencms.py schedule-release "Harbor Site" {var:night release} --at {var:night}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "status": "scheduled", "scheduledBy": { "name": "Olive Owner" } }
+      """
+    When 2 hours go by
+    And the job worker runs
+    Then the entry "Ferry timetable" is live in "production"
+    When Claude runs `opencms.py releases "Harbor Site" --entry {entry:Ferry timetable}`
+    Then the command's output contains:
+      """
+      { "releases": [{ "name": "Night landing", "status": "released" }, { "name": "Spring launch", "status": "released" }] }
+      """
+    When Claude runs `opencms.py create-release "Harbor Site" "Dawn patrol" --env production`
+    Then the command succeeds
+    And the command's output "id" is remembered as "dawn release"
+    When Claude runs `opencms.py add-to-release "Harbor Site" {var:dawn release} {entry:Harbor opens} --unpublish`
+    Then the command succeeds
+    When Claude runs `opencms.py schedule-release "Harbor Site" {var:dawn release} --at {var:dawn}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "status": "scheduled" }
+      """
+    When Claude runs `opencms.py unschedule-release "Harbor Site" {var:dawn release}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "status": "open" }
+      """
+    When Claude runs `opencms.py delete-release "Harbor Site" {var:dawn release}`
+    Then the command succeeds
+    When Claude runs `opencms.py releases "Harbor Site"`
+    Then the command's output contains:
+      """
+      { "releases": [{ "name": "Night landing" }, { "name": "Spring launch" }] }
+      """
+    When Claude runs `opencms.py delete-release "Harbor Site" {var:release}`
+    Then the command succeeds
+    When Claude runs `opencms.py releases "Harbor Site"`
+    Then the command's output contains:
+      """
+      { "releases": [{ "name": "Night landing" }] }
+      """
+
   Scenario: Claude can only do what the token's owner may do
     Given "Cora Contributor" is a contributor of the project
     And "Olive Owner" has created a "Press release" entry titled "Harbor opens"
