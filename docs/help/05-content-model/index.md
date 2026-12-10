@@ -12,6 +12,8 @@ usually by admins ("Manage content types" and "Manage global fields" permissions
 - **Reusable blocks** are block types you define once and offer in the modular blocks fields of many
   content types, updating each one to a new version when you choose. See
   [Reusable blocks](04-reusable-blocks.md).
+- **Block groups** are sets of block options (text, image, table…) you save once and offer in many
+  modular blocks fields, such as every step of a report. See [Block groups](04-block-groups.md).
 - **Flexible documents** let writers add pages as they write, from the team's sections. See
   [Flexible documents](06-flexible-documents.md).
 - **Blueprints** and the **team library** copy ready-made content types between projects. See

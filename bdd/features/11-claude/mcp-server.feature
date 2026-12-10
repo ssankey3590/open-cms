@@ -1152,6 +1152,60 @@ Feature: Claude Desktop's connector
       { "version": 3, "layout": [{ "type": "heading" }, { "type": "table", "columns": [{ "header": "Name" }] }] }
       """
 
+  Scenario: Saving block options as a group and updating a content type's fields to its new version with a tool
+    Given the project has a content type "Report" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "intro", "displayName": "Introduction", "type": "blocks", "blocks": [
+          { "uid": "quote", "displayName": "Quote", "type": "group", "fields": [{ "uid": "quote", "displayName": "Quote", "type": "text" }] }
+        ] }
+      ]
+      """
+    When Claude Desktop calls the tool "opencms_block_groups" with:
+      """
+      { "project": "Harbor Site", "action": "create", "definition": { "title": "Content blocks", "blocks": [{ "uid": "text", "displayName": "Text", "type": "group", "fields": [{ "uid": "body", "displayName": "Body", "type": "multiline" }] }] } }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_block_groups" with:
+      """
+      { "project": "Harbor Site", "action": "use", "uid": "content_blocks", "content_type": "report", "blocks_field": "intro" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_block_groups" with:
+      """
+      { "project": "Harbor Site", "action": "update", "uid": "content_blocks", "changes": { "blocks": [{ "uid": "text", "displayName": "Text", "type": "group", "fields": [{ "uid": "body", "displayName": "Body", "type": "multiline" }] }, { "uid": "table", "displayName": "Table", "type": "group", "fields": [{ "uid": "table", "displayName": "Table", "type": "table" }] }] } }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_block_groups" with:
+      """
+      { "project": "Harbor Site", "action": "updates", "uid": "content_blocks" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "version": 2, "contentTypes": [{ "uid": "report", "fields": [{ "label": "Introduction", "chain": ["intro"], "version": 1 }] }] }
+      """
+    When Claude Desktop calls the tool "opencms_block_groups" with:
+      """
+      { "project": "Harbor Site", "action": "apply", "uid": "content_blocks", "fields": ["report.intro"] }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "updated": [{ "uid": "report", "fields": ["Introduction"] }] }
+      """
+    When Claude Desktop calls the tool "opencms_block_groups" with:
+      """
+      { "project": "Harbor Site", "action": "detach", "content_type": "report", "blocks_field": "intro" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_block_groups" with:
+      """
+      { "project": "Harbor Site", "action": "delete", "uid": "content_blocks" }
+      """
+    Then the tool call succeeds
+
   Scenario: Removing fields from the templates when updating to a reusable block's version or saving a global field, with tools
     Given the project has a reusable block "Quote" with fields:
       """

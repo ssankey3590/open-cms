@@ -984,6 +984,69 @@ Feature: Claude's command line
       { "version": 3, "layout": [{ "type": "heading", "text": "{{title}}" }] }
       """
 
+  Scenario: Saving block options as a group, using it in a content type's steps and updating the fields chosen
+    Given the project has a content type "Report" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "intro", "displayName": "Introduction", "type": "blocks", "blocks": [
+          { "uid": "quote", "displayName": "Quote", "type": "group", "fields": [{ "uid": "quote", "displayName": "Quote", "type": "text" }] }
+        ] },
+        { "uid": "findings", "displayName": "Findings", "type": "blocks", "blocks": [
+          { "uid": "note", "displayName": "Note", "type": "group", "fields": [{ "uid": "note", "displayName": "Note", "type": "text" }] }
+        ] }
+      ]
+      """
+    When Claude runs `opencms.py create-block-group "Harbor Site" '{"title": "Content blocks", "contentType": "report", "blocks": [{"uid": "text", "displayName": "Text", "type": "group", "fields": [{"uid": "body", "displayName": "Body", "type": "multiline"}]}]}'`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "uid": "content_blocks", "version": 1, "contentType": "report" }
+      """
+    When Claude runs `opencms.py use-block-group "Harbor Site" report intro content_blocks`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "version": 2, "schema": [{ "uid": "title" }, { "uid": "intro", "group": { "uid": "content_blocks", "version": 1 }, "blocks": [{ "uid": "text", "fromGroup": true }, { "uid": "quote" }] }, { "uid": "findings" }] }
+      """
+    When Claude runs `opencms.py use-block-group "Harbor Site" report findings content_blocks`
+    Then the command succeeds
+    When Claude runs `opencms.py update-block-group "Harbor Site" content_blocks '{"blocks": [{"uid": "text", "displayName": "Text", "type": "group", "fields": [{"uid": "body", "displayName": "Body", "type": "multiline"}]}, {"uid": "diagram", "displayName": "Diagram", "type": "group", "fields": [{"uid": "diagram", "displayName": "Diagram", "type": "diagram"}]}]}'`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "version": 2 }
+      """
+    When Claude runs `opencms.py block-group-updates "Harbor Site" content_blocks`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "version": 2, "contentTypes": [{ "uid": "report", "fields": [{ "label": "Introduction", "version": 1 }, { "label": "Findings", "version": 1 }], "changes": [{ "path": "Introduction", "message": "Block type \"Diagram\" added", "breaking": false }, { "path": "Findings", "breaking": false }] }] }
+      """
+    When Claude runs `opencms.py apply-block-group "Harbor Site" content_blocks --fields report.findings`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "updated": [{ "uid": "report", "version": 4, "fields": ["Findings"] }] }
+      """
+    When Claude runs `opencms.py block-group "Harbor Site" content_blocks`
+    Then the command's output contains:
+      """
+      { "version": 2, "usedBy": [{ "uid": "report", "uses": [{ "label": "Introduction", "version": 1, "localBlocks": ["Quote"] }, { "label": "Findings", "version": 2, "localBlocks": ["Note"] }] }] }
+      """
+    When Claude runs `opencms.py detach-block-group "Harbor Site" report intro`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "version": 5, "schema": [{ "uid": "title" }, { "uid": "intro", "blocks": [{ "uid": "text" }, { "uid": "quote" }] }, { "uid": "findings" }] }
+      """
+    When Claude runs `opencms.py block-groups "Harbor Site"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      [{ "uid": "content_blocks", "title": "Content blocks", "contentType": "report", "blockCount": 2 }]
+      """
+
   Scenario: Removing fields from the templates when updating to a reusable block's version or saving a global field
     Given the project has a reusable block "Quote" with fields:
       """

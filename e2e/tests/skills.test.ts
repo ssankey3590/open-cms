@@ -1104,6 +1104,85 @@ describe.skipIf(!hasPython)('Claude skills', () => {
     expect(opencms('delete-project', P, '--confirm', 'release-five').code).toBe(0);
   });
 
+  it('save block options as a group, use it in many blocks fields and update the fields chosen to its versions', async () => {
+    // A project of its own, deleted at the end with everything in it.
+    const team = (opencms('teams').out as { id: string; name: string }[]).find(t => t.name === 'Demo Team')!.id;
+    expect(opencms('create-project', team, 'Release Six').code).toBe(0);
+    const P = 'Release Six';
+    const json = (v: unknown) => JSON.stringify(v);
+    const option = (uid: string, displayName: string, fieldUid: string) =>
+      ({ uid, displayName, type: 'group', fields: [{ uid: fieldUid, displayName, type: 'text' }] });
+    const text = option('text', 'Text', 'body');
+    const image = option('image', 'Image', 'caption');
+
+    // A content type with a blocks field per step, each with an option of its own.
+    expect(opencms('create-content-type', P, json({ title: 'Report', titleField: 'title', schema: [
+      { uid: 'title', displayName: 'Title', type: 'text', required: true },
+      { uid: 'intro', displayName: 'Introduction', type: 'blocks', blocks: [option('quote', 'Quote', 'quote')] },
+      { uid: 'findings', displayName: 'Findings', type: 'blocks', blocks: [option('note', 'Note', 'note')] },
+    ] })).out).toMatchObject({ uid: 'report' });
+
+    // A group for this content type only, used by both fields; deleting it is refused while it's used.
+    const created = opencms('create-block-group', P, json({ title: 'Content blocks', contentType: 'report', blocks: [text, image] }));
+    expect(created.code, created.stderr).toBe(0);
+    expect(created.out).toMatchObject({ uid: 'content_blocks', version: 1, contentType: 'report' });
+    expect(opencms('use-block-group', P, 'report', 'intro', 'content_blocks').out).toMatchObject({ version: 2, schema: [{ uid: 'title' },
+      { uid: 'intro', group: { uid: 'content_blocks', version: 1 }, blocks: [{ uid: 'text', fromGroup: true }, { uid: 'image', fromGroup: true }, { uid: 'quote' }] }, { uid: 'findings' }] });
+    expect(opencms('use-block-group', P, 'report', 'findings', 'content_blocks').out).toMatchObject({ version: 3 });
+    expect(opencms('block-groups', P).out).toMatchObject([{ uid: 'content_blocks', title: 'Content blocks', contentType: 'report', blockCount: 2 }]);
+    expect(opencms('delete-block-group', P, 'content_blocks')).toMatchObject({ code: 1, err: { status: 409 } });
+
+    // Version 2 drops the Image, which an entry holds: reviewed, then given to the Introduction only, once confirmed.
+    expect(opencms('create-entry', P, 'report', json({ title: 'Q1', intro: [{ _block: 'image', caption: 'The harbor' }] })).code).toBe(0);
+    expect(opencms('update-block-group', P, 'content_blocks', json({ blocks: [text] })).out).toMatchObject({ version: 2 });
+    const updates = opencms('block-group-updates', P, 'content_blocks').out;
+    expect(updates).toMatchObject({ version: 2, contentTypes: [{ uid: 'report', fields: [{ label: 'Introduction', version: 1 }, { label: 'Findings', version: 1 }] }] });
+    expect(updates.contentTypes[0].changes).toEqual(expect.arrayContaining([expect.objectContaining({ path: 'Introduction', breaking: true })]));
+    expect(opencms('apply-block-group', P, 'content_blocks', '--fields', 'report.intro').err).toMatchObject({ status: 409, details: { code: 'breaking_changes' } });
+    expect(opencms('apply-block-group', P, 'content_blocks', '--fields', 'report.intro', '--acknowledge').out)
+      .toMatchObject({ updated: [{ uid: 'report', version: 4, fields: ['Introduction'] }] });
+    expect(opencms('block-group', P, 'content_blocks').out).toMatchObject({ version: 2, usedBy: [{ uid: 'report', uses: [
+      { label: 'Introduction', version: 2, localBlocks: ['Quote'] }, { label: 'Findings', version: 1, localBlocks: ['Note'] }] }] });
+
+    // Detached, the Findings keep every option as their own.
+    expect(opencms('detach-block-group', P, 'report', 'findings').out).toMatchObject({ version: 5, schema: [{ uid: 'title' }, { uid: 'intro' },
+      { uid: 'findings', blocks: [{ uid: 'text' }, { uid: 'image' }, { uid: 'note' }] }] });
+    expect(opencms('content-type', P, 'report').out.schema[2].group).toBeUndefined();
+
+    // The same through the MCP server, with a group for every content type.
+    const mcp = (...calls: [string, object][]) => {
+      const messages = [
+        { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+        ...calls.map(([name, args], n) => ({ jsonrpc: '2.0', id: n + 2, method: 'tools/call', params: { name, arguments: args } })),
+      ];
+      const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+      const parse = (s: string) => { try { return JSON.parse(s); } catch { return s; } };
+      return r.stdout.trim().split('\n').map(l => JSON.parse(l)).slice(1).map(reply => ({ failed: !!reply.result.isError, out: parse(reply.result.content[0].text) }));
+    };
+    const out = mcp(
+      ['opencms_block_groups', { project: P, action: 'create', definition: { title: 'Media', blocks: [image] } }],
+      ['opencms_block_groups', { project: P, action: 'use', uid: 'media', content_type: 'report', blocks_field: 'findings' }],
+      ['opencms_block_groups', { project: P, action: 'update', uid: 'media', changes: { blocks: [image, option('video', 'Video', 'link')] } }],
+      ['opencms_block_groups', { project: P, action: 'updates', uid: 'media' }],
+      ['opencms_block_groups', { project: P, action: 'apply', uid: 'media', fields: ['report.findings'] }],
+      ['opencms_block_groups', { project: P, action: 'get', uid: 'media' }],
+      ['opencms_block_groups', { project: P, action: 'detach', content_type: 'report', blocks_field: 'findings' }],
+      ['opencms_block_groups', { project: P, action: 'delete', uid: 'media' }],
+      ['opencms_block_groups', { project: P, action: 'list' }],
+    );
+    expect(out[0]).toMatchObject({ failed: false, out: { uid: 'media', version: 1, contentType: null } });
+    expect(out[1]).toMatchObject({ failed: false, out: { version: 6 } });
+    expect(out[2]).toMatchObject({ failed: false, out: { version: 2 } });
+    expect(out[3]).toMatchObject({ failed: false, out: { version: 2, contentTypes: [{ uid: 'report', fields: [{ label: 'Findings', chain: ['findings'], version: 1 }] }] } });
+    expect(out[4]).toMatchObject({ failed: false, out: { updated: [{ uid: 'report', version: 7, fields: ['Findings'] }] } });
+    expect(out[5]).toMatchObject({ out: { version: 2, usedBy: [{ uid: 'report', uses: [{ label: 'Findings', version: 2 }] }] } });
+    expect(out[6]).toMatchObject({ failed: false, out: { version: 8 } });
+    expect(out[7]).toMatchObject({ failed: false, out: { deleted: 'media' } });
+    expect(out[8]!.out.map((g: { uid: string }) => g.uid)).toEqual(['content_blocks']);
+
+    expect(opencms('delete-project', P, '--confirm', 'release-six').code).toBe(0);
+  });
+
   it('set up delivery and look after the project, team and organization', async () => {
     // In the project made by the steps above; the token is the seeded org admin's.
     const P = 'Tool Project';
