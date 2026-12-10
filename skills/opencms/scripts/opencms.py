@@ -400,6 +400,100 @@ class OpenCMS:
             body["contentTypes"] = content_types
         return self.post(f"/projects/{pid}/reusable-blocks/{uid}/apply", body)
 
+    # ── Block groups: sets of block options, offered by many blocks fields ───
+
+    def block_groups(self, pid: str) -> list:
+        """The project's block groups: [{uid, title, description, contentType (the content type that owns it, or null:
+        every content type), blocks, version, blockCount}]."""
+        return self.get(f"/projects/{pid}/block-groups")
+
+    def block_group(self, pid: str, uid: str) -> dict:
+        """One block group with its options (blocks), version, versions and usedBy: [{uid, title, version, uses: [{label,
+        chain, version, localBlocks}]}], the blocks fields using it, each at its version, with the options of their own."""
+        return self.get(f"/projects/{pid}/block-groups/{uid}")
+
+    def create_block_group(self, pid: str, definition: dict) -> dict:
+        """definition: {title, uid?, description?, contentType? (only that content type's fields may use it), blocks}. Its
+        blocks are block types, as a modular blocks field holds them (reusable_blocks.manage)."""
+        return self.post(f"/projects/{pid}/block-groups", definition)
+
+    def update_block_group(self, pid: str, uid: str, changes: dict) -> dict:
+        """Saves a new version (changes: any of title, description, contentType, blocks, moves; moves' chains start at an
+        option's uid). No content type changes: update the fields with apply_block_group."""
+        cur = self.block_group(pid, uid)
+        body = {k: cur.get(k) for k in ("title", "description", "contentType", "blocks")}
+        body.update(changes)
+        body["version"] = cur["version"]
+        return self.put(f"/projects/{pid}/block-groups/{uid}", body)
+
+    def delete_block_group(self, pid: str, uid: str) -> dict:
+        """Deletes a block group (reusable_blocks.manage). Refused (409 in_use) while a blocks field uses it."""
+        self.delete(f"/projects/{pid}/block-groups/{uid}")
+        return {"deleted": uid}
+
+    def _blocks_field(self, schema: list, blocks_field: str, content_type: str) -> dict:
+        chain = [x for x in blocks_field.split(".") if x]
+        items, _ = list_at(schema, chain[:-1])
+        target = next((x for x in items or [] if x.get("uid") == chain[-1]), None) if chain else None
+        if target is None or target.get("type") != "blocks" or target.get("library"):
+            raise OpenCMSError(400, f'"{blocks_field}" isn\'t a modular blocks field of content type "{content_type}" that takes block types')
+        return target
+
+    def use_block_group(self, pid: str, content_type: str, blocks_field: str, group: str) -> dict:
+        """Makes a content type's modular blocks field (blocks_field: its uid path, e.g. body or details.sections) use the
+        block group `group` at its latest version: the group's options first, then the field's own block types whose uid
+        isn't one of the group's (as the builder's "Use a block group"). Returns the content type."""
+        ct, bg = self.content_type(pid, content_type), self.block_group(pid, group)
+        schema = copy.deepcopy(ct["schema"])
+        target = self._blocks_field(schema, blocks_field, content_type)
+        taken = {b["uid"] for b in bg["blocks"]}
+        own = [b for b in target["blocks"] if not b.get("fromGroup") and b["uid"] not in taken]
+        target["group"] = {"uid": bg["uid"], "version": bg["version"]}
+        target["blocks"] = [{**copy.deepcopy(b), "fromGroup": True} for b in bg["blocks"]] + own
+        return self.update_content_type(pid, content_type, {"schema": schema})
+
+    def detach_block_group(self, pid: str, content_type: str, blocks_field: str) -> dict:
+        """The field no longer uses its block group: every option becomes its own (as the builder's "Detach from group").
+        Returns the content type."""
+        ct = self.content_type(pid, content_type)
+        schema = copy.deepcopy(ct["schema"])
+        target = self._blocks_field(schema, blocks_field, content_type)
+        if not target.get("group"):
+            raise OpenCMSError(400, f'"{blocks_field}" of content type "{content_type}" doesn\'t use a block group')
+        target.pop("group")
+        for b in target["blocks"]:
+            b.pop("fromGroup", None)
+        return self.update_content_type(pid, content_type, {"schema": schema})
+
+    def block_group_updates(self, pid: str, uid: str) -> dict:
+        """The fields on an older version and what the latest would change, per content type: {version, contentTypes:
+        [{uid, title, fields: [{label, chain, version}], changes: [{path, message, breaking}], entryCount, problem?}]}.
+        Changes nothing."""
+        return self.get(f"/projects/{pid}/block-groups/{uid}/updates")
+
+    def apply_block_group(self, pid: str, uid: str, content_types: list[str] | None = None, fields: list[str] | None = None,
+                          acknowledge: bool = False, remove_from_templates: bool = False) -> dict:
+        """Gives the latest version to the fields named (fields: "content_type.field_path", e.g. "report.details.sections"),
+        or every outdated field of the content types named, or every outdated field; other fields keep theirs. Each
+        content type gets a new version; fields the group's versions moved take their values along. Changes that could
+        affect entries need acknowledge=True (409 breaking_changes lists them: show them to the user first);
+        remove_from_templates=True (templates.manage) also takes removed fields out of the templates. Returns {version,
+        updated: [{uid, title, version, fields}]}."""
+        body: dict = {"acknowledgeBreakingChanges": True} if acknowledge else {}
+        if remove_from_templates:
+            body["removeFromTemplates"] = True
+        if content_types:
+            body["contentTypes"] = content_types
+        if fields:
+            chosen = []
+            for f in fields:
+                ct, _, path = f.partition(".")
+                if not ct or not path:
+                    raise OpenCMSError(400, f'Name each field as content_type.field_path, e.g. report.intro (got "{f}")')
+                chosen.append({"contentType": ct, "chain": path.split(".")})
+            body["fields"] = chosen
+        return self.post(f"/projects/{pid}/block-groups/{uid}/apply", body)
+
     # ── Team sections: the pages of flexible documents ───────────────────────
 
     def find_team(self, ref: str) -> dict:
@@ -2093,6 +2187,8 @@ def paste_problem(schema: list, field: dict, chain: list[str], kind: str) -> str
     _, target = list_at(schema, chain)
     if any((list_at(schema, chain[:i + 1])[1] or {}).get("source") for i in range(len(chain))):
         return "the fields of a reusable block are changed in the reusable block"
+    if any((list_at(schema, chain[:i + 1])[1] or {}).get("fromGroup") for i in range(len(chain))):
+        return "the options of a block group are changed in the block group"
     if target and target["type"] == "blocks":
         if target.get("library"):
             return "the block types of this field are the team's sections"
@@ -2137,9 +2233,14 @@ def pasted_field(siblings: list, field: dict, nested: bool, kind: str, into_bloc
     """The copy of `field` that goes among `siblings`, as the client's pasteField makes it: a block type in a blocks
     field (no required, multiple, printAs), a group elsewhere (no titleField), translatable only at the top level of a
     content type or global field, unique only at a content type's top level; a taken uid gets a new one, a taken name
-    " (copy)". A reusable block pasted is a block type (or group) of its own: it no longer follows the reusable block."""
+    " (copy)". A reusable block pasted is a block type (or group) of its own: it no longer follows the reusable block, nor a
+    block group's option its group; a blocks field pasted keeps its options as its own, without the group."""
     f = copy.deepcopy(field)
     f.pop("source", None)
+    f.pop("fromGroup", None)
+    if f.get("type") == "blocks" and f.pop("group", None):
+        for b in f["blocks"]:
+            b.pop("fromGroup", None)
     kept = {k: f.pop(k) for k in ("titleField", "required", "multiple", "printAs", "localized", "unique") if k in f}
     for k in (("titleField",) if into_blocks else ("required", "multiple", "printAs")):
         if k in kept:
@@ -2277,6 +2378,22 @@ def main(argv: list[str] | None = None) -> int:
     cmd("reusable-block-updates", "what the latest version would change in each content type using an older one", pid, (("uid",), {}))
     cmd("apply-reusable-block", "give the latest version to content types (default: all using an older one)", pid, (("uid",), {}),
         (("--content-types",), {"help": "comma-separated uids"}),
+        (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"}),
+        (("--remove-from-templates",), {"action": "store_true", "help": "also take removed fields out of the document templates that print them"}))
+    cmd("block-groups", "a project's block groups (sets of block options, for many blocks fields)", pid)
+    cmd("block-group", "one block group with its options, versions and the fields using it, at which version", pid, (("uid",), {}))
+    cmd("create-block-group", "from JSON {title, uid?, description?, contentType?, blocks}", pid, (("definition",), {"help": "JSON, @file or -"}))
+    cmd("update-block-group", "save a new version (JSON with any of title, description, contentType, blocks, moves); fields keep theirs", pid,
+        (("uid",), {}), (("changes",), {"help": "JSON, @file or -"}))
+    cmd("delete-block-group", "delete a block group no field uses", pid, (("uid",), {}))
+    cmd("use-block-group", "make a content type's blocks field use a block group (its latest version), keeping its own options", pid,
+        (("content_type",), {}), (("blocks_field",), {"help": "the blocks field's uid path, e.g. body"}), (("group",), {"help": "the block group's uid"}))
+    cmd("detach-block-group", "stop a blocks field using its block group; its options become its own", pid,
+        (("content_type",), {}), (("blocks_field",), {"help": "the blocks field's uid path, e.g. body"}))
+    cmd("block-group-updates", "the fields on an older version and what the latest would change", pid, (("uid",), {}))
+    cmd("apply-block-group", "give the latest version to fields (default: every field on an older one)", pid, (("uid",), {}),
+        (("--fields",), {"help": "comma-separated content_type.field_path, e.g. report.intro,report.findings"}),
+        (("--content-types",), {"help": "comma-separated uids: every outdated field of those"}),
         (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"}),
         (("--remove-from-templates",), {"action": "store_true", "help": "also take removed fields out of the document templates that print them"}))
     cmd("create-global-field", "from JSON {title, uid?, description?, schema}", pid, (("definition",), {"help": "JSON, @file or -"}))
@@ -2589,6 +2706,17 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "apply-reusable-block":
                 result = g.apply_reusable_block(project(), args.uid, [x.strip() for x in (args.content_types or "").split(",") if x.strip()] or None, args.acknowledge,
                                                 args.remove_from_templates)
+            elif c == "block-groups": result = g.block_groups(project())
+            elif c == "block-group": result = g.block_group(project(), args.uid)
+            elif c == "create-block-group": result = g.create_block_group(project(), read_json(args.definition))
+            elif c == "update-block-group": result = g.update_block_group(project(), args.uid, read_json(args.changes))
+            elif c == "delete-block-group": result = g.delete_block_group(project(), args.uid)
+            elif c == "use-block-group": result = g.use_block_group(project(), args.content_type, args.blocks_field, args.group)
+            elif c == "detach-block-group": result = g.detach_block_group(project(), args.content_type, args.blocks_field)
+            elif c == "block-group-updates": result = g.block_group_updates(project(), args.uid)
+            elif c == "apply-block-group":
+                split = lambda v: [x.strip() for x in (v or "").split(",") if x.strip()] or None  # noqa: E731
+                result = g.apply_block_group(project(), args.uid, split(args.content_types), split(args.fields), args.acknowledge, args.remove_from_templates)
             elif c == "update-global-field": result = g.update_global_field(project(), args.uid, read_json(args.changes), args.acknowledge, args.remove_from_templates)
             elif c == "content-type-from-entry":
                 result = g.content_type_from_entry(project(), args.entry, args.title, args.uid, not args.no_copy)

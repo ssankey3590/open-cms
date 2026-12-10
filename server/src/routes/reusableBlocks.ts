@@ -14,7 +14,7 @@ import { requireAnyPermission, requirePermission } from '../middleware/access';
 import { recordAudit, target } from '../services/audit';
 import { contentTypeReach, planContentTypeSave, saveContentType, type ContentTypeSavePlan } from '../services/contentTypeSaves';
 import {
-  checkContentTypeSchema, checkFormLayout, loadContentTypeUids, loadGlobalFieldMap, loadReusableVersions, parseUid, requireAcknowledgement,
+  checkContentTypeSchema, checkFormLayout, loadContentTypeUids, loadGlobalFieldMap, loadSchemaSources, parseUid, requireAcknowledgement,
 } from '../services/schemas';
 import { teamSectionBlocks } from '../services/sections';
 import { mayRemoveFromTemplates, removalOf, removeFieldsFromTemplates, templateFieldUsesIn } from '../services/templateFieldRemoval';
@@ -54,11 +54,12 @@ function blockDto(b: ReusableBlockDoc) {
   };
 }
 
-// The content types using the block, with where (and at which version) each uses it.
-async function usedBy(repos: ProjectRepos, uid: string, session?: ClientSession) {
+// The content types using the block, with where (and at which version) each uses it. Not
+// as a block group's option (`inGroup`), unless asked: those follow the group's version.
+async function usedBy(repos: ProjectRepos, uid: string, session?: ClientSession, inGroups = false) {
   const all = await repos.contentTypes.find({}, { session }).sort({ title: 1 }).toArray();
   return all.flatMap(ct => {
-    const uses = reusableBlockUses(ct.schema).filter(u => u.uid === uid).map(({ label, version, chain }) => ({ label, version, chain }));
+    const uses = reusableBlockUses(ct.schema).filter(u => u.uid === uid && (inGroups || !u.inGroup)).map(({ label, version, chain }) => ({ label, version, chain }));
     return uses.length ? [{ ct, uses }] : [];
   });
 }
@@ -167,12 +168,14 @@ router.put('/:uid', canManage, async (req: Request<{ uid: string }>, res: Respon
   res.json({ ...blockDto((await repos.reusableBlocks.findOne({ uid }))!), usedBy: usesDto(await usedBy(repos, uid)) });
 });
 
-// DELETE /reusable-blocks/:uid — refused while any content type uses it.
+// DELETE /reusable-blocks/:uid — refused while any content type or block group uses it.
 router.delete('/:uid', canManage, async (req: Request<{ uid: string }>, res: Response) => {
   const repos = forProject(req.project!._id);
   const block = await loadBlock(repos, parseUid(req.params.uid));
-  const users = await usedBy(repos, block.uid);
+  const users = await usedBy(repos, block.uid, undefined, true);
   if (users.length) throw conflict(`Used by ${users.map(u => u.ct.title).join(', ')}. Remove it from those content types first.`);
+  const groups = (await repos.blockGroups.find({ 'blocks.source.uid': block.uid }).toArray()).map(g => g.title);
+  if (groups.length) throw conflict(`Used by the block group${groups.length === 1 ? '' : 's'} ${groups.join(', ')}. Remove it from ${groups.length === 1 ? 'that group' : 'those groups'} first.`);
   await withTransaction(async session => {
     await repos.reusableBlocks.deleteOne({ uid: block.uid }, { session });
     await repos.reusableBlockVersions.deleteMany({ blockUid: block.uid }, { session });
@@ -204,7 +207,7 @@ async function planUpdates(req: Request, repos: ProjectRepos, block: ReusableBlo
   for (const { ct, uses } of chosen) {
     const upgraded = upgradeReusableBlock(ct.schema, block.uid, block.version, latest);
     try {
-      const schema = checkContentTypeSchema(upgraded, ct.titleField, globalFields, contentTypes, sections, await loadReusableVersions(repos, upgraded, session));
+      const schema = checkContentTypeSchema(upgraded, ct.titleField, globalFields, contentTypes, sections, await loadSchemaSources(repos, upgraded, ct.uid, session));
       const formLayout = checkFormLayout(ct.formLayout ?? { steps: [] }, schema);
       const next = { title: ct.title, description: ct.description, titleField: ct.titleField, schema, formLayout };
       out.push({ ct, uses, plan: await planContentTypeSave(repos, ct, next, [], globalFields, session) });

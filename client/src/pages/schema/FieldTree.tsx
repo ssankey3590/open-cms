@@ -44,12 +44,22 @@ interface Props {
   // The project's reusable blocks, which a blocks field can offer as block types (content types only).
   reusableBlocks?: { uid: string; title: string }[];
   onAddReusable?: (parentPath: FieldPath, uid: string) => void;
+  // A block group's builder: its one top-level blocks field stays as it is.
+  fixedTop?: boolean;
 }
 
 type Drag = ReturnType<typeof useDragReorder>;
 
 // The reusable block a block type comes from (shared/reusableBlocks.ts), if any.
 const sourceOf = (f: FieldDef) => (f as BlockDef).source;
+// Whether a block type is one of its field's block group's options (shared/blockGroups.ts).
+const fromGroup = (f: FieldDef) => !!(f as BlockDef).fromGroup;
+
+function blockTypeLabel(f: FieldDef) {
+  const source = sourceOf(f);
+  const kind = source ? `Reusable block · v${source.version}` : 'Block type';
+  return fromGroup(f) ? `From group · ${kind}` : kind;
+}
 
 export function FieldTree(props: Props) {
   const drag = useDragReorder(props.onPlace, props.canEdit, { allowed: props.canMoveTo, onMove: props.onMoveTo });
@@ -84,6 +94,8 @@ function Level(props: Props & { drag: Drag; fields: FieldDef[]; parentPath: Fiel
       <Box component="ul" sx={{ display: 'grid', gap: 0.5, listStyle: 'none', m: 0, p: 0 }}>
         {fields.map((f, i) => {
           const path = [...parentPath, i];
+          // A block group's options change in the group; the top field of a group's builder stays.
+          const rowEditable = canEdit && !(blockTypes && fromGroup(f)) && !(props.fixedTop && parentPath.length === 0);
           const isSelected = selected !== null && pathKey(selected) === pathKey(path);
           const issues = props.issueCounts.get(pathKey(path)) ?? 0;
           return (
@@ -100,7 +112,7 @@ function Level(props: Props & { drag: Drag; fields: FieldDef[]; parentPath: Fiel
                     : { '&:hover': { bgcolor: 'action.hover' } }),
                 }}
               >
-                {canEdit && <DragIndicatorIcon fontSize="small" aria-hidden sx={{ color: 'text.disabled', cursor: 'grab', flexShrink: 0 }} />}
+                {rowEditable && <DragIndicatorIcon fontSize="small" aria-hidden sx={{ color: 'text.disabled', cursor: 'grab', flexShrink: 0 }} />}
                 {/* Browser tests find a field's button by the name in its first span. */}
                 <ButtonBase
                   type="button"
@@ -113,7 +125,7 @@ function Level(props: Props & { drag: Drag; fields: FieldDef[]; parentPath: Fiel
                   </Typography>
                   <Typography component="span" variant="caption" color="text.disabled" sx={{ ml: 1 }}>{f.uid}</Typography>
                   <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
-                    {blockTypes ? (sourceOf(f) ? `Reusable block · v${sourceOf(f)!.version}` : 'Block type') : FIELD_TYPE_INFO[f.type].label}{f.multiple ? ' · list' : ''}{f.required ? ' · required' : ''}{f.localized ? ' · translatable' : ''}{(f.type === 'text' || f.type === 'number') && f.unique ? ' · unique' : ''}
+                    {blockTypes ? blockTypeLabel(f) : FIELD_TYPE_INFO[f.type].label}{f.multiple ? ' · list' : ''}{f.required ? ' · required' : ''}{f.localized ? ' · translatable' : ''}{(f.type === 'text' || f.type === 'number') && f.unique ? ' · unique' : ''}
                   </Typography>
                   {parentPath.length === 0 && i === props.titleIndex && <Chip component="span" size="small" color="primary" variant="outlined" label="Title" sx={{ ml: 1, verticalAlign: 'middle' }} />}
                   {issues > 0 && <Chip component="span" size="small" color="warning" label={`${issues} issue${issues > 1 ? 's' : ''}`} sx={{ ml: 1, verticalAlign: 'middle' }} />}
@@ -123,7 +135,7 @@ function Level(props: Props & { drag: Drag; fields: FieldDef[]; parentPath: Fiel
                   <IconButton size="small" aria-label={`Copy ${f.displayName}`} title="Copy" onClick={() => props.onCopy(path)}>
                     <ContentCopyIcon fontSize="small" />
                   </IconButton>
-                  {canEdit && (<>
+                  {rowEditable && (<>
                     <IconButton size="small" aria-label={`Move ${f.displayName} up`} title="Move up" disabled={i === 0} onClick={() => props.onMove(path, -1)}>
                       <ArrowUpwardIcon fontSize="small" />
                     </IconButton>
@@ -137,7 +149,7 @@ function Level(props: Props & { drag: Drag; fields: FieldDef[]; parentPath: Fiel
                 </Stack>
               </Stack>
               {/* A reusable block's fields change in the reusable block: shown, not edited, here. */}
-              {f.type === 'group' && <Level {...props} canEdit={canEdit && !(blockTypes && sourceOf(f))} fields={f.fields} parentPath={path} parent={f} inBlock={props.inBlock || blockTypes} isBlockType={blockTypes} />}
+              {f.type === 'group' && <Level {...props} canEdit={canEdit && !(blockTypes && (sourceOf(f) || fromGroup(f)))} fields={f.fields} parentPath={path} parent={f} inBlock={props.inBlock || blockTypes} isBlockType={blockTypes} />}
               {f.type === 'blocks' && !f.library && <Level {...props} fields={f.blocks as FieldDef[]} parentPath={path} parent={f} inBlock />}
               {f.type === 'blocks' && f.library && (
                 <Typography variant="caption" color="text.secondary" component="p" sx={{ ml: 4, mt: 0.25 }}>
@@ -148,7 +160,7 @@ function Level(props: Props & { drag: Drag; fields: FieldDef[]; parentPath: Fiel
           );
         })}
       </Box>
-      {canEdit && (
+      {canEdit && !(props.fixedTop && parentPath.length === 0) && (
         <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', mt: 1 }}>
           {blockTypes
             ? <>

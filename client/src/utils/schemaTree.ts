@@ -86,8 +86,10 @@ export function canMoveTo(schema: FieldDef[], from: FieldPath, parentPath: Field
   const target = parentPath.length ? getField(schema, parentPath) : undefined;
   if (parentPath.length && target?.type !== 'group' && target?.type !== 'blocks') return false;
   const isBlockType = fromParent?.type === 'blocks';
-  // A reusable block's fields are the reusable block's (shared/reusableBlocks.ts).
+  // A reusable block's fields are the reusable block's (shared/reusableBlocks.ts); a block
+  // group's options and their fields, the group's (shared/blockGroups.ts).
   if (inReusableBlock(schema, from) || (parentPath.length > 0 && inReusableBlock(schema, [...parentPath, 0]))) return false;
+  if (inBlockGroup(schema, from) || (parentPath.length > 1 && inBlockGroup(schema, parentPath))) return false;
   if (isBlockType || target?.type === 'blocks') return isBlockType && target?.type === 'blocks' && pathKey(from.slice(0, -1)) === pathKey(parentPath);
   if (parentPath.length) {
     if (from.length === 1 && from[0] === titleIndex) return false;
@@ -104,6 +106,17 @@ export function inReusableBlock(schema: FieldDef[], path: FieldPath): boolean {
 
 const isReusableBlockType = (schema: FieldDef[], path: FieldPath) =>
   path.length > 1 && getField(schema, path.slice(0, -1))?.type === 'blocks' && !!(getField(schema, path) as { source?: unknown } | undefined)?.source;
+
+// Whether the block type at `path` is one of the options of the block group its blocks
+// field uses (shared/blockGroups.ts), not the field's own.
+export const isGroupOption = (schema: FieldDef[], path: FieldPath) =>
+  path.length > 1 && getField(schema, path.slice(0, -1))?.type === 'blocks' && !!(getField(schema, path) as { fromGroup?: boolean } | undefined)?.fromGroup;
+
+// Whether the field at `path` is a block group's option or one of its fields (at any
+// depth): those change in the block group, not here.
+export function inBlockGroup(schema: FieldDef[], path: FieldPath): boolean {
+  return path.some((_, depth) => depth > 0 && isGroupOption(schema, path.slice(0, depth + 1)));
+}
 
 // Whether the list under parentPath is inside a block type.
 function inBlockType(schema: FieldDef[], parentPath: FieldPath): boolean {
@@ -166,7 +179,7 @@ export function appendField(schema: FieldDef[], parentPath: FieldPath, field: Fi
 // as a block type (a group or another block type), elsewhere as a field (a block type
 // then becomes a group).
 
-export type SchemaKind = 'content-type' | 'global-field' | 'section' | 'reusable-block';
+export type SchemaKind = 'content-type' | 'global-field' | 'section' | 'reusable-block' | 'block-group';
 
 // Whether f or any field inside it passes the test.
 function contains(f: FieldDef, test: (f: FieldDef) => boolean): boolean {
@@ -181,14 +194,16 @@ export function pasteProblem(schema: FieldDef[], field: FieldDef, parentPath: Fi
   const target = parentPath.length ? getField(schema, parentPath) : undefined;
   if (parentPath.length && target?.type !== 'group' && target?.type !== 'blocks') return 'Fields can only be pasted into a group or modular blocks';
   if (parentPath.length && inReusableBlock(schema, [...parentPath, 0])) return 'The fields of a reusable block are changed in the reusable block';
+  if (parentPath.length > 1 && inBlockGroup(schema, parentPath)) return 'The options of a block group are changed in the block group';
   if (target?.type === 'blocks') {
     if (target.library) return 'The block types of this field are the team’s sections';
     if (field.type !== 'group') return 'Only a group or a block type can be pasted as a block type';
   }
   const has = (type: FieldDef['type']) => contains(field, f => f.type === type);
-  const what = kind === 'section' ? 'A section' : kind === 'reusable-block' ? 'A reusable block' : 'A global field';
+  const what = kind === 'section' ? 'A section' : kind === 'reusable-block' ? 'A reusable block' : kind === 'block-group' ? 'A block group’s option' : 'A global field';
   if (kind !== 'content-type' && has('blocks')) return `${what} can’t contain a modular blocks field`;
-  if (kind !== 'content-type' && has('global_field')) return `${what} can’t contain a global field`;
+  // A block group's options sit in content types, which may hold global fields.
+  if (kind !== 'content-type' && kind !== 'block-group' && has('global_field')) return `${what} can’t contain a global field`;
   if (kind === 'section' && has('reference')) return 'A section is shared by the team’s projects, so it can’t link to one project’s entries';
   if (has('blocks') && (target?.type === 'blocks' || inBlockType(schema, parentPath))) return 'A block can’t contain another modular blocks field';
   if (field.type === 'blocks' && field.library) {
@@ -208,9 +223,19 @@ export function pasteField(schema: FieldDef[], field: FieldDef, parentPath: Fiel
   const siblings = (parentPath.length ? childrenOf(getField(schema, parentPath)) : schema) ?? [];
   // A block type has a titleField and nothing of required, multiple, printAs or localized;
   // only a content type's top-level fields can be unique. A reusable block pasted is a
-  // block type (or group) of its own: it no longer follows the reusable block.
-  const { titleField, required, multiple, printAs, localized, unique, ...rest } = structuredClone(field) as FieldDef & { titleField?: string; printAs?: string; unique?: boolean; source?: unknown };
+  // block type (or group) of its own: it no longer follows the reusable block, nor a block
+  // group's option its group; a blocks field keeps its options as its own, without the group.
+  const { titleField, required, multiple, printAs, localized, unique, ...rest } = structuredClone(field) as FieldDef & { titleField?: string; printAs?: string; unique?: boolean; source?: unknown; fromGroup?: boolean };
   delete rest.source;
+  delete rest.fromGroup;
+  if (rest.type === 'blocks' && rest.group) {
+    delete rest.group;
+    rest.blocks = rest.blocks.map(b => {
+      const own = { ...b };
+      delete own.fromGroup;
+      return own;
+    });
+  }
   const copy = {
     ...rest,
     ...(intoBlocks
