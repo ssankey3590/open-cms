@@ -126,7 +126,7 @@ export function AddToReleaseDialog({ open, projectId, entryIds, onClose }: {
           {environments.loading && <Loading />}
           <ErrorText>{environments.error}</ErrorText>
           <TextField select label="Environment" value={madeEnvironment} onChange={e => setEnvironment(e.target.value)} fullWidth>
-            {environments.data?.map(env => <MenuItem key={env.uid} value={env.uid}>{env.name}</MenuItem>)}
+            {(environments.data ?? []).map(env => <MenuItem key={env.uid} value={env.uid}>{env.name}</MenuItem>)}
           </TextField>
         </Stack>
       )}

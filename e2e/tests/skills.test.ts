@@ -1034,6 +1034,76 @@ describe.skipIf(!hasPython)('Claude skills', () => {
     expect(opencms('delete-project', P, '--confirm', 'release-four').code).toBe(0);
   });
 
+  it('put content releases together and send them out, now or at a time set in advance', async () => {
+    // A project of its own, deleted at the end with everything in it.
+    const team = (opencms('teams').out as { id: string; name: string }[]).find(t => t.name === 'Demo Team')!.id;
+    expect(opencms('create-project', team, 'Release Five').code).toBe(0);
+    const P = 'Release Five';
+    const days = (n: number) => new Date(Date.now() + n * 24 * 60 * 60 * 1000).toISOString();
+    expect(opencms('create-content-type', P, JSON.stringify({ title: 'Notice', titleField: 'title', schema: [
+      { uid: 'title', displayName: 'Title', type: 'text', required: true },
+      { uid: 'body', displayName: 'Body', type: 'multiline', required: true },
+    ] })).out).toMatchObject({ uid: 'notice' });
+    const ready = opencms('create-entry', P, 'notice', JSON.stringify({ title: 'Harbor opens', body: 'On Monday.' })).out.id as string;
+    const half = opencms('create-entry', P, 'notice', JSON.stringify({ title: 'Half done' })).out.id as string;   // no body yet
+
+    // Put together: an entry that can't go stops it, and nothing goes.
+    const created = opencms('create-release', P, 'Spring launch', '--env', 'production', '--description', 'Opening day');
+    expect(created.code, created.stderr).toBe(0);
+    expect(created.out).toMatchObject({ name: 'Spring launch', environment: 'production', description: 'Opening day', status: 'open', items: [] });
+    const spring = created.out.id as string;
+    expect(opencms('add-to-release', P, spring, ready, half).out).toMatchObject({ summary: '2 to publish' });
+    expect(opencms('run-release', P, spring)).toMatchObject({ code: 1, err: { status: 409, details: { code: 'release_problems',
+      problems: [{ title: 'Half done', message: expect.stringContaining('Fill in the required fields') }] } } });
+    expect(opencms('entry', P, ready).out.published).toEqual([]);
+    expect(opencms('remove-from-release', P, spring, half).out).toMatchObject({ summary: '1 to publish' });
+    expect(opencms('run-release', P, spring).out).toMatchObject({ status: 'released', releasedBy: { name: 'Demo Admin' } });
+    expect(opencms('entry', P, ready).out.published.map((p: { environment: string }) => p.environment)).toEqual(['production']);
+
+    // Another one, to take it down later: scheduled, then cancelled.
+    const ends = opencms('create-release', P, 'Spring ends').out.id as string;
+    expect(opencms('add-to-release', P, ends, ready, '--unpublish').out).toMatchObject({ summary: '1 to unpublish', items: [{ action: 'unpublish', state: 'ok' }] });
+    expect(opencms('schedule-release', P, ends, '--at', days(2)).out).toMatchObject({ status: 'scheduled', scheduledBy: { name: 'Demo Admin' } });
+    expect(opencms('unschedule-release', P, ends).out).toMatchObject({ status: 'open', at: null });
+    expect(opencms('releases', P, '--entry', ready).out.releases.map((r: { name: string; status: string }) => [r.name, r.status]))
+      .toEqual([['Spring ends', 'open'], ['Spring launch', 'released']]);
+    expect(opencms('delete-release', P, ends).code).toBe(0);
+
+    // The same through the MCP server.
+    const mcp = (...calls: [string, object][]) => {
+      const messages = [
+        { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+        ...calls.map(([name, args], n) => ({ jsonrpc: '2.0', id: n + 2, method: 'tools/call', params: { name, arguments: args } })),
+      ];
+      const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+      const parse = (s: string) => { try { return JSON.parse(s); } catch { return s; } };
+      return r.stdout.trim().split('\n').map(l => JSON.parse(l)).slice(1).map(reply => ({ failed: !!reply.result.isError, out: parse(reply.result.content[0].text) }));
+    };
+    const [made] = mcp(['opencms_releases', { project: P, action: 'create', name: 'Night landing', description: 'After dark' }]);
+    expect(made).toMatchObject({ failed: false, out: { name: 'Night landing', environment: 'production', status: 'open' } });
+    const night = made!.out.id as string;
+    const out = mcp(
+      ['opencms_releases', { project: P, action: 'add', release_id: night, entry_ids: [half, ready], release_action: 'publish' }],
+      ['opencms_releases', { project: P, action: 'run', release_id: night }],
+      ['opencms_releases', { project: P, action: 'remove', release_id: night, entry_id: half }],
+      ['opencms_releases', { project: P, action: 'schedule', release_id: night, at: days(1) }],
+      ['opencms_releases', { project: P, action: 'get', release_id: night }],
+      ['opencms_releases', { project: P, action: 'unschedule', release_id: night }],
+      ['opencms_releases', { project: P, action: 'delete', release_id: night }],
+      ['opencms_releases', { project: P }],
+    );
+    expect(out[0]).toMatchObject({ failed: false, out: { summary: '2 to publish' } });
+    expect(out[1]).toMatchObject({ failed: true, out: { status: 409, details: { code: 'release_problems', problems: [{ title: 'Half done' }] } } });
+    expect(out[2]).toMatchObject({ failed: false, out: { summary: '1 to publish' } });
+    expect(out[3]).toMatchObject({ failed: false, out: { status: 'scheduled', at: expect.any(String) } });
+    expect(out[4]).toMatchObject({ out: { name: 'Night landing', status: 'scheduled', items: [{ entry: { title: 'Harbor opens' }, action: 'publish' }] } });
+    expect(out[5]).toMatchObject({ failed: false, out: { status: 'open' } });
+    expect(out[6]).toMatchObject({ failed: false });
+    expect(out[7]!.out.releases.map((r: { name: string }) => r.name)).toEqual(['Spring launch']);
+
+    expect(opencms('delete-project', P, '--confirm', 'release-five').code).toBe(0);
+  });
+
   it('set up delivery and look after the project, team and organization', async () => {
     // In the project made by the steps above; the token is the seeded org admin's.
     const P = 'Tool Project';
