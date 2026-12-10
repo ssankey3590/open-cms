@@ -12,6 +12,7 @@ import { assetIdOf, captionOf } from './captions';
 import { nextHeadingNumber, type Outline } from './headingNumbers';
 import {
   PLACEHOLDER,
+  placeholderPath,
   type DocumentTemplateDef,
   type OutputFormat,
   type PageSettings,
@@ -149,7 +150,8 @@ function interpolateParts(text: string, ctx: Context, scopes: Scope[], keep: str
   for (const m of text.matchAll(PLACEHOLDER)) {
     if (m.index > last) parts.push({ text: text.slice(last, m.index) });
     last = m.index + m[0].length;
-    const [whole, path, fallback] = m as unknown as [string, string, string | undefined];
+    const [whole, captured, fallback] = m as unknown as [string, string, string | undefined];
+    const path = placeholderPath(captured);
     if (keep.includes(path)) { parts.push({ text: whole }); continue; }
     const found = lookup(path, ctx, scopes);
     const out = !found ? '' : 'index' in found ? String(found.index) : formatValue(found.value, found.field, ctx.refs);

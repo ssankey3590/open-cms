@@ -481,6 +481,48 @@ Feature: Claude's command line
       { "version": 2, "schema": [{ "uid": "street" }, { "uid": "city" }] }
       """
 
+  Scenario: Making a reusable block, offering it in a content type and updating it there
+    Given the project has a content type "Story" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "body", "displayName": "Body", "type": "blocks", "blocks": [
+          { "uid": "quote", "displayName": "Quote", "type": "group", "fields": [{ "uid": "text", "displayName": "Text", "type": "text" }] }
+        ] }
+      ]
+      """
+    When Claude runs `opencms.py create-reusable-block "Harbor Site" '{"title": "Media panel", "fields": [{"uid": "caption", "displayName": "Caption", "type": "text"}]}'`
+    Then the command succeeds
+    When Claude runs `opencms.py add-reusable-block "Harbor Site" story body media_panel`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "version": 2, "schema": [{ "uid": "title" }, { "uid": "body", "blocks": [{ "uid": "quote" }, { "uid": "media_panel", "displayName": "Media panel", "source": { "uid": "media_panel", "version": 1 } }] }] }
+      """
+    When Claude runs `opencms.py update-reusable-block "Harbor Site" media_panel '{"fields": [{"uid": "caption", "displayName": "Caption", "type": "text"}, {"uid": "credit", "displayName": "Credit", "type": "text"}]}'`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "version": 2 }
+      """
+    When Claude runs `opencms.py reusable-block-updates "Harbor Site" media_panel`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "version": 2, "contentTypes": [{ "uid": "story", "changes": [{ "path": "Body › Media panel › Credit", "message": "Added", "breaking": false }] }] }
+      """
+    When Claude runs `opencms.py apply-reusable-block "Harbor Site" media_panel`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "updated": [{ "uid": "story", "version": 3 }] }
+      """
+    When Claude runs `opencms.py reusable-block "Harbor Site" media_panel`
+    Then the command's output contains:
+      """
+      { "version": 2, "usedBy": [{ "uid": "story", "uses": [{ "label": "Body › Media panel", "version": 2 }] }] }
+      """
+
   Scenario: Adding a blueprint by its title
     When Claude runs `opencms.py blueprints "Harbor Site"`
     Then the command succeeds
@@ -790,6 +832,92 @@ Feature: Claude's command line
       []
       """
 
+  Scenario: Removing a field from a content type and from the templates that print it
+    Given the project has a document template "Press kit" for "Press release" with layout:
+      """
+      [{ "type": "heading", "level": 1, "text": "{{title}}" }, { "type": "heading", "level": 2, "text": "Summary" }, { "type": "text", "text": "{{summary}}" }]
+      """
+    And "Olive Owner" has created a "Press release" entry with:
+      """
+      { "title": "Harbor opens", "summary": "The harbor opens in May." }
+      """
+    When Claude runs `opencms.py update-content-type "Harbor Site" press_release '{"schema": [{"uid": "title", "displayName": "Headline", "type": "text", "required": true}]}'`
+    Then the command fails with status 409 and code "breaking_changes"
+    And the command's error contains:
+      """
+      { "details": { "templateFields": [{ "field": ["summary"], "path": "Summary", "entriesWithValue": 1, "templates": [{ "name": "Press kit" }] }] } }
+      """
+    When Claude runs `opencms.py update-content-type "Harbor Site" press_release '{"schema": [{"uid": "title", "displayName": "Headline", "type": "text", "required": true}]}' --acknowledge --remove-from-templates`
+    Then the command succeeds
+    When Claude runs `opencms.py template "Harbor Site" "Press kit"`
+    Then the command's output contains:
+      """
+      { "version": 3, "layout": [{ "type": "heading", "text": "{{title}}" }] }
+      """
+
+  Scenario: Removing fields from the templates when updating to a reusable block's version or saving a global field
+    Given the project has a reusable block "Quote" with fields:
+      """
+      [{ "uid": "text", "displayName": "Text", "type": "text" }, { "uid": "author", "displayName": "Author", "type": "text" }]
+      """
+    And the project has a content type "Story" with the reusable block "Quote" as a block type
+    And the project has a document template "Story kit" for "Story" with layout:
+      """
+      [{ "type": "heading", "level": 1, "text": "{{title}}" }, { "type": "repeat", "path": "body", "alias": "b", "children": [{ "type": "text", "text": "{{b.text}}" }, { "type": "text", "text": "{{b.author}}" }] }]
+      """
+    And "Olive Owner" has created a "Story" entry with:
+      """
+      { "title": "Launch", "body": [{ "_block": "quote", "text": "We did it", "author": "Ann" }] }
+      """
+    And "Olive Owner" has saved the reusable block "Quote" with fields:
+      """
+      [{ "uid": "text", "displayName": "Text", "type": "text" }]
+      """
+    And the project has a global field "Contact" with schema:
+      """
+      [{ "uid": "name", "displayName": "Name", "type": "text" }, { "uid": "phone", "displayName": "Phone", "type": "text" }]
+      """
+    And the project has a content type "Person" with schema:
+      """
+      [{ "uid": "title", "displayName": "Title", "type": "text", "required": true }, { "uid": "contact", "displayName": "Contact", "type": "global_field", "globalFieldUid": "contact" }]
+      """
+    And the project has a document template "Card" for "Person" with layout:
+      """
+      [{ "type": "heading", "level": 1, "text": "{{title}}" }, { "type": "text", "text": "{{contact.name}}" }, { "type": "text", "text": "{{contact.phone}}" }]
+      """
+    And "Olive Owner" has created a "Person" entry with:
+      """
+      { "title": "Ann", "contact": { "name": "Ann Lee", "phone": "555 0100" } }
+      """
+    When Claude runs `opencms.py apply-reusable-block "Harbor Site" quote`
+    Then the command fails with status 409 and code "breaking_changes"
+    And the command's error contains:
+      """
+      { "details": { "templateFields": [{ "contentType": { "uid": "story" }, "field": ["body", "quote", "author"], "path": "Story › Body › Quote › Author", "entriesWithValue": 1, "templates": [{ "name": "Story kit" }] }] } }
+      """
+    When Claude runs `opencms.py apply-reusable-block "Harbor Site" quote --acknowledge --remove-from-templates`
+    Then the command succeeds
+    When Claude runs `opencms.py template "Harbor Site" "Story kit"`
+    Then the command's output contains:
+      """
+      { "version": 3, "layout": [{ "type": "heading" }, { "type": "repeat", "children": [{ "type": "text", "text": "{{b.text}}" }] }] }
+      """
+    And the command's output "layout.1.children" has 1 items
+    When Claude runs `opencms.py update-global-field "Harbor Site" contact '{"schema": [{"uid": "name", "displayName": "Name", "type": "text"}]}'`
+    Then the command fails with status 409 and code "breaking_changes"
+    And the command's error contains:
+      """
+      { "details": { "templateFields": [{ "contentType": { "uid": "person" }, "path": "Person › Contact › Phone", "entriesWithValue": 1, "templates": [{ "name": "Card" }] }] } }
+      """
+    When Claude runs `opencms.py update-global-field "Harbor Site" contact '{"schema": [{"uid": "name", "displayName": "Name", "type": "text"}]}' --acknowledge --remove-from-templates`
+    Then the command succeeds
+    When Claude runs `opencms.py template "Harbor Site" "Card"`
+    Then the command's output contains:
+      """
+      { "version": 3, "layout": [{ "type": "heading" }, { "type": "text", "text": "{{contact.name}}" }] }
+      """
+    And the command's output "layout" has 2 items
+
   Scenario: Saving a Word template's file, and replacing it
     Given a Word file "kit.docx" with the paragraphs:
       """
@@ -811,16 +939,35 @@ Feature: Claude's command line
       { "name": "Press kit (Word)", "kind": "docx" }
       """
 
-  Scenario: Exporting an entry as Markdown, its pictures in the zip beside it
+  Scenario: Exporting an entry as Markdown: the .md file, or a zip when it shows pictures
     Given the job worker is running
     And "Olive Owner" has created a "Press release" entry titled "Harbor opens"
     When Claude runs `opencms.py export "Harbor Site" {entry:Harbor opens} --format md --out {folder}`
     Then the command succeeds
     And the command's output contains:
       """
-      { "filename": "Harbor opens - Default.zip" }
+      { "filename": "Harbor opens - Default.md" }
       """
-    And Claude's folder has the file "Harbor opens - Default.zip"
+    And Claude's folder has the file "Harbor opens - Default.md"
+    Given the project has a content type "Gallery" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "photo", "displayName": "Photo", "type": "asset", "options": { "kind": "image" } }
+      ]
+      """
+    And "Olive Owner" has uploaded the file "harbor.png"
+    And "Olive Owner" has created a "Gallery" entry with:
+      """
+      { "title": "Harbor", "photo": "{var:harbor.png}" }
+      """
+    When Claude runs `opencms.py export "Harbor Site" {entry:Harbor} --format md --out {folder}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "filename": "Harbor - Default.zip" }
+      """
+    And Claude's folder has the file "Harbor - Default.zip"
 
   Scenario: Captioning images and diagrams, in their fields and in rich text
     Given the project has a content type "Gallery" with schema:
@@ -903,7 +1050,7 @@ Feature: Claude's command line
     Then the command succeeds
     And the command's output contains:
       """
-      { "filename": "Harbor opens - Press notes.zip" }
+      { "filename": "Harbor opens - Press notes.md" }
       """
     Given a file "short.md" on Claude's computer containing:
       """
@@ -928,7 +1075,7 @@ Feature: Claude's command line
     Then the command succeeds
     When Claude runs `opencms.py export "Harbor Site" {entry:Harbor opens} --format md --template Numbered --out {folder}`
     Then the command succeeds
-    And the Markdown in "Harbor opens - Numbered.zip" Claude saved shows:
+    And the Markdown in "Harbor opens - Numbered.md" Claude saved shows:
       """
       # Chapter 2
 

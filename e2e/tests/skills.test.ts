@@ -920,6 +920,120 @@ describe.skipIf(!hasPython)('Claude skills', () => {
     expect(opencms('delete-project', P, '--confirm', 'release-three').code).toBe(0);
   });
 
+  it('make reusable blocks, update content types to their versions, take removed fields out of templates and export Markdown without a zip', async () => {
+    // A project of its own, deleted at the end with everything in it.
+    const team = (opencms('teams').out as { id: string; name: string }[]).find(t => t.name === 'Demo Team')!.id;
+    expect(opencms('create-project', team, 'Release Four').code).toBe(0);
+    const P = 'Release Four';
+    const json = (v: unknown) => JSON.stringify(v);
+    const text = (uid: string, displayName: string) => ({ uid, displayName, type: 'text' });
+    const title = { uid: 'title', displayName: 'Title', type: 'text', required: true };
+    // A block template with this layout, made as the skill's docs show.
+    const template = (contentType: string, name: string, layout: unknown[]) => {
+      expect(opencms('create-template', P, contentType, name).code).toBe(0);
+      const saved = opencms('update-template', P, name, json({ layout }));
+      expect(saved.code, saved.stderr).toBe(0);
+    };
+
+    // A reusable block, offered in a content type's blocks field; deleting it is refused while it's used.
+    expect(opencms('create-content-type', P, json({ title: 'Story', titleField: 'title', schema: [title,
+      { uid: 'body', displayName: 'Body', type: 'blocks', blocks: [{ uid: 'note', displayName: 'Note', type: 'group', fields: [text('note_text', 'Note text')] }] },
+    ] })).out).toMatchObject({ uid: 'story' });
+    const created = opencms('create-reusable-block', P, json({ title: 'Quote', fields: [text('text', 'Text'), text('author', 'Author')] }));
+    expect(created.code, created.stderr).toBe(0);
+    expect(created.out).toMatchObject({ uid: 'quote', version: 1 });
+    expect(opencms('add-reusable-block', P, 'story', 'body', 'quote').out)
+      .toMatchObject({ version: 2, schema: [{ uid: 'title' }, { uid: 'body', blocks: [{ uid: 'note' }, { uid: 'quote', source: { uid: 'quote', version: 1 } }] }] });
+    expect(opencms('reusable-blocks', P).out).toMatchObject([{ uid: 'quote', version: 1 }]);
+    expect(opencms('delete-reusable-block', P, 'quote')).toMatchObject({ code: 1, err: { status: 409 } });
+
+    // Version 2 drops the Author, which a template prints and an entry holds.
+    template('story', 'Story kit', [
+      { type: 'heading', level: 1, text: '{{title}}' },
+      { type: 'repeat', path: 'body', alias: 'b', children: [{ type: 'text', text: '{{b.text}}' }, { type: 'text', text: '{{b.author}}' }] },
+    ]);
+    expect(opencms('create-entry', P, 'story', json({ title: 'Launch', body: [{ _block: 'quote', text: 'We did it', author: 'Ann' }] })).code).toBe(0);
+    expect(opencms('update-reusable-block', P, 'quote', json({ fields: [text('text', 'Text')] })).out).toMatchObject({ version: 2 });
+    expect(opencms('reusable-block-updates', P, 'quote').out)
+      .toMatchObject({ version: 2, contentTypes: [{ uid: 'story', changes: [{ path: 'Body › Quote › Author', breaking: true }] }] });
+    expect(opencms('apply-reusable-block', P, 'quote').err).toMatchObject({ status: 409, details: { code: 'breaking_changes',
+      templateFields: [{ contentType: { uid: 'story' }, path: 'Story › Body › Quote › Author', entriesWithValue: 1, templates: [{ name: 'Story kit' }] }] } });
+    expect(opencms('apply-reusable-block', P, 'quote', '--acknowledge', '--remove-from-templates').out).toMatchObject({ updated: [{ uid: 'story', version: 3 }] });
+    expect(opencms('template', P, 'Story kit').out.layout[1].children).toEqual([expect.objectContaining({ text: '{{b.text}}' })]);
+    expect(opencms('reusable-block', P, 'quote').out).toMatchObject({ version: 2, usedBy: [{ uid: 'story', uses: [{ label: 'Body › Quote', version: 2 }] }] });
+
+    // A content type's removed field, out of its template too; then a Markdown export with no pictures is the .md alone.
+    expect(opencms('create-content-type', P, json({ title: 'Fact sheet', titleField: 'title', schema: [title,
+      { uid: 'summary', displayName: 'Summary', type: 'multiline' }, text('notes', 'Notes')] })).code).toBe(0);
+    template('fact_sheet', 'Fact kit', [
+      { type: 'heading', level: 1, text: '{{title}}' }, { type: 'text', text: '{{summary}}' }, { type: 'text', text: '{{notes}}' },
+    ]);
+    const fact = opencms('create-entry', P, 'fact_sheet', json({ title: 'Harbor facts', summary: 'Opens in May.', notes: 'Bring boots.' })).out.id as string;
+    const withoutSummary = json({ schema: [title, text('notes', 'Notes')] });
+    expect(opencms('update-content-type', P, 'fact_sheet', withoutSummary).err).toMatchObject({ status: 409, details: { code: 'breaking_changes',
+      templateFields: [{ field: ['summary'], path: 'Summary', entriesWithValue: 1, templates: [{ name: 'Fact kit' }] }] } });
+    expect(opencms('update-content-type', P, 'fact_sheet', withoutSummary, '--acknowledge', '--remove-from-templates').code).toBe(0);
+    expect(opencms('template', P, 'Fact kit').out.layout.map((b: { text: string }) => b.text)).toEqual(['{{title}}', '{{notes}}']);
+    const md = opencms('export', P, fact, '--format', 'md', '--out', work).out;
+    expect(md.filename).toBe('Harbor facts - Default.md');
+    expect(await readFile(md.path, 'utf8')).toContain('Bring boots.');
+
+    // A global field's removed field, out of the templates of the content types using it.
+    expect(opencms('create-global-field', P, json({ title: 'Contact', schema: [text('name', 'Name'), text('phone', 'Phone'), text('email', 'Email')] })).code).toBe(0);
+    expect(opencms('create-content-type', P, json({ title: 'Person', titleField: 'title', schema: [title,
+      { uid: 'contact', displayName: 'Contact', type: 'global_field', globalFieldUid: 'contact' }] })).code).toBe(0);
+    template('person', 'Card', [
+      { type: 'heading', level: 1, text: '{{title}}' }, { type: 'text', text: '{{contact.name}}' },
+      { type: 'text', text: '{{contact.phone}}' }, { type: 'text', text: '{{contact.email}}' },
+    ]);
+    expect(opencms('create-entry', P, 'person', json({ title: 'Ann', contact: { name: 'Ann Lee', phone: '555 0100', email: 'ann@example.com' } })).code).toBe(0);
+    const withoutPhone = json({ schema: [text('name', 'Name'), text('email', 'Email')] });
+    expect(opencms('update-global-field', P, 'contact', withoutPhone).err).toMatchObject({ status: 409, details: { code: 'breaking_changes',
+      templateFields: [{ contentType: { uid: 'person' }, path: 'Person › Contact › Phone', entriesWithValue: 1, templates: [{ name: 'Card' }] }] } });
+    expect(opencms('update-global-field', P, 'contact', withoutPhone, '--acknowledge', '--remove-from-templates').code).toBe(0);
+    expect(opencms('template', P, 'Card').out.layout.map((b: { text: string }) => b.text)).toEqual(['{{title}}', '{{contact.name}}', '{{contact.email}}']);
+
+    // The same through the MCP server.
+    const mcp = (...calls: [string, object][]) => {
+      const messages = [
+        { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+        ...calls.map(([name, args], n) => ({ jsonrpc: '2.0', id: n + 2, method: 'tools/call', params: { name, arguments: args } })),
+      ];
+      const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+      return r.stdout.trim().split('\n').map(l => JSON.parse(l)).slice(1).map(reply => ({ failed: !!reply.result.isError, out: JSON.parse(reply.result.content[0].text) }));
+    };
+    const out = mcp(
+      ['opencms_reusable_blocks', { project: P, action: 'create', definition: { title: 'Media panel', fields: [text('caption', 'Caption')] } }],
+      ['opencms_reusable_blocks', { project: P, action: 'add_to_content_type', uid: 'media_panel', content_type: 'story', blocks_field: 'body' }],
+      ['opencms_reusable_blocks', { project: P, action: 'delete', uid: 'media_panel' }],
+      ['opencms_reusable_blocks', { project: P, action: 'update', uid: 'media_panel', changes: { fields: [text('caption', 'Caption'), text('credit', 'Credit')] } }],
+      ['opencms_reusable_blocks', { project: P, action: 'updates', uid: 'media_panel' }],
+      ['opencms_reusable_blocks', { project: P, action: 'apply', uid: 'media_panel', content_types: ['story'], acknowledge: true }],
+      ['opencms_reusable_blocks', { project: P, action: 'get', uid: 'media_panel' }],
+      ['opencms_update_content_type', { project: P, uid: 'fact_sheet', changes: { schema: [title] } }],
+      ['opencms_update_content_type', { project: P, uid: 'fact_sheet', changes: { schema: [title] }, acknowledge_breaking_changes: true, remove_from_templates: true }],
+      ['opencms_global_fields', { project: P, action: 'update', uid: 'contact', changes: { schema: [text('name', 'Name')] }, acknowledge: true, remove_from_templates: true }],
+      ['opencms_template', { project: P, template: 'Fact kit' }],
+      ['opencms_template', { project: P, template: 'Card' }],
+      ['opencms_export_entry', { project: P, entry_id: fact, format: 'md', out_dir: work }],
+    );
+    expect(out[0]).toMatchObject({ failed: false, out: { uid: 'media_panel', version: 1 } });
+    expect(out[1]).toMatchObject({ failed: false, out: { version: 4 } });
+    expect(out[2]).toMatchObject({ failed: true, out: { status: 409 } });
+    expect(out[3]).toMatchObject({ failed: false, out: { version: 2 } });
+    expect(out[4]).toMatchObject({ out: { version: 2, contentTypes: [{ uid: 'story', changes: [{ path: 'Body › Media panel › Credit', message: 'Added', breaking: false }] }] } });
+    expect(out[5]).toMatchObject({ failed: false, out: { updated: [{ uid: 'story', version: 5 }] } });
+    expect(out[6]).toMatchObject({ out: { usedBy: [{ uid: 'story', uses: [{ label: 'Body › Media panel', version: 2 }] }] } });
+    expect(out[7]).toMatchObject({ failed: true, out: { status: 409, details: { code: 'breaking_changes', templateFields: [{ path: 'Notes', entriesWithValue: 1 }] } } });
+    expect(out[8]).toMatchObject({ failed: false });
+    expect(out[9]).toMatchObject({ failed: false });
+    expect(out[10]!.out.layout.map((b: { text: string }) => b.text)).toEqual(['{{title}}']);
+    expect(out[11]!.out.layout.map((b: { text: string }) => b.text)).toEqual(['{{title}}', '{{contact.name}}']);
+    expect(out[12]).toMatchObject({ failed: false, out: { filename: 'Harbor facts - Default.md' } });
+
+    expect(opencms('delete-project', P, '--confirm', 'release-four').code).toBe(0);
+  });
+
   it('set up delivery and look after the project, team and organization', async () => {
     // In the project made by the steps above; the token is the seeded org admin's.
     const P = 'Tool Project';

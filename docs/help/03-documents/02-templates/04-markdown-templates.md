@@ -1,9 +1,9 @@
 # Markdown templates
 
 A Markdown template is a `.md` file you write in any text editor, with placeholders where the
-entry's values go. It's filled in when an entry is exported, and exports as **Markdown** only: a zip
-with the Markdown file and a folder of its pictures (see [Exporting an
-entry](../01-exporting.md#markdown)).
+entry's values go. It's filled in when an entry is exported, and exports as **Markdown** only: the
+Markdown file, or a zip of it and a folder of its pictures when the template fills any in (see
+[Exporting an entry](../01-exporting.md#markdown)).
 
 ## Uploading one
 

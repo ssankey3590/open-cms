@@ -17,6 +17,9 @@ Once set up, ask Claude in your own words. Some examples:
 - "Add a Key facts page and a Text page on risks to the Harbor proposal."
 - "Add a Lessons learned section to our team's sections, with a list of lessons."
 - "Copy the Contacts group of Press release into Meeting minutes, after the title."
+- "Make a Media panel block with an image, a caption and a diagram, and offer it in the Body of
+  Article and Guide."
+- "Add a Credit field to the Media panel block, show me what that changes, then update Article."
 
 ## What to expect
 
@@ -67,7 +70,7 @@ make, rename and delete folders, upload into one and move files between them. It
 templates](../03-documents/02-templates/01-designing-a-template.md), save a Word or
 [Markdown template](../03-documents/02-templates/04-markdown-templates.md)'s file on your computer,
 upload a new version of it, make a Markdown template from the starter file, and delete templates
-you no longer need. It exports entries as PDF, Word or Markdown (a zip with the pictures).
+you no longer need. It exports entries as PDF, Word or Markdown (the .md file, or a zip with the pictures when it has any).
 
 ## Flexible documents
 

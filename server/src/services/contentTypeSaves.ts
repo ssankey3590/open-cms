@@ -1,0 +1,98 @@
+// Saving a content type's schema: what the content type PUT does, and what updating
+// content types to a reusable block's new version does (routes/reusableBlocks.ts), so the
+// two check, move values and record exactly the same.
+import type { ClientSession, ObjectId } from 'mongodb';
+import {
+  checkMoves, moveChanges, resolveSchema, reusableBlockMoves, reusableBlockUpgrades, searchSignature, uniqueSignature, versionKey, withMovesMade,
+  type FieldDef, type FieldMove, type FormLayout, type GlobalFieldMap, type SchemaChange,
+} from '@opencms/shared';
+import type { ProjectRepos } from '../db/projectScope';
+import type { ContentTypeDoc, ContentTypeVersionDoc } from '../db/schema';
+import { badRequest, stale } from '../http/errors';
+import { recordAudit, target } from './audit';
+import { moveEntryValues } from './fieldMoves';
+import { diffContentType, snapshotContentType } from './schemas';
+import { rebuildSearch } from './search';
+import { recomputeUniqueKeys } from './uniqueValues';
+
+// What a save sets (the schema already checked with checkContentTypeSchema).
+export interface ContentTypeChanges {
+  title: string;
+  description: string;
+  titleField: string;
+  schema: FieldDef[];
+  formLayout: FormLayout;
+}
+
+export interface ContentTypeSavePlan {
+  current: ContentTypeDoc;
+  next: ContentTypeChanges;
+  moves: FieldMove[];
+  before: FieldDef[];       // resolved schemas (global fields as groups)
+  after: FieldDef[];
+  changes: SchemaChange[];
+  globalFields: GlobalFieldMap;
+}
+
+export const staleContentType = () => stale('This content type was changed by someone else. Reload and try again.');
+
+// The moves a save makes and what it changes. Its fields move as `moves` says (the
+// builder's), and so do those of reusable blocks it moves to a later version, as the
+// versions in between moved them. Compared as if the moves had been made in the old
+// schema: a moved field isn't "removed". 400 invalid_moves when they can't be made.
+export async function planContentTypeSave(
+  repos: ProjectRepos, current: ContentTypeDoc, next: ContentTypeChanges, moves: FieldMove[], globalFields: GlobalFieldMap, session?: ClientSession,
+): Promise<ContentTypeSavePlan> {
+  const [before, after] = [resolveSchema(current.schema, globalFields), resolveSchema(next.schema, globalFields)];
+  const all = [...moves, ...await reusableBlockMovesOf(repos, current.schema, next.schema, before, session)];
+  const problems = checkMoves(all, before, after, { before: current.schema, after: next.schema });
+  if (problems.length) throw badRequest(`Some moves can't be made: ${problems.join('; ')}`, { code: 'invalid_moves', problems });
+  const changes = [...diffContentType(withMovesMade(current.schema, all), next.schema, globalFields), ...moveChanges(all, before, after)];
+  return { current, next, moves: all, before, after, changes, globalFields };
+}
+
+async function reusableBlockMovesOf(repos: ProjectRepos, from: FieldDef[], to: FieldDef[], before: FieldDef[], session?: ClientSession): Promise<FieldMove[]> {
+  const upgrades = reusableBlockUpgrades(from, to).filter(u => u.to > u.from);
+  if (upgrades.length === 0) return [];
+  const versions = await repos.reusableBlockVersions.find(
+    { $or: upgrades.map(u => ({ blockUid: u.uid, version: { $gt: u.from, $lte: u.to } })) },
+    { projection: { blockUid: 1, version: 1, moves: 1 }, session },
+  ).toArray();
+  const moves = new Map(versions.map(v => [versionKey({ uid: v.blockUid, version: v.version }), v.moves]));
+  return reusableBlockMoves(upgrades, (uid, version) => moves.get(versionKey({ uid, version })) ?? [], before);
+}
+
+// How much a breaking change could affect, for the confirmation.
+export async function contentTypeReach(repos: ProjectRepos, uid: string, session?: ClientSession) {
+  const entryCount = await repos.entries.countDocuments({ contentTypeUid: uid }, { session });
+  const publishedCount = await repos.published.countDocuments({ contentTypeUid: uid }, { session });
+  return { entryCount, publishedCount };
+}
+
+// Makes the save in the caller's transaction: the new version and its snapshot, the moved
+// values in every entry, the unique keys and the search when they change, the audit record.
+// 409 stale_version if the content type changed since `plan.current` was read.
+export async function saveContentType(
+  repos: ProjectRepos, plan: ContentTypeSavePlan, actorId: ObjectId, reason: ContentTypeVersionDoc['reason'], session: ClientSession, details: object = {},
+) {
+  const { current, next, moves, before, after, changes, globalFields } = plan;
+  const { uid } = current;
+  const version = current.version + 1;
+  const result = await repos.contentTypes.updateOne(
+    { uid, version: current.version },
+    { $set: { ...next, updatedBy: actorId, updatedAt: new Date() }, $inc: { version: 1 } },
+    { session },
+  );
+  if (result.matchedCount === 0) throw staleContentType();
+
+  await snapshotContentType(repos, { uid, version, ...next }, globalFields, reason, actorId, session);
+  const entriesMoved = await moveEntryValues(repos, uid, version, moves, before, after, actorId, session);
+  // The keys entries' unique values reserve (409 duplicate_values while entries share one).
+  if (moves.length || uniqueSignature(before) !== uniqueSignature(after)) await recomputeUniqueKeys(repos, uid, after, session);
+  // What the search looks in (text fields added, removed, renamed or moved).
+  if (moves.length || searchSignature(before) !== searchSignature(after)) await rebuildSearch(repos, uid, after, session);
+  await recordAudit({
+    projectId: repos.projectId, actorId, action: 'content_type.updated', target: target('content_type', uid),
+    details: { version, changes: changes.map(c => `${c.path}: ${c.message}`), ...(moves.length && { moves, entriesMoved }), ...details },
+  }, session);
+}

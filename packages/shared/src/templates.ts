@@ -280,8 +280,13 @@ export interface TemplateIssue {
   message: string;
 }
 
-// Placeholders in a text: {{ path }} or {{ path | fallback }}.
-export const PLACEHOLDER = /\{\{\s*([^{}|]+?)\s*(?:\|([^{}]*))?\}\}/g;
+// Placeholders in a text: {{ path }} or {{ path | fallback }}. The path is captured with
+// the spaces around it (read it through placeholderPath): no two parts of the pattern may
+// match the same characters, or an unclosed {{ before a long run of spaces backtracks for ages.
+export const PLACEHOLDER = /\{\{([^{}|]+)(?:\|([^{}]*))?\}\}/g;
+
+// A placeholder's path without the spaces around it; one of only spaces keeps its last.
+export const placeholderPath = (captured: string) => captured.trim() || captured.slice(-1);
 
 interface Scope { alias: string; fields: FieldDef[] | null; field: FieldDef }
 
@@ -346,11 +351,12 @@ export function validateTemplate(input: unknown, schema: FieldDef[]): {
 
   const checkText = (s: string, at: (string | number)[], scopes: Scope[]) => {
     for (const m of s.matchAll(PLACEHOLDER)) {
-      if (!PATH_PATTERN.test(m[1]!)) { warnings.push({ path: at, message: `"{{${m[1]}}}" isn't a field path` }); continue; }
-      const found = lookupPath(m[1]!, schema, scopes);
+      const p = placeholderPath(m[1]!);
+      if (!PATH_PATTERN.test(p)) { warnings.push({ path: at, message: `"{{${p}}}" isn't a field path` }); continue; }
+      const found = lookupPath(p, schema, scopes);
       if (typeof found === 'string' && found !== '$index') warnings.push({ path: at, message: found });
-      else if (typeof found !== 'string' && found.type === 'table') warnings.push({ path: at, message: `{{${m[1]}}} is a table, which prints nothing here: use a "Table field" block` });
-      else if (typeof found !== 'string' && found.type === 'diagram') warnings.push({ path: at, message: `{{${m[1]}}} is a diagram, which prints nothing here: use an "Image or diagram" block` });
+      else if (typeof found !== 'string' && found.type === 'table') warnings.push({ path: at, message: `{{${p}}} is a table, which prints nothing here: use a "Table field" block` });
+      else if (typeof found !== 'string' && found.type === 'diagram') warnings.push({ path: at, message: `{{${p}}} is a diagram, which prints nothing here: use an "Image or diagram" block` });
     }
   };
   const checkList = (p: string, at: (string | number)[], scopes: Scope[]): FieldDef | null => {

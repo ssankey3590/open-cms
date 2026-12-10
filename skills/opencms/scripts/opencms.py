@@ -275,14 +275,19 @@ class OpenCMS:
     def create_content_type(self, pid: str, definition: dict) -> dict:
         return self.post(f"/projects/{pid}/content-types", definition)
 
-    def update_content_type(self, pid: str, uid: str, changes: dict, acknowledge: bool = False) -> dict:
-        """Saves changes over the current version (title, description, titleField, schema, formLayout)."""
+    def update_content_type(self, pid: str, uid: str, changes: dict, acknowledge: bool = False, remove_from_templates: bool = False) -> dict:
+        """Saves changes over the current version (title, description, titleField, schema, formLayout). A save that removes
+        fields the content type's block templates print lists them in the 409's details.templateFields (path,
+        entriesWithValue, templates); remove_from_templates=True (with acknowledge, templates.manage) also takes them out of
+        those templates. Ask the user first."""
         cur = self.content_type(pid, uid)
         body = {k: cur.get(k) for k in ("title", "description", "titleField", "schema", "formLayout")}
         body.update(changes)
         body["version"] = cur["version"]
         if acknowledge:
             body["acknowledgeBreakingChanges"] = True
+        if remove_from_templates:
+            body["removeFromTemplates"] = True
         return self.put(f"/projects/{pid}/content-types/{uid}", body)
 
     def delete_content_type(self, pid: str, uid: str) -> dict:
@@ -310,14 +315,90 @@ class OpenCMS:
     def create_global_field(self, pid: str, definition: dict) -> dict:
         return self.post(f"/projects/{pid}/global-fields", definition)
 
-    def update_global_field(self, pid: str, uid: str, changes: dict, acknowledge: bool = False) -> dict:
+    def update_global_field(self, pid: str, uid: str, changes: dict, acknowledge: bool = False, remove_from_templates: bool = False) -> dict:
+        """Saves changes (title, description, schema, moves); every content type using it gets them. A save that removes fields
+        those content types' block templates print lists them in the 409's details.templateFields (contentType, path,
+        entriesWithValue, templates); remove_from_templates=True (with acknowledge, templates.manage) also takes them out of
+        those templates. Ask the user first."""
         cur = self.get(f"/projects/{pid}/global-fields/{uid}")
         body = {k: cur.get(k) for k in ("title", "description", "schema")}
         body.update(changes)
         body["version"] = cur["version"]
         if acknowledge:
             body["acknowledgeBreakingChanges"] = True
+        if remove_from_templates:
+            body["removeFromTemplates"] = True
         return self.put(f"/projects/{pid}/global-fields/{uid}", body)
+
+    # ── Reusable blocks: block types defined once, offered by many blocks fields ─
+
+    def reusable_blocks(self, pid: str) -> list:
+        """The project's reusable blocks: [{uid, title, description, titleField, fields, version}]."""
+        return self.get(f"/projects/{pid}/reusable-blocks")
+
+    def reusable_block(self, pid: str, uid: str) -> dict:
+        """One reusable block with its fields, version and usedBy: [{uid, title, version, uses: [{label, version, chain}]}],
+        the content types whose blocks fields offer it and the version each place has."""
+        return self.get(f"/projects/{pid}/reusable-blocks/{uid}")
+
+    def create_reusable_block(self, pid: str, definition: dict) -> dict:
+        """definition: {title, uid?, description?, titleField?, fields}. Its fields are those of a block type: no blocks,
+        global fields, translatable or unique fields (reusable_blocks.manage)."""
+        return self.post(f"/projects/{pid}/reusable-blocks", definition)
+
+    def update_reusable_block(self, pid: str, uid: str, changes: dict) -> dict:
+        """Saves a new version (changes: any of title, description, titleField, fields, moves). No content type changes:
+        update them with apply_reusable_block."""
+        cur = self.reusable_block(pid, uid)
+        body = {k: cur.get(k) for k in ("title", "description", "titleField", "fields")}
+        body.update(changes)
+        body["version"] = cur["version"]
+        return self.put(f"/projects/{pid}/reusable-blocks/{uid}", body)
+
+    def delete_reusable_block(self, pid: str, uid: str) -> dict:
+        """Deletes a reusable block (reusable_blocks.manage). Refused (409) while a content type uses it."""
+        self.delete(f"/projects/{pid}/reusable-blocks/{uid}")
+        return {"deleted": uid}
+
+    def add_reusable_block(self, pid: str, content_type: str, blocks_field: str, block: str, as_uid: str | None = None,
+                           name: str | None = None) -> dict:
+        """Offers the reusable block `block` (its latest version) as a block type of a content type's modular blocks field
+        (blocks_field: its uid path, e.g. body or extra.body), named after it unless `name` is given, with its uid unless
+        that's taken there or `as_uid` is given. Returns the content type."""
+        ct, rb = self.content_type(pid, content_type), self.reusable_block(pid, block)
+        schema = copy.deepcopy(ct["schema"])
+        chain = [x for x in blocks_field.split(".") if x]
+        items, _ = list_at(schema, chain[:-1])
+        target = next((x for x in items or [] if x.get("uid") == chain[-1]), None) if chain else None
+        if target is None or target.get("type") != "blocks" or target.get("library"):
+            raise OpenCMSError(400, f'"{blocks_field}" isn\'t a modular blocks field of content type "{content_type}" that takes block types')
+        new = {"uid": unique_uid(as_uid or rb["uid"], [b["uid"] for b in target["blocks"]]), "displayName": name or rb["title"],
+               "type": "group", "fields": rb["fields"], "source": {"uid": rb["uid"], "version": rb["version"]}}
+        if rb.get("description"):
+            new["helpText"] = rb["description"]
+        if rb.get("titleField"):
+            new["titleField"] = rb["titleField"]
+        target["blocks"].append(new)
+        return self.update_content_type(pid, content_type, {"schema": schema})
+
+    def reusable_block_updates(self, pid: str, uid: str) -> dict:
+        """What the latest version would change in each content type using an older one: {version, contentTypes: [{uid,
+        title, uses, changes: [{path, message, breaking}], entryCount, problem?}]}. Changes nothing."""
+        return self.get(f"/projects/{pid}/reusable-blocks/{uid}/updates")
+
+    def apply_reusable_block(self, pid: str, uid: str, content_types: list[str] | None = None, acknowledge: bool = False,
+                             remove_from_templates: bool = False) -> dict:
+        """Gives the latest version to the content types named (default: all using an older one), each with a new version;
+        fields the block's versions moved take their values along. Changes that could affect entries need acknowledge=True
+        (409 breaking_changes lists them, and in details.templateFields the removed fields those content types' block
+        templates print: show them to the user first); remove_from_templates=True (templates.manage) also takes those out of
+        the templates. Returns {version, updated: [{uid, title, version}]}."""
+        body: dict = {"acknowledgeBreakingChanges": True} if acknowledge else {}
+        if remove_from_templates:
+            body["removeFromTemplates"] = True
+        if content_types:
+            body["contentTypes"] = content_types
+        return self.post(f"/projects/{pid}/reusable-blocks/{uid}/apply", body)
 
     # ── Team sections: the pages of flexible documents ───────────────────────
 
@@ -872,8 +953,8 @@ class OpenCMS:
     def copy_field(self, pid: str, source: str, field: str, to: str | None = None, to_pid: str | None = None, into: str = "",
                    after: str | None = None, acknowledge: bool = False) -> dict:
         """Copies a field with everything in it (a group's fields, a blocks field's block types), as the builder's Copy and
-        Paste do. source and to name a schema: a content type's uid, "global:<uid>" for a global field or "section:<uid>"
-        for one of the project's team's sections; `to` defaults to the source, to_pid to the project. field is a uid path
+        Paste do. source and to name a schema: a content type's uid, "global:<uid>" for a global field, "block:<uid>" for a
+        reusable block or "section:<uid>" for one of the project's team's sections; `to` defaults to the source, to_pid to the project. field is a uid path
         (contacts.email; through blocks, sections.hero is a block type and sections.hero.heading a field of it); into is
         the list it goes in ("" the top level, a group's path, or a blocks field's path to paste a group or block type as
         a block type); after, the uid there to put it after (default: last). A taken uid gets a new one, a taken name
@@ -910,7 +991,7 @@ class OpenCMS:
 
     def markdown_field(self, pid: str, schema_ref: str, field: str, markdown: bool = True) -> dict:
         """Lets a single-line or multi-line text field hold Markdown (markdown=False: plain text again). schema_ref names
-        the schema as for copy_field (a content type's uid, global:<uid> or section:<uid>); field is a uid path (contacts.name,
+        the schema as for copy_field (a content type's uid, global:<uid>, block:<uid> or section:<uid>); field is a uid path (contacts.name,
         through blocks pages.quote.text). Forms then offer a Markdown preview, and documents print it formatted where the
         template prints formatted text (the default template, a richText block), as plain text in {{placeholders}}. Not for
         a field with a format (email, URL…), a list of values or the title field: the save is refused (400, invalid_schema)."""
@@ -931,20 +1012,24 @@ class OpenCMS:
         return doc["save"]({doc["key"]: schema}, False)
 
     def _schema_doc(self, pid: str, ref: str) -> dict:
-        """A content type, global field ("global:<uid>") or section of the project's team ("section:<uid>"): its fields
-        and how to save them."""
+        """A content type, global field ("global:<uid>"), reusable block ("block:<uid>") or section of the project's team
+        ("section:<uid>"): its fields and how to save them."""
         kind, _, uid = ref.rpartition(":")
         if kind == "global":
             doc = self.get(f"/projects/{pid}/global-fields/{uid}")
             return {"kind": "global-field", "name": f'global field "{uid}"', "doc": doc, "schema": doc["schema"], "key": "schema",
                     "save": lambda changes, ack: self.update_global_field(pid, uid, changes, ack)}
+        if kind == "block":
+            doc = self.reusable_block(pid, uid)
+            return {"kind": "reusable-block", "name": f'reusable block "{uid}"', "doc": doc, "schema": doc["fields"], "key": "fields",
+                    "save": lambda changes, ack: self.update_reusable_block(pid, uid, changes)}
         if kind == "section":
             tid = self.find_project(pid)["team"]["id"]
             doc = self.section(tid, uid)
             return {"kind": "section", "name": f'section "{uid}"', "doc": doc, "schema": doc["fields"], "key": "fields",
                     "save": lambda changes, ack: self.update_section(tid, uid, changes, ack)}
         if kind:
-            raise OpenCMSError(400, f'"{ref}": use a content type\'s uid, global:<uid> or section:<uid>')
+            raise OpenCMSError(400, f'"{ref}": use a content type\'s uid, global:<uid>, block:<uid> or section:<uid>')
         doc = self.content_type(pid, uid)
         return {"kind": "content-type", "name": f'content type "{uid}"', "doc": doc, "schema": doc["schema"], "key": "schema",
                 "save": lambda changes, ack: self.update_content_type(pid, uid, changes, ack)}
@@ -1396,7 +1481,7 @@ class OpenCMS:
         return self.upload(f"/projects/{pid}/templates/docx", file, DOCX_TYPE, query={"contentType": content_type, "name": name})
 
     def upload_markdown_template(self, pid: str, content_type: str, name: str, file: str | Path) -> dict:
-        """A .md with the same {{placeholders}} as Word templates; it makes Markdown exports (a zip with its pictures)."""
+        """A .md with the same {{placeholders}} as Word templates; it makes Markdown exports (the .md, or a zip with its pictures)."""
         return self.upload(f"/projects/{pid}/templates/markdown", file, MARKDOWN_TYPE, query={"contentType": content_type, "name": name})
 
     def _template_id(self, pid: str, ref: str) -> str:
@@ -1466,7 +1551,8 @@ class OpenCMS:
     def export(self, pid: str, eid: str, fmt: str = "docx", template: str | None = None, locale: str | None = None,
                out: str | Path | None = None, wait: float = 120) -> dict:
         """Exports an entry as PDF, Word or Markdown (fmt pdf, docx or md), waits for it, and saves the file. Returns
-        {path, filename, size}. A Markdown export is a zip: "<entry>.md" and a "<entry>_images/" folder of its pictures."""
+        {path, filename, size}. A Markdown export is a .md file when the document shows no pictures, else a zip:
+        "<entry>.md" and a "<entry>_images/" folder of its pictures. The filename says which."""
         entry = self.entry(pid, eid)
         template_id = self.find_template(pid, entry["contentType"]["uid"], template)
         exp = self.post(f"/projects/{pid}/entries/{eid}/exports", {"format": fmt, "templateId": template_id, **({"locale": locale} if locale else {})})
@@ -1951,15 +2037,17 @@ def _contains(f: dict, test) -> bool:
 
 def paste_problem(schema: list, field: dict, chain: list[str], kind: str) -> str | None:
     """Why `field` can't be pasted into the list at `chain` of a schema of that kind ("content-type", "global-field",
-    "section"), or None. The client's pasteProblem (client/src/utils/schemaTree.ts): keep the two alike."""
+    "section", "reusable-block"), or None. The client's pasteProblem (client/src/utils/schemaTree.ts): keep the two alike."""
     _, target = list_at(schema, chain)
+    if any((list_at(schema, chain[:i + 1])[1] or {}).get("source") for i in range(len(chain))):
+        return "the fields of a reusable block are changed in the reusable block"
     if target and target["type"] == "blocks":
         if target.get("library"):
             return "the block types of this field are the team's sections"
         if field.get("type") != "group":
             return "only a group or a block type can be pasted as a block type"
     has = lambda t: _contains(field, lambda x: x.get("type") == t)  # noqa: E731
-    what = "a section" if kind == "section" else "a global field"
+    what = {"section": "a section", "reusable-block": "a reusable block"}.get(kind, "a global field")
     if kind != "content-type" and has("blocks"):
         return f"{what} can't contain a modular blocks field"
     if kind != "content-type" and has("global_field"):
@@ -1997,13 +2085,14 @@ def pasted_field(siblings: list, field: dict, nested: bool, kind: str, into_bloc
     """The copy of `field` that goes among `siblings`, as the client's pasteField makes it: a block type in a blocks
     field (no required, multiple, printAs), a group elsewhere (no titleField), translatable only at the top level of a
     content type or global field, unique only at a content type's top level; a taken uid gets a new one, a taken name
-    " (copy)"."""
+    " (copy)". A reusable block pasted is a block type (or group) of its own: it no longer follows the reusable block."""
     f = copy.deepcopy(field)
+    f.pop("source", None)
     kept = {k: f.pop(k) for k in ("titleField", "required", "multiple", "printAs", "localized", "unique") if k in f}
     for k in (("titleField",) if into_blocks else ("required", "multiple", "printAs")):
         if k in kept:
             f[k] = kept[k]
-    if "localized" in kept and not into_blocks and not nested and kind != "section":
+    if "localized" in kept and not into_blocks and not nested and kind not in ("section", "reusable-block"):
         f["localized"] = kept["localized"]
     if "unique" in kept and not nested and kind == "content-type":
         f["unique"] = kept["unique"]
@@ -2094,7 +2183,8 @@ def main(argv: list[str] | None = None) -> int:
     cmd("content-type", "one content type with its schema", pid, (("uid",), {}))
     cmd("create-content-type", "from JSON {title, uid?, description?, titleField?, schema, formLayout?}", pid, (("definition",), {"help": "JSON, @file or -"}))
     cmd("update-content-type", "save changes (JSON with any of title, description, titleField, schema, formLayout)", pid, (("uid",), {}),
-        (("changes",), {"help": "JSON, @file or -"}), (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"}))
+        (("changes",), {"help": "JSON, @file or -"}), (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"}),
+        (("--remove-from-templates",), {"action": "store_true", "help": "also take removed fields out of the document templates that print them"}))
     cmd("delete-content-type", "delete a content type with its templates (none of its entries may be left); can't be undone", pid, (("uid",), {}))
     cmd("content-type-history", "every save of a content type's schema, newest first", pid, (("uid",), {}))
     cmd("delete-global-field", "delete a global field no content type uses", pid, (("uid",), {}))
@@ -2105,7 +2195,7 @@ def main(argv: list[str] | None = None) -> int:
         (("--acknowledge",), {"action": "store_true", "help": "confirm a move out of a list (only its first item's value moves)"}),
         (("--global",), {"action": "store_true", "dest": "global_field", "help": "the content type is a global field's uid: move inside it"}))
     cmd("copy-field", "copy a field (with its fields or block types) and paste it into the same or another schema, as the builder does", pid,
-        (("source",), {"help": "content type uid, global:<uid> or section:<uid> (a section of the project's team)"}),
+        (("source",), {"help": "content type uid, global:<uid>, block:<uid> or section:<uid> (a section of the project's team)"}),
         (("field",), {"help": "its uid path, e.g. phase, contacts.email or sections.hero (a block type)"}),
         (("--to",), {"help": "the schema to paste into, named like source (default: the source)"}),
         (("--to-project",), {"help": "the project of --to (default: the same)"}),
@@ -2113,7 +2203,7 @@ def main(argv: list[str] | None = None) -> int:
         (("--after",), {"help": "the field there to put it after (default: last)"}),
         (("--acknowledge",), {"action": "store_true", "help": "confirm adding a required field to a content type with entries"}))
     cmd("markdown-field", "let a single-line or multi-line text field hold Markdown: previewed in forms, printed formatted in documents", pid,
-        (("schema",), {"help": "a content type's uid, global:<uid> or section:<uid>"}),
+        (("schema",), {"help": "a content type's uid, global:<uid>, block:<uid> or section:<uid>"}),
         (("field",), {"help": "its uid path, e.g. summary or contacts.note"}),
         (("--off",), {"action": "store_true", "help": "back to plain text"}))
     cmd("unique-field", "make a top-level text or number field unique: no two entries may share a value", pid,
@@ -2123,10 +2213,25 @@ def main(argv: list[str] | None = None) -> int:
         (("content_type",), {}), (("field",), {"help": "the group's uid (group.uid inside a group)"}),
         (("--off",), {"action": "store_true", "help": "back to headings and values"}))
     cmd("global-fields", "a project's global fields", pid)
+    cmd("reusable-blocks", "a project's reusable blocks (block types defined once, for many blocks fields)", pid)
+    cmd("reusable-block", "one reusable block with its fields and the content types using it, at which version", pid, (("uid",), {}))
+    cmd("create-reusable-block", "from JSON {title, uid?, description?, titleField?, fields}", pid, (("definition",), {"help": "JSON, @file or -"}))
+    cmd("update-reusable-block", "save a new version (JSON with any of title, description, titleField, fields, moves); content types keep theirs", pid,
+        (("uid",), {}), (("changes",), {"help": "JSON, @file or -"}))
+    cmd("delete-reusable-block", "delete a reusable block no content type uses", pid, (("uid",), {}))
+    cmd("add-reusable-block", "offer a reusable block (its latest version) as a block type of a content type's blocks field", pid,
+        (("content_type",), {}), (("blocks_field",), {"help": "the blocks field's uid path, e.g. body"}), (("block",), {"help": "the reusable block's uid"}),
+        (("--as",), {"dest": "as_uid", "help": "the block type's uid (default: the block's)"}), (("--name",), {"help": "its name (default: the block's title)"}))
+    cmd("reusable-block-updates", "what the latest version would change in each content type using an older one", pid, (("uid",), {}))
+    cmd("apply-reusable-block", "give the latest version to content types (default: all using an older one)", pid, (("uid",), {}),
+        (("--content-types",), {"help": "comma-separated uids"}),
+        (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"}),
+        (("--remove-from-templates",), {"action": "store_true", "help": "also take removed fields out of the document templates that print them"}))
     cmd("create-global-field", "from JSON {title, uid?, description?, schema}", pid, (("definition",), {"help": "JSON, @file or -"}))
     cmd("global-field", "one global field with its schema", pid, (("uid",), {}))
     cmd("update-global-field", "save changes (JSON with any of title, description, schema); content types using it get them too", pid,
-        (("uid",), {}), (("changes",), {"help": "JSON, @file or -"}), (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"}))
+        (("uid",), {}), (("changes",), {"help": "JSON, @file or -"}), (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"}),
+        (("--remove-from-templates",), {"action": "store_true", "help": "also take removed fields out of the document templates that print them"}))
     team = (("team",), {"help": "team id, slug or name"})
     ack = (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"})
     cmd("sections", "a team's sections (the pages of flexible documents)", team)
@@ -2329,7 +2434,7 @@ def main(argv: list[str] | None = None) -> int:
     cmd("download-markdown-template", "save a Markdown template's .md", pid, (("template",), {}), (("--out",), {"help": "file or folder"}))
     cmd("replace-markdown-template", "replace a Markdown template's .md", pid, (("template",), {}), (("file",), {}))
     cmd("starter-markdown-file", "download a .md with every placeholder of a content type", pid, (("content_type",), {}), (("out",), {}))
-    cmd("export", "export an entry and save the file (md: a zip with the .md and its pictures)", pid, (("entry",), {}),
+    cmd("export", "export an entry and save the file (md: the .md, or a zip with its pictures when it shows any)", pid, (("entry",), {}),
         (("--format",), {"choices": ["docx", "pdf", "md"], "default": "docx"}),
         (("--template",), {"help": "template id or name (default: the generated one)"}), (("--locale",), {}), (("--out",), {"help": "file or folder"}))
     table_args = ((("--sheet",), {"help": "sheet name or number (default: the first with data)"}),
@@ -2395,7 +2500,7 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "content-types": result = g.content_types(project())
             elif c == "content-type": result = g.content_type(project(), args.uid)
             elif c == "create-content-type": result = g.create_content_type(project(), read_json(args.definition))
-            elif c == "update-content-type": result = g.update_content_type(project(), args.uid, read_json(args.changes), args.acknowledge)
+            elif c == "update-content-type": result = g.update_content_type(project(), args.uid, read_json(args.changes), args.acknowledge, args.remove_from_templates)
             elif c == "move-field":
                 result = g.move_field(project(), args.content_type, args.field, args.into, args.after, args.acknowledge, args.global_field)
             elif c == "copy-field":
@@ -2407,7 +2512,17 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "global-fields": result = g.global_fields(project())
             elif c == "create-global-field": result = g.create_global_field(project(), read_json(args.definition))
             elif c == "global-field": result = g.global_field(project(), args.uid)
-            elif c == "update-global-field": result = g.update_global_field(project(), args.uid, read_json(args.changes), args.acknowledge)
+            elif c == "reusable-blocks": result = g.reusable_blocks(project())
+            elif c == "reusable-block": result = g.reusable_block(project(), args.uid)
+            elif c == "create-reusable-block": result = g.create_reusable_block(project(), read_json(args.definition))
+            elif c == "update-reusable-block": result = g.update_reusable_block(project(), args.uid, read_json(args.changes))
+            elif c == "delete-reusable-block": result = g.delete_reusable_block(project(), args.uid)
+            elif c == "add-reusable-block": result = g.add_reusable_block(project(), args.content_type, args.blocks_field, args.block, args.as_uid, args.name)
+            elif c == "reusable-block-updates": result = g.reusable_block_updates(project(), args.uid)
+            elif c == "apply-reusable-block":
+                result = g.apply_reusable_block(project(), args.uid, [x.strip() for x in (args.content_types or "").split(",") if x.strip()] or None, args.acknowledge,
+                                                args.remove_from_templates)
+            elif c == "update-global-field": result = g.update_global_field(project(), args.uid, read_json(args.changes), args.acknowledge, args.remove_from_templates)
             elif c == "content-type-from-entry":
                 result = g.content_type_from_entry(project(), args.entry, args.title, args.uid, not args.no_copy)
             elif c == "delete-team": result = g.delete_team(g.find_team(args.team)["id"], args.confirm)

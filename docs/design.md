@@ -30,6 +30,7 @@ and role permissions per project.
 | **Form** | Generated from the schema, split into steps | Entry editor |
 | **Entry** | Field values for one content type, with history and workflow | Entry |
 | **Global field** | A reusable group of fields | Global Field |
+| **Reusable block** | A block type defined once, offered by many modular blocks fields, versioned | Modular block in a Global Field |
 | **Document template** | How an entry prints as PDF / Word | (no direct equivalent) |
 | **Assets** | Uploaded files and images | Assets |
 | **Environments**, **publishing**, **Delivery API** | Published copies for websites and apps | Same |
@@ -115,7 +116,7 @@ entries.read            entries.create          entries.update.own     entries.u
 entries.delete.own      entries.delete.any      entries.submit_review  entries.approve
 entries.publish.own     entries.publish.any     entries.unpublish.own  entries.unpublish.any
 exports.create
-content_types.manage    global_fields.manage    templates.manage
+content_types.manage    global_fields.manage    reusable_blocks.manage  templates.manage
 assets.upload           assets.delete.any
 environments.manage     tokens.manage           webhooks.manage
 settings.manage         members.manage          audit.read
@@ -134,7 +135,7 @@ roles.manage            ← Project Owner only, can't be granted to other roles
 | entries.update.any / delete.any / approve | | | | ✓ | ✓ | ✓ | ✓ |
 | entries.publish / unpublish (any) | | | | | ✓ | ✓ | ✓ |
 | assets.upload | | | ✓ | ✓ | ✓ | ✓ | ✓ |
-| content_types / global_fields / templates.manage | | | | | | ✓ | ✓ |
+| content_types / global_fields / reusable_blocks / templates.manage | | | | | | ✓ | ✓ |
 | environments / tokens / webhooks / members.manage | | | | | | ✓ | ✓ |
 | roles.manage | | | | | | | ✓ |
 
@@ -207,6 +208,7 @@ at schema validation. A pattern must match the whole value.
 - **References** store entry ids; `refTo` lists the content types they may link to.
 - **Modular blocks** are a list of `{ _block: <block type uid>, …fields }`, each item validated against its own block type; no blocks inside blocks. Items of a block type later removed stay in drafts but block review and publishing.
 - **Flexible documents** are content types with a top-level blocks field marked `library`: its block types are the team's **sections**, and writers add pages (one section each) as they write. See *Flexible documents* below.
+- **Reusable blocks** are block types defined once for the project and offered by the blocks fields of many content types, each at a version. See *Reusable blocks* below.
 - **Rich text** is stored as ProseMirror (TipTap) JSON, never HTML, and rebuilt from an allowlist on every save. Besides text it holds images (assets by id) and draw.io diagrams (`diagram` nodes whose attributes are a diagram field's value, rendered on save like one).
 - **Tables** are `{ header: string[], rows: string[][] }` of plain text (`tables.ts`). Columns are the editor's to change unless the field fixes them (`options.columns`); a fixed-column table must match them before review. Spreadsheets are read on the server (`POST /projects/:id/spreadsheets/read`: .xlsx through pizzip, CSV / TSV), so the import dialog, the Claude skills and the MCP server get the same cells; nothing is stored. Documents print them through a `tableField` template block.
 - **Diagrams** are draw.io diagrams, stored as their XML (`diagrams.ts`). The draw.io webapp is bundled with the server (not diagrams.net): the editor runs in a sandboxed frame with its own origin, and the server renders each distinct diagram once to a PNG with draw.io's export page in Chromium, offline. Values carry the render's id and size, so documents (as an image), Word templates (`{{field}}`), previews and the Delivery API (`{ xml, image }`) show the same picture.
@@ -222,6 +224,21 @@ fields and takes the rest as **pages** the writer adds, each one of the team's s
 - **Writers pick, they don't model.** The entry editor lists the fixed steps, then each page by its title (the section's `titleField`), with add, move and remove; a page is a block item. Adding a new kind of page is a section change, for team admins.
 - **A page is a page.** The generated template starts each page on a new page under its title (`pageBreakBefore`), with content blocks (rich text, tables, pictures) and no field headings.
 - **From flexible to fixed.** Once a kind of document has settled, an entry's shape becomes a fixed content type (`fixedShapeOf` in `sections.ts`): the fixed fields as they are, one group per page (named after it, without the page title), one form step per page, and optionally a draft copy of the entry (with its fixed fields' translations). The original stays as it is.
+
+### Reusable blocks
+
+Global fields keep one group in step everywhere it's used, at once. A block type that many content
+types offer (a media panel: an image, a caption, a diagram) is better shared without that: editing
+it shouldn't change the forms of every content type, or invalidate their entries, before anyone has
+looked. So reusable blocks are **versioned, with explicit updates**.
+
+- **Project-level** (`reusable_blocks`: uid, title, description, optional `titleField`, `fields`, `version`; every version, with the field moves its save made, in `reusable_block_versions`), through `forProject`. Their fields are a block type's (`validateSchema(..., { isBlock: true })`): no blocks, no global fields (one level deep, like a global field), nothing translatable or unique. Changed with `reusable_blocks.manage`.
+- **Copied in at a version.** A content type's block type that uses one carries `source: { uid, version }` (`BlockDef`) and holds that version's fields and title field, which the server puts in on every content type save (`withReusableBlocks`, after the team's sections), whatever the save sent; an unknown version is an issue at `…blocks.N.source`. Its name, uid and help text are the content type's own. Everything that reads schemas (validation, templates, the Delivery API, GraphQL, types) sees an ordinary block type.
+- **Saving one changes no content type.** It makes a new version. `GET /reusable-blocks/:uid` lists where each content type uses it, at which version; `GET …/updates` shows, per content type on an older version, what the latest would change (`changes`, the content type save's diff) or the `problem` that keeps it from being updated.
+- **Updating is a content type save.** `POST …/apply { contentTypes?, acknowledgeBreakingChanges? }` (`content_types.manage`) gives the latest version to the content types named (default: all on an older one) in one transaction, each through the same save as `PUT /content-types/:uid` (`services/contentTypeSaves.ts`: new version, `reusable_block_updated` snapshot, unique keys, search), with the usual breaking-change confirmation across them all and 400 `invalid_update` if one would become invalid. The builder can do the same for one content type by moving the block type's `source` to the latest version and saving.
+- **Moves follow across versions.** Each version stores the moves its save made, from the block's fields. A content type save that moves a use to a later version makes every version's moves in between, composed (`composeMoves`: a field moved twice goes straight to its last place, one moved back doesn't move, a field in a group that moved follows it), at the place of the use, for the fields its entries can have (`reusableBlockMoves`), through the same value moves as any save.
+- **One project's.** A content type saved to the team library takes its reusable blocks along as ordinary block types (`withoutBlockSources`), and so does installing one. Pasting a reusable block in the builder makes a block type of its own.
+- **Left out, for now:** reusable blocks inside reusable blocks (a block can't hold blocks at all), and updating content types automatically.
 
 ### Entries
 
@@ -440,7 +457,7 @@ fallback, then the default. Delivery `where` filters match default-locale values
 |---|---|
 | Org | `users`, `teams`, `team_members`, `sessions`, `personal_tokens`, `login_failures` (a single org is implicit for now; add `organizations` and `orgId` when a second org is needed) |
 | Team | `team_blueprints` (the team library), `team_sections` (the pages of flexible documents) |
-| Project | `projects` (includes `roleOverrides` and `customRoles`), `project_members`, `content_types`, `content_type_versions`, `global_fields`, `entries`, `entry_versions`, `entry_comments`, `document_templates`, `assets`, `exports`, `environments`, `published_entries`, `delivery_tokens`, `webhooks`, `webhook_deliveries`, `audit_log` |
+| Project | `projects` (includes `roleOverrides` and `customRoles`), `project_members`, `content_types`, `content_type_versions`, `global_fields`, `reusable_blocks`, `reusable_block_versions`, `entries`, `entry_versions`, `entry_comments`, `document_templates`, `assets`, `exports`, `environments`, `published_entries`, `delivery_tokens`, `webhooks`, `webhook_deliveries`, `audit_log` |
 | System | `jobs`, `migrations` |
 
 Assets, export files and uploaded Word templates are stored in Garage (S3). Mongo holds only
@@ -451,6 +468,7 @@ their metadata.
 - Each entry records the `contentTypeVersion` it was saved under.
 - Adding fields is always allowed.
 - Removing a field or changing its type needs confirmation in the builder. The old data stays in the entry but is hidden, and renderers skip unknown fields instead of crashing.
+- **Removing fields from templates:** block templates follow paths, so one that prints a removed field would go on printing its hidden values. The diff gives each removed field and block type its uid chain (`SchemaChange.removed`); the content type `PUT`'s 409 `breaking_changes` lists in `details.templateFields` the ones the content type's block templates print (`{ field, path, entriesWithValue, templates }`: live entries holding a value, in any language, by `filledAtChain`), for callers with `templates.manage`. Resent with `removeFromTemplates: true` (403 without `templates.manage`), the save takes them out of those templates in its transaction (version + 1, audited `template.updated` with `removedFields`) through `removeFieldsFromTemplate` (`shared/templateFieldRemoval.ts`): a path is removed when every field it can mean (through repeat aliases, and in a blocks field's items every block type unless an `if alias.$block equals` narrows it) is in a removed one; blocks bound to it are dropped, and so is a plain heading just before naming the field or one in it; text, captions, headers and footers lose those placeholders (dropped when they printed only removed fields); table columns and fixed rows likewise, and a table, repeat or `if` left empty goes too. Word and Markdown templates are filled from the schema, so they're left alone. The builder's Confirm changes dialog offers it (`TemplateFieldsOption`) when one of the fields holds data. The other saves that remove fields a content type prints offer the same, per content type they change (`templateFieldUsesIn`: each use carries `contentType` and a path starting with its title): applying a reusable block's latest version (`POST /reusable-blocks/:uid/apply`, each content type's `ContentTypeSavePlan`; its Updates confirmation) and saving a global field (each content type using it, its resolved schema before and after with the moves made at every place it's used; the builder's dialog). Team section saves don't: they change content types across the team's projects, where the person's right to manage templates differs project by project (and a team admin may hold none), so their removed fields stay printed until someone saves the content type or edits the template.
 - **Moving a field** (into a group, out of one, between groups) takes its values along. The builder records each move from where the field was saved to where it is now (uid chains), and the save sends them; the server checks them (from a field, to one of the same type, not onto one that stays), compares the schemas as if the moves had been made in the old one, and in the same transaction moves the values of every entry (fields and translations, with a new version and a "Fields moved" snapshot, so open editors get a 409), of its history and of its published copies. Within a list each item keeps its own; into a list, values go into its first item; out of a list, the first item's value moves and the others stay hidden, which needs confirmation (`shared/fieldMoves.ts`). Moves inside a global field are made at every place a content type uses it (`globalFieldUses`, `movesAt`), in the save that already gives those content types a new version; moves inside a team section, in that section's pages of every flexible content type of the team's projects (`syncTeamSections`).
 - A content type with entries, or one that other content types link to, can't be deleted.
 
@@ -527,7 +545,7 @@ Documents have an **intermediate representation (IR)** with three renderers:
 ```
 Entry + Template ──resolve──▶ Document IR ──┬──▶ renderHtml ──▶ Chromium ──▶ PDF
                                             ├──▶ renderDocx (docx library) ──▶ .docx
-                                            └──▶ renderMarkdown ──▶ .md + pictures ──▶ .zip
+                                            └──▶ renderMarkdown ──▶ .md (+ pictures ──▶ .zip)
 ```
 
 The resolver (template + entry → IR) is pure and lives in `packages/shared`, so the browser
@@ -540,7 +558,7 @@ renderers escape everything.
 - Placeholders are plain lookups (`{{field}}`, `{{alias.field}}`, `{{alias.$index}}`, `{{field|fallback}}`), never expressions. Paths that don't match the schema are warnings, not errors (fields can be removed later; they then render empty).
 - **Word templates** are uploaded `.docx` files with `{{placeholders}}`, filled by docxtemplater's MIT core: values, loops, conditions, `field=Label` tests and `$block` in blocks. No pictures (a paid module) and no PDF (it would need LibreOffice), so they export Word only. Uploads are refused if they contain macros, embedded objects or links to outside files. Each content type offers a generated starter file.
 - **Markdown templates** are uploaded `.md` files (UTF-8, at most 1 MB, kept in the template record) with the same placeholders, filled by docxtemplater's text templater with the same parser. A line holding only section tags is dropped, so repeated list items and table rows stay tight. Values are written as typed (only `|` escaped, so table rows keep their shape); rich text becomes Markdown, and image, diagram and rich text pictures become pictures in the export's folder. They export Markdown only.
-- **Markdown exports** are zips: `<entry>.md` and `<entry>_images/`, holding each picture and diagram the document shows once (`image-N`, `diagram-N`), which the Markdown links to by relative path. `renderMarkdown` (shared, `markdown.ts`) writes the IR as CommonMark/GFM (tables as pipe tables, rich text formatting kept, page settings ignored, a table of contents as a list of headings); values are written as typed (no escape characters; only `|` in table cells is escaped so tables keep their shape, with the backslashes just before it doubled so they stay text). A picture with a caption (its own or the template's) is written as `<figure>`, a blank line, `![alt](link)`, a blank line, `<figcaption>caption</figcaption>` and `</figure>` (the blank lines let viewers read the picture as Markdown inside the HTML); Markdown templates fill pictures the same way. Pictures without a caption stay `![alt](link)`.
+- **Markdown exports** are zips: `<entry>.md` and `<entry>_images/`, holding each picture and diagram the document shows once (`image-N`, `diagram-N`), which the Markdown links to by relative path. A document that shows none (counted as printed by its template: pictures a template leaves out, or empty fields, don't count) is the `.md` file alone, `<title> - <template>.md` as `text/markdown` (`markdownExportFile`); the export's `filename` (and its stored object's extension) says which, and both download routes take the content type from it (`exportContentType`). `renderMarkdown` (shared, `markdown.ts`) writes the IR as CommonMark/GFM (tables as pipe tables, rich text formatting kept, page settings ignored, a table of contents as a list of headings); values are written as typed (no escape characters; only `|` in table cells is escaped so tables keep their shape, with the backslashes just before it doubled so they stay text). A picture with a caption (its own or the template's) is written as `<figure>`, a blank line, `![alt](link)`, a blank line, `<figcaption>caption</figcaption>` and `</figure>` (the blank lines let viewers read the picture as Markdown inside the HTML); Markdown templates fill pictures the same way. Pictures without a caption stay `![alt](link)`.
 - **Images** (template `image` blocks and images in rich text) refer to assets by id. They're embedded as data: URIs in PDF and Word (at most 1600 px), and shown through signed public URLs in previews.
 
 **Security, since users write templates:** Chromium runs with JavaScript off and every network

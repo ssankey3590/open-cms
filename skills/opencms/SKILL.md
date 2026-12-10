@@ -39,6 +39,8 @@ python3 scripts/opencms.py content-type "Demo Project" meeting_notes        # sc
 python3 scripts/opencms.py create-content-type "Demo Project" @press_release.json
 python3 scripts/opencms.py create-project "Demo Team" "Intranet"           # team admins; you own it
 python3 scripts/opencms.py update-global-field "Demo Project" address @address.json   # content types using it get it too
+python3 scripts/opencms.py add-reusable-block "Demo Project" article body media_panel   # a reusable block as a block type of a blocks field
+python3 scripts/opencms.py reusable-block-updates "Demo Project" media_panel   # what its latest version would change; then apply-reusable-block
 python3 scripts/opencms.py blueprints "Demo Project"                       # built-in and team library items
 python3 scripts/opencms.py install-blueprint "Demo Project" "Meeting notes"   # by id, uid or title, as a copy
 python3 scripts/opencms.py create-entry "Demo Project" press_release @values.json
@@ -79,7 +81,7 @@ python3 scripts/opencms.py create-folder "Demo Project" Logos             # fold
 python3 scripts/opencms.py move-assets "Demo Project" logo.png mark.png --folder Logos   # or --no-folder; upload --folder, assets --folder <name|none>
 python3 scripts/opencms.py template "Demo Project" "Press kit"             # layout (block) or placeholders (Word, Markdown); update-template
 python3 scripts/opencms.py download-word-template "Demo Project" "Brief (Word)" --out ./   # then replace-word-template; delete-template
-python3 scripts/opencms.py export "Demo Project" <entry id> --format md --out ./   # a zip: <entry>.md + <entry>_images/ (pictures, diagrams)
+python3 scripts/opencms.py export "Demo Project" <entry id> --format md --out ./   # a .md; with pictures, a zip: <entry>.md + <entry>_images/
 python3 scripts/opencms.py starter-markdown-file "Demo Project" brief ./brief.md   # every placeholder; then upload-markdown-template
 python3 scripts/opencms.py upload-markdown-template "Demo Project" brief "Brief notes" ./brief.md   # also download-/replace-markdown-template
 python3 scripts/opencms.py import-table "Demo Project" <entry id> budget ./costs.xlsx   # spreadsheet → table field
@@ -159,7 +161,11 @@ The `api` command reaches every endpoint the app uses (see `reference/api.md`). 
   wait `details.retryAfter` seconds before going on, and run bulk work one command at a time.
 - **Breaking changes need the user's OK.** Changing a content type in a way that could hide or
   invalidate existing entries returns 409 with `details.code = "breaking_changes"` and the list of
-  changes. Show the user the list; only then rerun with `--acknowledge`.
+  changes. Show the user the list; only then rerun with `--acknowledge`. When removed fields are
+  still printed by document templates, `details.templateFields` names them (with `entriesWithValue`
+  and the templates): ask whether to take them out of the templates too, and if so add
+  `--remove-from-templates`. The same goes for `update-global-field` and `apply-reusable-block`
+  (each entry there names its `contentType`).
 - **Ask before deleting or publishing.** Deleting entries, content types or templates, and
   publishing to production, change what other people and websites see. A deleted entry goes to
   the Trash for 30 days (`restore-entry` brings it back); `delete-entry --forever` and
@@ -207,6 +213,11 @@ The `api` command reaches every endpoint the app uses (see `reference/api.md`). 
   each) rather than asking for a new content type. When a document needs a kind of page the team
   doesn't have, suggest a new section to a team admin (`create-section`); it reaches every project
   of the team (see "Flexible documents" in `reference/content-model.md`).
+- **Reusable blocks change content types only when asked.** `update-reusable-block` saves a new
+  version; content types keep theirs. Show the user `reusable-block-updates` before
+  `apply-reusable-block`, and ask before `--acknowledge` (see "Reusable blocks" in
+  `reference/content-model.md`). When several content types need the same block type, suggest a
+  reusable block rather than copying it.
 - **Diagrams are draw.io XML.** Fill `diagram` fields, or add diagrams to rich text, with
   `import-diagram` from a `.drawio` file, after checking the picture with `render-diagram --out`;
   offer a flowchart when content describes a process (**opencms-diagrams** skill). `export-diagram`

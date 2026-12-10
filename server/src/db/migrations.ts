@@ -257,6 +257,15 @@ const MIGRATIONS: Migration[] = [
       await c.entryPresence.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
     },
   },
+  {
+    id: '023-reusable-blocks',
+    async up(db) {
+      const c = collections(db);
+      // A project's reusable blocks by uid, and each one's versions (routes/reusableBlocks.ts).
+      await c.reusableBlocks.createIndex({ projectId: 1, uid: 1 }, { unique: true });
+      await c.reusableBlockVersions.createIndex({ projectId: 1, blockUid: 1, version: 1 }, { unique: true });
+    },
+  },
 ];
 
 // Not safe to run from two processes at once; the stack runs a single app container.

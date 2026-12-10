@@ -87,6 +87,7 @@ Feature: Claude Desktop's connector
       | opencms_comments        |
       | opencms_presence        |
       | opencms_workflow_stages |
+      | opencms_reusable_blocks |
       | opencms_delete_project  |
       | opencms_api             |
     And every tool says what it does and which arguments it needs
@@ -318,6 +319,49 @@ Feature: Claude Desktop's connector
       { "uid": "address", "version": 2, "schema": [{ "uid": "street" }, { "uid": "city" }] }
       """
 
+  Scenario: Making a reusable block and updating a content type to its new version with a tool
+    Given the project has a content type "Story" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "body", "displayName": "Body", "type": "blocks", "blocks": [
+          { "uid": "quote", "displayName": "Quote", "type": "group", "fields": [{ "uid": "text", "displayName": "Text", "type": "text" }] }
+        ] }
+      ]
+      """
+    When Claude Desktop calls the tool "opencms_reusable_blocks" with:
+      """
+      { "project": "Harbor Site", "action": "create", "definition": { "title": "Media panel", "fields": [{ "uid": "caption", "displayName": "Caption", "type": "text" }] } }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_reusable_blocks" with:
+      """
+      { "project": "Harbor Site", "action": "add_to_content_type", "uid": "media_panel", "content_type": "story", "blocks_field": "body" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_reusable_blocks" with:
+      """
+      { "project": "Harbor Site", "action": "update", "uid": "media_panel", "changes": { "fields": [{ "uid": "credit", "displayName": "Credit", "type": "text" }] } }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_reusable_blocks" with:
+      """
+      { "project": "Harbor Site", "action": "apply", "uid": "media_panel", "content_types": ["story"] }
+      """
+    Then the tool call fails with:
+      """
+      { "status": 409, "details": { "code": "breaking_changes" } }
+      """
+    When Claude Desktop calls the tool "opencms_reusable_blocks" with:
+      """
+      { "project": "Harbor Site", "action": "apply", "uid": "media_panel", "content_types": ["story"], "acknowledge": true }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "updated": [{ "uid": "story", "version": 3 }] }
+      """
+
   Scenario: Taking an entry through review and publishing it with tools
     Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
     And a delivery token for the "production" environment
@@ -487,7 +531,7 @@ Feature: Claude Desktop's connector
     Then the tool call succeeds
     And the tool's result contains:
       """
-      { "filename": "Harbor opens - Press notes.zip" }
+      { "filename": "Harbor opens - Press notes.md" }
       """
     When Claude Desktop calls the tool "opencms_template" with:
       """
@@ -498,6 +542,31 @@ Feature: Claude Desktop's connector
       """
       { "filename": "press-release.md" }
       """
+
+  Scenario: A Markdown export with pictures is saved as a zip
+    Given the job worker is running
+    And the project has a content type "Gallery" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "photo", "displayName": "Photo", "type": "asset", "options": { "kind": "image" } }
+      ]
+      """
+    And "Olive Owner" has uploaded the file "harbor.png"
+    And "Olive Owner" has created a "Gallery" entry with:
+      """
+      { "title": "Harbor", "photo": "{var:harbor.png}" }
+      """
+    When Claude Desktop calls the tool "opencms_export_entry" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor}", "format": "md", "out_dir": "{folder}" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "filename": "Harbor - Default.zip" }
+      """
+    And Claude's folder has the file "Harbor - Default.zip"
 
   Scenario: Numbering a template's headings with tools
     Given the job worker is running
@@ -519,7 +588,7 @@ Feature: Claude Desktop's connector
       { "project": "Harbor Site", "entry_id": "{entry:Harbor opens}", "format": "md", "template": "Numbered", "out_dir": "{folder}" }
       """
     Then the tool call succeeds
-    And the Markdown in "Harbor opens - Numbered.zip" Claude saved shows:
+    And the Markdown in "Harbor opens - Numbered.md" Claude saved shows:
       """
       ## Part 4.i Harbor opens
       """
@@ -896,6 +965,120 @@ Feature: Claude Desktop's connector
       """
     Then the tool call succeeds
     And the entry "Harbor opens" is gone for good
+
+  Scenario: Removing a field from a content type and from the templates that print it, with a tool
+    Given the project has a document template "Press kit" for "Press release" with layout:
+      """
+      [{ "type": "heading", "level": 1, "text": "{{title}}" }, { "type": "table", "path": "contacts", "alias": "row", "columns": [{ "header": "Name", "text": "{{row.name}}" }, { "header": "Email", "text": "{{row.email}}" }] }]
+      """
+    And "Olive Owner" has created a "Press release" entry with:
+      """
+      { "title": "Harbor opens", "contacts": [{ "name": "Ann", "email": "ann@harbor.example" }] }
+      """
+    When Claude Desktop calls the tool "opencms_update_content_type" with:
+      """
+      { "project": "Harbor Site", "uid": "press_release", "changes": { "schema": [
+        { "uid": "title", "displayName": "Headline", "type": "text", "required": true },
+        { "uid": "contacts", "displayName": "Contacts", "type": "group", "multiple": true, "fields": [{ "uid": "name", "displayName": "Name", "type": "text", "required": true }] }
+      ] } }
+      """
+    Then the tool call fails with:
+      """
+      { "status": 409, "details": { "code": "breaking_changes", "templateFields": [{ "path": "Contacts › Email", "entriesWithValue": 1 }] } }
+      """
+    When Claude Desktop calls the tool "opencms_update_content_type" with:
+      """
+      { "project": "Harbor Site", "uid": "press_release", "acknowledge_breaking_changes": true, "remove_from_templates": true, "changes": { "schema": [
+        { "uid": "title", "displayName": "Headline", "type": "text", "required": true },
+        { "uid": "contacts", "displayName": "Contacts", "type": "group", "multiple": true, "fields": [{ "uid": "name", "displayName": "Name", "type": "text", "required": true }] }
+      ] } }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_template" with:
+      """
+      { "project": "Harbor Site", "template": "Press kit" }
+      """
+    Then the tool's result contains:
+      """
+      { "version": 3, "layout": [{ "type": "heading" }, { "type": "table", "columns": [{ "header": "Name" }] }] }
+      """
+
+  Scenario: Removing fields from the templates when updating to a reusable block's version or saving a global field, with tools
+    Given the project has a reusable block "Quote" with fields:
+      """
+      [{ "uid": "text", "displayName": "Text", "type": "text" }, { "uid": "author", "displayName": "Author", "type": "text" }]
+      """
+    And the project has a content type "Story" with the reusable block "Quote" as a block type
+    And the project has a document template "Story kit" for "Story" with layout:
+      """
+      [{ "type": "heading", "level": 1, "text": "{{title}}" }, { "type": "repeat", "path": "body", "alias": "b", "children": [{ "type": "text", "text": "{{b.text}}" }, { "type": "text", "text": "{{b.author}}" }] }]
+      """
+    And "Olive Owner" has created a "Story" entry with:
+      """
+      { "title": "Launch", "body": [{ "_block": "quote", "text": "We did it", "author": "Ann" }] }
+      """
+    And "Olive Owner" has saved the reusable block "Quote" with fields:
+      """
+      [{ "uid": "text", "displayName": "Text", "type": "text" }]
+      """
+    And the project has a global field "Contact" with schema:
+      """
+      [{ "uid": "name", "displayName": "Name", "type": "text" }, { "uid": "phone", "displayName": "Phone", "type": "text" }]
+      """
+    And the project has a content type "Person" with schema:
+      """
+      [{ "uid": "title", "displayName": "Title", "type": "text", "required": true }, { "uid": "contact", "displayName": "Contact", "type": "global_field", "globalFieldUid": "contact" }]
+      """
+    And the project has a document template "Card" for "Person" with layout:
+      """
+      [{ "type": "heading", "level": 1, "text": "{{title}}" }, { "type": "text", "text": "{{contact.name}}" }, { "type": "text", "text": "{{contact.phone}}" }]
+      """
+    And "Olive Owner" has created a "Person" entry with:
+      """
+      { "title": "Ann", "contact": { "name": "Ann Lee", "phone": "555 0100" } }
+      """
+    When Claude Desktop calls the tool "opencms_reusable_blocks" with:
+      """
+      { "project": "Harbor Site", "action": "apply", "uid": "quote" }
+      """
+    Then the tool call fails with:
+      """
+      { "status": 409, "details": { "code": "breaking_changes", "templateFields": [{ "path": "Story › Body › Quote › Author", "entriesWithValue": 1 }] } }
+      """
+    When Claude Desktop calls the tool "opencms_reusable_blocks" with:
+      """
+      { "project": "Harbor Site", "action": "apply", "uid": "quote", "acknowledge": true, "remove_from_templates": true }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_template" with:
+      """
+      { "project": "Harbor Site", "template": "Story kit" }
+      """
+    Then the tool's result contains:
+      """
+      { "version": 3, "layout": [{ "type": "heading" }, { "type": "repeat", "children": [{ "text": "{{b.text}}" }] }] }
+      """
+    When Claude Desktop calls the tool "opencms_global_fields" with:
+      """
+      { "project": "Harbor Site", "action": "update", "uid": "contact", "changes": { "schema": [{ "uid": "name", "displayName": "Name", "type": "text" }] } }
+      """
+    Then the tool call fails with:
+      """
+      { "status": 409, "details": { "code": "breaking_changes", "templateFields": [{ "path": "Person › Contact › Phone", "entriesWithValue": 1 }] } }
+      """
+    When Claude Desktop calls the tool "opencms_global_fields" with:
+      """
+      { "project": "Harbor Site", "action": "update", "uid": "contact", "acknowledge": true, "remove_from_templates": true, "changes": { "schema": [{ "uid": "name", "displayName": "Name", "type": "text" }] } }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_template" with:
+      """
+      { "project": "Harbor Site", "template": "Card" }
+      """
+    Then the tool's result contains:
+      """
+      { "version": 3, "layout": [{ "type": "heading" }, { "type": "text", "text": "{{contact.name}}" }] }
+      """
 
   Scenario: Changing and deleting a template with a tool
     Given the project has a document template "Press kit" for "Press release"

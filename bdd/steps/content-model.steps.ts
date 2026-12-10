@@ -94,6 +94,13 @@ When('{string} confirms the changes', async function (this: OpenCMSWorld, actor:
   await sendSave(this, { ...save, actor, body: { ...save.body, acknowledgeBreakingChanges: true } });
 });
 
+// The confirmation's "Also remove these fields from the document templates".
+When('{string} confirms the changes and removes the fields from the templates', async function (this: OpenCMSWorld, actor: string) {
+  const save = this.vars.get(LAST_SAVE) as Save | undefined;
+  if (!save) throw new Error('No content type or global field has been saved in this scenario');
+  await sendSave(this, { ...save, actor, body: { ...save.body, acknowledgeBreakingChanges: true, removeFromTemplates: true } });
+});
+
 When('{string} deletes the content type {string}', async function (this: OpenCMSWorld, actor: string, title: string) {
   await this.send(actor, 'DELETE', contentTypePath(this, title));
 });

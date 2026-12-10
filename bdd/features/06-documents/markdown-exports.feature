@@ -1,9 +1,10 @@
 Feature: Markdown exports
   Any entry can also be exported as Markdown, from the default template or a template designed
-  in the editor. The download is a zip file holding the entry's Markdown file and, beside it, a
-  folder of the pictures and diagrams the document shows, which the Markdown links to. Values
-  are written as they were typed, with no escape characters added. A picture with a caption is
-  written as a figure, so Markdown viewers show the caption under it.
+  in the editor. When the document shows pictures or diagrams, the download is a zip file holding
+  the entry's Markdown file and, beside it, a folder of those pictures, which the Markdown links
+  to; when it shows none (the template leaves them out, or they're empty), the download is just
+  the Markdown file. Values are written as they were typed, with no escape characters added. A
+  picture with a caption is written as a figure, so Markdown viewers show the caption under it.
 
   Background:
     Given a project "Field Guide" with members:
@@ -18,7 +19,7 @@ Feature: Markdown exports
       | body    | Body    | rich_text |          |                   |
     And the project has an image asset "harbor.png" of 40 by 30 pixels
 
-  Scenario: An entry as Markdown, in a zip named after the entry
+  Scenario: An entry without pictures as a single Markdown file
     Given "Eddie Editor" has created a "Page" entry with:
       """
       { "title": "Harbor opens", "summary": "Line one\nLine two" }
@@ -31,9 +32,8 @@ Feature: Markdown exports
       """
     When the job worker runs
     Then the export is done
-    And the export is named "Harbor opens - Default.zip"
-    And the exported zip holds the files:
-      | Harbor opens.md |
+    And the export is named "Harbor opens - Default.md"
+    And the export is a single Markdown file
     And the exported Markdown reads:
       """
       # Harbor opens
@@ -54,7 +54,7 @@ Feature: Markdown exports
       —
       """
 
-  Scenario: Downloading a Markdown export
+  Scenario: Downloading a Markdown export without pictures
     Given "Eddie Editor" has created a "Page" entry with:
       """
       { "title": "Harbor opens" }
@@ -62,8 +62,49 @@ Feature: Markdown exports
     And "Eddie Editor" has exported the entry "Harbor opens" as Markdown
     When "Eddie Editor" downloads the export
     Then the request succeeds
+    And the response has the header "Content-Type" containing "text/markdown"
+    And the response has the header "Content-Disposition" containing "attachment; filename=\"Harbor opens - Default.md\""
+
+  Scenario: Downloading a Markdown export with pictures
+    Given "Eddie Editor" has created a "Page" entry with:
+      """
+      { "title": "Harbor opens", "photo": "{var:harbor.png}" }
+      """
+    And "Eddie Editor" has exported the entry "Harbor opens" as Markdown
+    When "Eddie Editor" downloads the export
+    Then the request succeeds
     And the response has the header "Content-Type" containing "application/zip"
     And the response has the header "Content-Disposition" containing "attachment; filename=\"Harbor opens - Default.zip\""
+
+  Scenario: A template that leaves the pictures out makes a single Markdown file
+    Given the project has a document template "Text only" for "Page" with layout:
+      """
+      [{ "type": "heading", "level": 1, "text": "{{title}}" }, { "type": "text", "text": "{{summary}}" }]
+      """
+    And "Eddie Editor" has created a "Page" entry with:
+      """
+      {
+        "title": "Harbor opens",
+        "summary": "Open daily",
+        "photo": "{var:harbor.png}",
+        "body": { "type": "doc", "content": [
+          { "type": "image", "attrs": { "assetId": "{var:harbor.png}", "alt": "The pier at dawn" } }
+        ] }
+      }
+      """
+    When "Eddie Editor" exports the entry "Harbor opens" as Markdown with the template "Text only"
+    And the job worker runs
+    Then the export is named "Harbor opens - Text only.md"
+    And the export is a single Markdown file
+    And the exported Markdown reads:
+      """
+      # Harbor opens
+
+      Open daily
+      """
+    When "Eddie Editor" exports the entry "Harbor opens" as Markdown
+    And the job worker runs
+    Then the export is named "Harbor opens - Default.zip"
 
   Scenario: Pictures and diagrams are saved in the images folder, each once
     Given "Eddie Editor" has created a "Page" entry with:
@@ -80,7 +121,8 @@ Feature: Markdown exports
       """
     When "Eddie Editor" exports the entry "Harbor opens" as Markdown
     And the job worker runs
-    Then the exported zip holds the files:
+    Then the export is named "Harbor opens - Default.zip"
+    And the exported zip holds the files:
       | Harbor opens.md                   |
       | Harbor opens_images/diagram-1.png |
       | Harbor opens_images/image-1.png   |
@@ -232,8 +274,7 @@ Feature: Markdown exports
       """
     When "Eddie Editor" exports the entry "Launch this process_name_type.c <b>today</b>" as Markdown
     And the job worker runs
-    Then the exported zip holds the files:
-      | Launch this process_name_type.c _b_today_b_.md |
+    Then the export is named "Launch this process_name_type.c _b_today_b_ - Default.md"
     And the exported Markdown shows:
       """
       # Launch this process_name_type.c <b>today</b>
@@ -291,7 +332,7 @@ Feature: Markdown exports
       """
     When "Eddie Editor" exports the entry "Q3 plan" as Markdown with the template "Sheet"
     And the job worker runs
-    Then the export is named "Q3 plan - Sheet.zip"
+    Then the export is named "Q3 plan - Sheet.md"
     And the exported Markdown reads:
       """
       # Q3 plan
@@ -329,9 +370,8 @@ Feature: Markdown exports
       """
     When "Eddie Editor" exports the entry "Harbor opens" as Markdown in "fr-fr"
     And the job worker runs
-    Then the export is named "Harbor opens (fr-fr) - Default.zip"
-    And the exported zip holds the files:
-      | Harbor opens.md |
+    Then the export is named "Harbor opens (fr-fr) - Default.md"
+    And the export is a single Markdown file
     And the exported Markdown shows:
       """
       # Le port ouvre

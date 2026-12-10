@@ -30,6 +30,10 @@ interface Props {
   onChange: (field: FieldDef) => void;
   // The team's sections, when a blocks field here may use them (a content type's top level).
   librarySections?: BlockDef[] | null;
+  // A block type from a reusable block: its name, its latest version and taking that version.
+  reusable?: { title: string; latest: number; onUpgrade: () => void } | null;
+  // One of a reusable block's fields: changed in the reusable block, not here.
+  inReusableBlock?: boolean;
 }
 
 const num = (v: string) => (v === '' ? undefined : Number(v));
@@ -56,7 +60,7 @@ function withFormat<F extends FieldDef>(f: F, format: TextFormat | undefined): F
   return out;
 }
 
-export function FieldSettings({ field, siblings, placement, uidLocked, isTitleField, isBlockType, isTopLevel, canBeUnique, issues, globalFields, contentTypes, canEdit, onChange, librarySections }: Props) {
+export function FieldSettings({ field, siblings, placement, uidLocked, isTitleField, isBlockType, isTopLevel, canBeUnique, issues, globalFields, contentTypes, canEdit, onChange, librarySections, reusable, inReusableBlock }: Props) {
   const disabled = !canEdit;
   const issueFor = (...keys: (string | number)[]) =>
     issues.find(i => keys.every((k, n) => i.path[n] === k))?.message;
@@ -72,9 +76,22 @@ export function FieldSettings({ field, siblings, placement, uidLocked, isTitleFi
 
   return (
     <Stack spacing={2}>
+      {inReusableBlock && <Muted>This field belongs to a reusable block: change it there, in the content model’s Reusable blocks.</Muted>}
+      {reusable && field.type === 'group' && (
+        <Stack spacing={1} sx={{ alignItems: 'flex-start' }}>
+          <Muted>
+            From the reusable block “{reusable.title}”, version {(field as BlockDef).source!.version}. Its fields change in the reusable block;
+            its name, uid and help text here are this content type’s.
+          </Muted>
+          {reusable.latest > (field as BlockDef).source!.version && (
+            <Button variant="outlined" disabled={disabled} onClick={reusable.onUpgrade}>Use version {reusable.latest}</Button>
+          )}
+        </Stack>
+      )}
+      <ErrorText>{issueFor('source')}</ErrorText>
       <Muted>
         {isBlockType
-          ? 'Block type: editors add blocks of this type to the list. Add its fields from the field list.'
+          ? `Block type: editors add blocks of this type to the list.${reusable ? '' : ' Add its fields from the field list.'}`
           : `${FIELD_TYPE_INFO[field.type].label}: ${FIELD_TYPE_INFO[field.type].description}`}
       </Muted>
 

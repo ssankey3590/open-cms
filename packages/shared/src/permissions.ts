@@ -27,6 +27,7 @@ export const PERMISSION_GROUPS = [
     permissions: [
       { key: 'content_types.manage', label: 'Manage content types' },
       { key: 'global_fields.manage', label: 'Manage global fields' },
+      { key: 'reusable_blocks.manage', label: 'Manage reusable blocks' },
       { key: 'templates.manage', label: 'Manage document templates' },
     ],
   },

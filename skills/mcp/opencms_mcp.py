@@ -83,9 +83,13 @@ TOOLS: list[dict] = [
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "definition": OBJ("the content type")}, "required": ["project", "definition"]}},
     {"name": "opencms_update_content_type",
      "description": "Save changes to a content type (any of title, description, titleField, schema, formLayout). Changes that affect existing entries "
-                    "are refused (409 breaking_changes) until resent with acknowledge_breaking_changes after the user agrees.",
+                    "are refused (409 breaking_changes) until resent with acknowledge_breaking_changes after the user agrees. Removed fields "
+                    "that block templates print are listed in details.templateFields (path, entriesWithValue, templates): ask the user "
+                    "whether to also take them out of those templates (remove_from_templates).",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "uid": S("content type uid"), "changes": OBJ("fields to change"),
-                     "acknowledge_breaking_changes": {"type": "boolean"}}, "required": ["project", "uid", "changes"]}},
+                     "acknowledge_breaking_changes": {"type": "boolean"},
+                     "remove_from_templates": {"type": "boolean", "description": "also remove removed fields from the document templates that print them"}},
+                     "required": ["project", "uid", "changes"]}},
     {"name": "opencms_sections",
      "description": "A team's sections: the page types of flexible documents (content types with a blocks field set to use the team's sections). "
                     "With uid, one section's fields (and, for team admins, the content types that use the sections).",
@@ -142,7 +146,7 @@ TOOLS: list[dict] = [
                      "required": ["project", "content_type", "field"]}},
     {"name": "opencms_copy_field",
      "description": "Copy a field with everything in it (a group's fields, a blocks field's block types) and paste it into the same or another "
-                    "schema, as the builder's Copy and Paste do. source and to: a content type's uid, global:<uid> for a global field or "
+                    "schema, as the builder's Copy and Paste do. source and to: a content type's uid, global:<uid> for a global field, block:<uid> for a reusable block or "
                     "section:<uid> for a section of the project's team. field and into are uid paths (contacts.email; sections.hero is a block "
                     "type of the blocks field sections; into '' is the top level, into a blocks field pastes a group or block type as a block "
                     "type). A taken uid gets a new one, a taken name ' (copy)'. Only new fields: values aren't copied.",
@@ -162,7 +166,7 @@ TOOLS: list[dict] = [
                     "Markdown preview; documents print it formatted where the template prints formatted text (the default template, a "
                     "richText block) and as plain text in {{placeholders}}; websites get the Markdown as typed. Not for a field with a "
                     "format (email, URL…), a list of values or the title field.",
-     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "schema": S("a content type's uid, global:<uid> or section:<uid>"),
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "schema": S("a content type's uid, global:<uid>, block:<uid> or section:<uid>"),
                      "field": S("the field's uid path (contacts.note; through blocks, pages.quote.text)"),
                      "markdown": {"type": "boolean", "description": "default true"}}, "required": ["project", "schema", "field"]}},
     {"name": "opencms_unique_field",
@@ -203,8 +207,8 @@ TOOLS: list[dict] = [
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "name": S("template name"), "path": S(".md path")},
                      "required": ["project", "content_type", "name", "path"]}},
     {"name": "opencms_export_entry",
-     "description": "Export an entry as Word, PDF or Markdown and save it on this machine; returns the file's path. A Markdown export is a zip "
-                    "holding <entry>.md and an <entry>_images folder with its pictures and diagrams.",
+     "description": "Export an entry as Word, PDF or Markdown and save it on this machine; returns the file's path. A Markdown export is a .md file "
+                    "when the document shows no pictures, else a zip holding <entry>.md and an <entry>_images folder with its pictures and diagrams.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"), "format": S("docx, pdf or md", enum=["docx", "pdf", "md"]),
                      "template": S("template name or id (default: generated)"), "locale": S("language code"), "out_dir": S("folder (default ~/opencms-exports)")},
                      "required": ["project", "entry_id"]}},
@@ -353,12 +357,15 @@ TOOLS: list[dict] = [
     {"name": "opencms_global_fields",
      "description": "A project's global fields (reusable groups of fields), one with its schema (uid), or change them: action create "
                     "(definition = {title, uid?, description?, schema}) or update (changes = any of title, description, schema; every "
-                    "content type using it gets the change, so breaking changes need acknowledge after the user agrees). Read the "
+                    "content type using it gets the change, so breaking changes need acknowledge after the user agrees; removed fields "
+                    "those content types' block templates print are listed in details.templateFields: ask the user whether to also "
+                    "take them out of those templates, remove_from_templates). Read the "
                     "'content-model' reference before writing a schema.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT,
                      "action": S("default list", enum=["list", "create", "update"]), "uid": S("the global field (update; or to read one)"),
                      "definition": OBJ("create: the global field"), "changes": OBJ("update: the changes"),
-                     "acknowledge": {"type": "boolean", "description": "update: confirm changes that affect existing entries"}},
+                     "acknowledge": {"type": "boolean", "description": "update: confirm changes that affect existing entries"},
+                     "remove_from_templates": {"type": "boolean", "description": "update: also remove removed fields from the document templates that print them"}},
                      "required": ["project"]}},
     {"name": "opencms_translate_entry",
      "description": "Save an entry's translation into one of the project's languages (see opencms_languages): fields = the translatable "
@@ -386,6 +393,28 @@ TOOLS: list[dict] = [
                      "moved_in_by": {"type": "array", "items": {"type": "string"}, "description": "add / change: roles that may move entries into it"},
                      "moved_out_by": {"type": "array", "items": {"type": "string"}, "description": "add / change: roles that may move entries out of it"},
                      "before": S("add / change: put it before this stage of its own"), "last": {"type": "boolean", "description": "change: move it last"}},
+                     "required": ["project"]}},
+    {"name": "opencms_reusable_blocks",
+     "description": "Reusable blocks: block types defined once for the project (an image with a caption, a quote…) that the modular "
+                    "blocks fields of many content types offer, each place at a version. action list, get (uid: its fields and usedBy, "
+                    "the content types using it and at which version), create (definition: {title, uid?, description?, titleField?, "
+                    "fields}; the fields of a block type, no blocks, global fields, translatable or unique fields), update (uid, changes: "
+                    "any of title, description, titleField, fields, moves; saves a new version and changes no content type), delete "
+                    "(uid; only while no content type uses it), add_to_content_type (uid, content_type, blocks_field: the blocks field's "
+                    "uid path; optional as_uid, name), updates (uid: what the latest version would change in each content type using an "
+                    "older one) and apply (uid, content_types: default all on an older version; gives them the latest version, values of "
+                    "moved fields move along; changes that could affect entries fail with 409 breaking_changes until acknowledge is true: "
+                    "show them to the user first, with details.templateFields, the removed fields their block templates print, which "
+                    "remove_from_templates also takes out of those templates if the user wants).",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "get", "create", "update", "delete", "add_to_content_type", "updates", "apply"]),
+                     "uid": S("the reusable block's uid"), "definition": OBJ("create: {title, uid?, description?, titleField?, fields}"),
+                     "changes": OBJ("update: any of title, description, titleField, fields, moves"),
+                     "content_type": S("add_to_content_type: the content type's uid"), "blocks_field": S("add_to_content_type: the blocks field's uid path"),
+                     "as_uid": S("add_to_content_type: the block type's uid (default: the block's)"), "name": S("add_to_content_type: its name (default: the block's title)"),
+                     "content_types": {"type": "array", "items": {"type": "string"}, "description": "apply: content type uids (default: all on an older version)"},
+                     "acknowledge": {"type": "boolean", "description": "apply: confirm changes that could affect existing entries"},
+                     "remove_from_templates": {"type": "boolean", "description": "apply: also remove removed fields from the document templates that print them"}},
                      "required": ["project"]}},
     {"name": "opencms_bulk",
      "description": "Do one thing to many entries at once (at most 100), as the app's selection toolbar does: action publish or "
@@ -645,7 +674,7 @@ def call_tool(name: str, a: dict):
     if name == "opencms_create_content_type":
         return g.create_content_type(pid(), a["definition"])
     if name == "opencms_update_content_type":
-        return g.update_content_type(pid(), a["uid"], a["changes"], bool(a.get("acknowledge_breaking_changes")))
+        return g.update_content_type(pid(), a["uid"], a["changes"], bool(a.get("acknowledge_breaking_changes")), bool(a.get("remove_from_templates")))
     if name == "opencms_content_type_from_entry":
         return g.content_type_from_entry(pid(), a["entry_id"], a["title"], a.get("uid"), a.get("copy_entry", True) is not False)
     if name == "opencms_export_library":
@@ -691,7 +720,7 @@ def call_tool(name: str, a: dict):
     if name == "opencms_global_fields":
         action, p = a.get("action") or "list", pid()
         if action == "create": return g.create_global_field(p, a["definition"])
-        if action == "update": return g.update_global_field(p, a["uid"], a["changes"], bool(a.get("acknowledge")))
+        if action == "update": return g.update_global_field(p, a["uid"], a["changes"], bool(a.get("acknowledge")), bool(a.get("remove_from_templates")))
         return g.global_field(p, a["uid"]) if a.get("uid") else g.global_fields(p)
     if name == "opencms_translate_entry":
         return g.translate_entry(pid(), a["entry_id"], a["locale"], a["fields"])
@@ -706,6 +735,20 @@ def call_tool(name: str, a: dict):
         if action == "change":
             return g.change_stage(p, a["stage"], a.get("name"), a.get("moved_in_by"), a.get("moved_out_by"), a.get("before"), bool(a.get("last")))
         if action == "remove": return g.remove_stage(p, a["stage"])
+        raise OpenCMSError(400, f"Unknown action {action}")
+    if name == "opencms_reusable_blocks":
+        p, action = pid(), a.get("action") or "list"
+        if action == "list": return g.reusable_blocks(p)
+        if action == "create": return g.create_reusable_block(p, a.get("definition") or {})
+        if not a.get("uid"):
+            raise OpenCMSError(400, f"Say which reusable block to {action}: uid")
+        if action == "get": return g.reusable_block(p, a["uid"])
+        if action == "update": return g.update_reusable_block(p, a["uid"], a.get("changes") or {})
+        if action == "delete": return g.delete_reusable_block(p, a["uid"])
+        if action == "add_to_content_type":
+            return g.add_reusable_block(p, a.get("content_type") or "", a.get("blocks_field") or "", a["uid"], a.get("as_uid"), a.get("name"))
+        if action == "updates": return g.reusable_block_updates(p, a["uid"])
+        if action == "apply": return g.apply_reusable_block(p, a["uid"], a.get("content_types"), bool(a.get("acknowledge")), bool(a.get("remove_from_templates")))
         raise OpenCMSError(400, f"Unknown action {action}")
     if name == "opencms_bulk":
         if not a.get("entry_ids") and not a.get("content_type"):

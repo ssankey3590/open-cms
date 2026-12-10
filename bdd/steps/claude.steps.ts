@@ -262,6 +262,13 @@ Then('the command\'s error names the field {string}', function (this: OpenCMSWor
   assert.ok(typeof message === 'string' && message.length > 0, `No message for "${field}": ${describeRun(run)}`);
 });
 
+Then('the command\'s output {string} has {int} item(s)', function (this: OpenCMSWorld, key: string, count: number) {
+  const run = lastRun(this);
+  const value = valueAt(output(run), key);
+  assert.ok(Array.isArray(value), `"${key}" isn't a list: ${describeRun(run)}`);
+  assert.equal(value.length, count, describeRun(run));
+});
+
 Then('the command\'s output {string} is remembered as {string}', function (this: OpenCMSWorld, key: string, name: string) {
   const run = lastRun(this);
   const value = valueAt(output(run), key);
@@ -478,10 +485,15 @@ Then('the Markdown in {string} Claude saved shows:', async function (this: OpenC
   const state = this.vars.get('claude') as Claude;
   const files = await readdir(state.work);
   assert.ok(files.includes(name), `No ${name} in Claude's folder: ${files.join(', ')}`);
-  const zip = await JSZip.loadAsync(await readFile(path.join(state.work, name)));
-  const md = zip.file(/\.md$/);
-  assert.equal(md.length, 1, `${name} holds ${md.length} Markdown files`);
-  const text = await md[0]!.async('string');
+  const saved = await readFile(path.join(state.work, name));
+  let text: string;
+  if (name.endsWith('.md')) {
+    text = saved.toString('utf8');
+  } else {
+    const md = (await JSZip.loadAsync(saved)).file(/\.md$/);
+    assert.equal(md.length, 1, `${name} holds ${md.length} Markdown files`);
+    text = await md[0]!.async('string');
+  }
   assert.ok(text.includes(expected), `${name}'s Markdown doesn't show:\n${expected}\n\nIt reads:\n${text}`);
 });
 

@@ -56,6 +56,22 @@ them first, and you choose **Save anyway** or cancel.
 Values of removed fields aren't deleted: they stay in the entries, hidden, and come back if you add
 the field again with the same UID.
 
+### Removing fields from document templates too
+
+A document template that prints a removed field would go on printing its hidden values, which
+can't be edited in the entry's document view any more. So when you remove fields that this content
+type's templates print, and entries still hold values in them, the **Confirm changes** dialog
+lists those fields, which templates print them and how many entries have a value. Tick **Also
+remove these fields from the document templates** before **Save anyway** to take them out in the
+same save: the blocks that print them go (with a heading just before that names the field), and
+their placeholders, table columns and rows are taken out of other text. Word and Markdown
+templates only print the content type's current fields, so they need nothing.
+
+Saving a global field and updating content types to a reusable block's latest version can remove
+fields too, so their confirmations offer the same for each content type they change.
+
+You need the right to manage document templates for this option.
+
 ## Deleting
 
 A content type can only be deleted when it has no entries and no other content type links to it.

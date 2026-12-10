@@ -45,9 +45,11 @@ the address they come from) any call answers 429 `rate_limited` with `Retry-Afte
 | | |
 |---|---|
 | `GET P/content-types` · `POST P/content-types {title, uid?, description?, titleField?, schema?, formLayout?}` | content types |
-| `GET P/content-types/:uid` · `PUT … {title, description, titleField, schema, formLayout?, version, acknowledgeBreakingChanges?, moves?: [{from: [uids], to: [uids]}]}` · `DELETE` | one content type; `moves`: fields the save moves, whose values move along (400 `invalid_moves`) |
+| `GET P/content-types/:uid` · `PUT … {title, description, titleField, schema, formLayout?, version, acknowledgeBreakingChanges?, removeFromTemplates?, moves?: [{from: [uids], to: [uids]}]}` · `DELETE` | one content type; `moves`: fields the save moves, whose values move along (400 `invalid_moves`); `removeFromTemplates` (with the acknowledgement, `templates.manage`): also takes removed fields out of the block templates that print them (the 409's `details.templateFields`: `{field, path, entriesWithValue, templates}`) |
 | `GET P/content-types/:uid/versions` | its history |
-| `GET P/global-fields` · `POST {title, uid?, description?, schema}` · `GET`/`PUT {title, description, schema, version, acknowledgeBreakingChanges?, moves?}`/`DELETE P/global-fields/:uid` | global fields; `moves` as for content types, made wherever it's used |
+| `GET P/global-fields` · `POST {title, uid?, description?, schema}` · `GET`/`PUT {title, description, schema, version, acknowledgeBreakingChanges?, removeFromTemplates?, moves?}`/`DELETE P/global-fields/:uid` | global fields; `moves` as for content types, made wherever it's used; `removeFromTemplates` as for content types, in each content type using it (`details.templateFields` items carry `contentType`) |
+| `GET P/reusable-blocks` · `POST {title, uid?, description?, titleField?, fields?}` · `GET`/`PUT {title, description, titleField, fields, version, moves?}`/`DELETE P/reusable-blocks/:uid` | reusable blocks: block types defined once; `GET` one has `usedBy` (content types, each place's `version`); `PUT` saves a new version and changes no content type; `moves` as for content types |
+| `GET P/reusable-blocks/:uid/updates` · `POST …/apply {contentTypes?, acknowledgeBreakingChanges?, removeFromTemplates?}` | what the latest version would change in each content type on an older one; giving it to them (`content_types.manage`; 409 `breaking_changes` with `details.templateFields` per content type, 400 `invalid_update`, `not_used`; `removeFromTemplates` as for content types) |
 | `GET P/blueprints` · `POST P/blueprints/:id` | blueprints (built-in `boss`, and the team library) |
 | `POST P/library {kind: "content_type" \| "global_field", uid}` | save to the team library (team admins) |
 | `GET /teams/:t/library` · `GET …/library/export[?ids=&sections=]` · `POST …/library/import[/preview][?acknowledgeBreakingChanges=true]` (file as text body) · `DELETE …/library/:id` | the team library and its sections, to and from files (`ids`: library items; `sections`: section uids; neither: everything) |
@@ -119,8 +121,10 @@ A stale `version`: 409 `stale_version` (entries, content types, global fields, t
 | `GET P/exports/:id` → `status: queued \| running \| done \| failed` · `GET P/exports/:id/download` | the file |
 
 Word templates export `docx` only, Markdown templates `md` only (400 `format_unavailable` for the
-others). An `md` export is a zip (`application/zip`, `<title> - <template>.zip`): `<entry>.md` and
-an `<entry>_images/` folder (`image-N.png|jpg`, `diagram-N.png|svg`) that the Markdown links to.
+others). An `md` export that shows no pictures is the Markdown file alone (`text/markdown`,
+`<title> - <template>.md`); one that shows pictures (as its template prints them) is a zip
+(`application/zip`, `<title> - <template>.zip`): `<entry>.md` and an `<entry>_images/` folder
+(`image-N.png|jpg`, `diagram-N.png|svg`) that the Markdown links to. The export's `filename` says which.
 
 ## Delivery settings
 

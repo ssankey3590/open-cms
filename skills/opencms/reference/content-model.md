@@ -208,6 +208,25 @@ makes a fixed content type shaped like that entry: its fixed fields, then one `g
 from the page title, holding the section's fields except the page title) and one form step per
 page, plus a draft copy of the entry (`--no-copy` for the content type only).
 
+## Reusable blocks
+
+A reusable block is a block type defined once for the project (`reusable-blocks <project>`):
+`{ "uid", "title", "description", "titleField"?, "fields": [ … ], "version" }`. Its fields follow the
+block type rules above, and can't be global fields or translatable or unique. A blocks field offers
+one as a block type with `source`, naming the block and the version; the server puts that version's
+fields (and title field) in on every save, so send `"fields": []`:
+
+```json
+{ "uid": "media", "displayName": "Media", "type": "group", "fields": [], "source": { "uid": "media_panel", "version": 2 } }
+```
+
+`add-reusable-block <project> <content type> <blocks field> <block>` adds one at its latest version.
+Saving the block (`update-reusable-block`) makes a new version and changes no content type: show the
+user what it would change with `reusable-block-updates`, then `apply-reusable-block` (`--content-types`,
+`--acknowledge` for changes that affect entries). Fields moved in the block (`moves`, from its
+fields) take their values along when content types are updated. Entries' values are like any
+block's: `{ "_block": "media", "caption": "…" }`.
+
 ## Global fields
 
 `{ "title": "Address", "uid": "address", "schema": [ … ] }`. They can't contain global fields or
