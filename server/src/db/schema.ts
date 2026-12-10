@@ -2,7 +2,7 @@
 // Zod at the route edge, so these types describe what is already in the database.
 import type { ObjectId } from 'mongodb';
 import type {
-  AssetKind, CustomRole, CustomStage, NotificationSettings, NotificationType, DocxTag, FieldDef, FieldMove, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, TeamRole, TemplateBlock,
+  AssetKind, BlockDef, CustomRole, CustomStage, NotificationSettings, NotificationType, DocxTag, FieldDef, FieldMove, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, TeamRole, TemplateBlock,
   TemplateTheme, Translations, UserPreferences, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
@@ -140,6 +140,40 @@ export interface ReusableBlockVersionDoc {
   createdAt: Date;
 }
 
+// A set of block options saved once for the project (shared/blockGroups.ts), offered by
+// the modular blocks fields that use it. `contentType`: the content type that owns it
+// (only its fields may use it); absent: any content type of the project. Its blocks are
+// its latest version's; every version is kept in block_group_versions.
+export interface BlockGroupDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  uid: string;
+  title: string;
+  description: string;
+  contentType?: string;
+  blocks: BlockDef[];
+  version: number;
+  createdBy: ObjectId;
+  updatedBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// One per version of a block group: the options fields using that version hold, and the
+// fields that save moved (chains from its options: [blockUid, field…]), whose values move
+// along when a field is updated past it.
+export interface BlockGroupVersionDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  groupUid: string;
+  version: number;
+  title: string;
+  blocks: BlockDef[];
+  moves: FieldMove[];
+  createdBy: ObjectId;
+  createdAt: Date;
+}
+
 // One per content type version, with global fields resolved, so the exact schema
 // an entry was saved under can always be recovered.
 export interface ContentTypeVersionDoc {
@@ -152,7 +186,7 @@ export interface ContentTypeVersionDoc {
   schema: FieldDef[];
   resolvedSchema: FieldDef[];
   formLayout?: FormLayout;
-  reason: 'created' | 'updated' | 'global_field_updated' | 'sections_updated' | 'reusable_block_updated';
+  reason: 'created' | 'updated' | 'global_field_updated' | 'sections_updated' | 'reusable_block_updated' | 'block_group_updated';
   createdBy: ObjectId;
   createdAt: Date;
 }

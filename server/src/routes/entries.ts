@@ -1,7 +1,7 @@
 import express, { Router, type Request, type Response } from 'express';
 import { ObjectId, type Filter } from 'mongodb';
 import { z } from 'zod';
-import { BULK_ACTIONS, BULK_LIMIT, ENTRY_ID_PATTERN, ENTRY_LIST_MAX, ENTRY_SPREADSHEET_LIMITS, SCHEDULE_ACTIONS, SPREADSHEET_TYPES, UID_PATTERN, bulkActionProblem, fixedShapeOf, keepTranslated, libraryField, resolveSchema, isWorkflowStage, stageLabel, searchExcerpt, spreadsheetColumns, stageAfterEdit, toUid, translatableFields, type WorkflowStage } from '@opencms/shared';
+import { BULK_ACTIONS, BULK_LIMIT, ENTRY_ID_PATTERN, ENTRY_LIST_MAX, ENTRY_SPREADSHEET_LIMITS, SCHEDULE_ACTIONS, SPREADSHEET_TYPES, UID_PATTERN, bulkActionProblem, fixedShapeOf, keepTranslated, libraryField, resolveSchema, isWorkflowStage, stageLabel, searchExcerpt, spreadsheetColumns, stageAfterEdit, toUid, translatableFields, withBlockGroups, withoutForeignGroups, type WorkflowStage } from '@opencms/shared';
 import { withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import type { ContentTypeDoc, EntryDoc } from '../db/schema';
@@ -16,7 +16,7 @@ import { assetIdsOf, checkAssets } from '../services/assets';
 import { attachDiagrams } from '../services/diagrams';
 import { projectLocales, requireLocale } from '../services/locales';
 import { entrySpreadsheet } from '../services/entrySpreadsheets';
-import { checkContentTypeSchema, checkFormLayout, contentTypeDto, loadContentTypeUids, loadGlobalFieldMap, loadReusableVersions, snapshotContentType } from '../services/schemas';
+import { checkContentTypeSchema, checkFormLayout, contentTypeDto, loadContentTypeUids, loadGlobalFieldMap, loadSchemaSources, snapshotContentType } from '../services/schemas';
 import { teamSectionBlocks } from '../services/sections';
 import { oneScheduledDto, scheduleAction } from '../services/scheduling';
 import { loadTrashedEntry, restoreAs, trashAs } from '../services/trash';
@@ -307,8 +307,10 @@ router.post('/:entryId/content-type', canRead, requirePermission('content_types.
 
   const shape = fixedShapeOf(from.doc.schema, from.doc.formLayout, source.fields);
   const globalFields = await loadGlobalFieldMap(repos);
-  const schema = checkContentTypeSchema(shape.schema, from.doc.titleField, globalFields, [...await loadContentTypeUids(repos), uid], await teamSectionBlocks(req.project!.teamId),
-    await loadReusableVersions(repos, shape.schema));
+  // Fields using a block group of the entry's content type keep its options as their own.
+  const sources = await loadSchemaSources(repos, shape.schema, uid);
+  const own = withoutForeignGroups(withBlockGroups(shape.schema, sources.groups), sources.groups, uid);
+  const schema = checkContentTypeSchema(own, from.doc.titleField, globalFields, [...await loadContentTypeUids(repos), uid], await teamSectionBlocks(req.project!.teamId), sources);
   const now = new Date();
   const ct: Omit<ContentTypeDoc, '_id' | 'projectId'> = {
     uid, title: body.title, description: body.description, titleField: from.doc.titleField, schema, formLayout: checkFormLayout(shape.formLayout, schema),

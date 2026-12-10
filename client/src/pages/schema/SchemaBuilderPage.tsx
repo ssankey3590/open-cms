@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
+  BLOCK_GROUP_FIELD,
   buildEntryValidator,
   entryErrors,
   formSteps,
@@ -10,12 +11,14 @@ import {
   resolveSchema,
   reusableBlockType,
   toUid,
+  validateBlockGroup,
   validateFormLayout,
   validateReusableBlock,
   validateSchema,
   validateSection,
   validateTitleField,
   type BlockDef,
+  type BlocksField,
   type EntryValues,
   type FieldMove,
   type FieldDef,
@@ -44,31 +47,34 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { Card, Dialog, ErrorText, Loading, Muted } from '../../components/ui';
-import type { BreakingChangesDetails, ContentType, GlobalField, InvalidSchemaDetails, LibraryItem, ProjectAccess, ReusableBlock, SchemaSummary, SchemaVersion, Team, TeamSection } from '../../types/api';
+import type { BlockGroup, BreakingChangesDetails, ContentType, GlobalField, InvalidSchemaDetails, LibraryItem, ProjectAccess, ReusableBlock, SchemaSummary, SchemaVersion, Team, TeamSection } from '../../types/api';
 import { ApiError, api, errorCode, errorMessage } from '../../utils/api';
 import { isUnder, stepPaths } from '../../utils/entrySteps';
 import { useFieldClipboard } from '../../utils/fieldClipboard';
 import {
-  allUidChains, appendField, canMoveTo, dropMovesUnder, getField, inReusableBlock, issueTarget, moveField, moveFieldTo, pasteField, pasteProblem, pathKey, placeChoices, placeField, recordMove,
+  allUidChains, appendField, canMoveTo, dropMovesUnder, getField, inBlockGroup, inReusableBlock, issueTarget, moveField, moveFieldTo, pasteField, pasteProblem, pathKey, placeChoices, placeField, recordMove,
   removeField, renameInMoves, siblingsAt, uidChain, uniqueUid, updateField,
   type FieldPath,
 } from '../../utils/schemaTree';
 import { useApi } from '../../utils/useApi';
+import { BlockGroupSettings } from './BlockGroupSettings';
+import { BlockGroupUpdates } from './BlockGroupUpdates';
 import { FieldSettings } from './FieldSettings';
 import { FieldTree } from './FieldTree';
 import { FormStepsEditor } from './FormStepsEditor';
 import { ReusableBlockUpdates } from './ReusableBlockUpdates';
 import { TemplateFieldsOption } from './TemplateFieldsOption';
 
-type Kind = 'content-type' | 'global-field' | 'section' | 'reusable-block';
-// A section's `fields` are its schema here; its titleField is optional.
+type Kind = 'content-type' | 'global-field' | 'section' | 'reusable-block' | 'block-group';
+// A section's `fields` are its schema here; its titleField is optional. A block group's
+// options are the block types of one blocks field here; contentType: the one that owns it.
 type Doc =
   | ContentType
   | (GlobalField & { titleField?: undefined; formLayout?: undefined })
-  | { uid: string; title: string; description: string; titleField?: string; schema: FieldDef[]; version: number; formLayout?: undefined; usedBy?: { uid: string; title: string }[] };
+  | { uid: string; title: string; description: string; titleField?: string; schema: FieldDef[]; version: number; formLayout?: undefined; usedBy?: { uid: string; title: string }[]; contentType?: string | null };
 
 const ENDPOINT: Record<'content-type' | 'global-field', string> = { 'content-type': 'content-types', 'global-field': 'global-fields' };
-const KIND_LABEL: Record<Kind, string> = { 'content-type': 'Content type', 'global-field': 'Global field', section: 'Team section', 'reusable-block': 'Reusable block' };
+const KIND_LABEL: Record<Kind, string> = { 'content-type': 'Content type', 'global-field': 'Global field', section: 'Team section', 'reusable-block': 'Reusable block', 'block-group': 'Block group' };
 
 const sectionDoc = (s: TeamSection): Doc => ({
   uid: s.uid, title: s.title, description: s.description, schema: s.fields, version: s.version,
@@ -82,6 +88,13 @@ const blockDoc = (b: ReusableBlock): Doc => ({
   ...(b.titleField && { titleField: b.titleField }),
 });
 
+// A block group's options as the block types of one blocks field, as the builder edits them.
+const groupDoc = (g: BlockGroup): Doc => ({
+  uid: g.uid, title: g.title, description: g.description, version: g.version, contentType: g.contentType,
+  schema: [{ uid: BLOCK_GROUP_FIELD, displayName: 'Block options', type: 'blocks', blocks: g.blocks }],
+});
+const groupBlocks = (schema: FieldDef[]) => (schema[0] as BlocksField | undefined)?.blocks ?? [];
+
 // Loads the document, the project's global fields and the caller's permissions,
 // then hands off to Builder (re-mounted whenever a new version is loaded).
 export function SchemaBuilderPage({ kind }: { kind: 'content-type' | 'global-field' }) {
@@ -94,10 +107,11 @@ export function SchemaBuilderPage({ kind }: { kind: 'content-type' | 'global-fie
   // What a blocks field that uses the team's sections gets, and the reusable blocks it can offer (content types only).
   const sections = useApi<BlockDef[]>(kind === 'content-type' ? `${base}/sections` : null);
   const reusable = useApi<ReusableBlock[]>(kind === 'content-type' ? `${base}/reusable-blocks` : null);
+  const groups = useApi<BlockGroup[]>(kind === 'content-type' ? `${base}/block-groups` : null);
 
   const back = { label: 'Content model', to: `/projects/${projectId}?tab=model` };
   // Full width (as is a team section's): the fields and the preview, side by side, each get room.
-  if (doc.loading || globals.loading || access.loading || contentTypes.loading || sections.loading || reusable.loading) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
+  if (doc.loading || globals.loading || access.loading || contentTypes.loading || sections.loading || reusable.loading || (groups.loading && !groups.data)) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
   if (!doc.data || !globals.data || !access.data || !contentTypes.data) {
     return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{doc.error || globals.error || access.error || contentTypes.error || 'Not found'}</ErrorText></AppShell>;
   }
@@ -116,6 +130,10 @@ export function SchemaBuilderPage({ kind }: { kind: 'content-type' | 'global-fie
         contentTypes={contentTypes.data.map(ct => ({ uid: ct.uid, title: ct.title }))}
         librarySections={sections.data ?? null}
         reusableBlocks={reusable.data ?? []}
+        // A content type's blocks fields may use the project's groups and its own.
+        blockGroups={(groups.data ?? []).filter(g => !g.contentType || g.contentType === uid)}
+        onGroupsChanged={groups.reload}
+        canManageGroups={access.data.permissions.includes('reusable_blocks.manage')}
         canEdit={access.data.permissions.includes(permission)}
         canShare={access.data.isTeamAdmin}
         onSaved={d => doc.setData(d)}
@@ -172,6 +190,70 @@ export function ReusableBlockBuilderPage() {
   );
 }
 
+// One of the project's block groups: the same builder, for its options (the block types of
+// one blocks field), and the fields using it, to review and update to its latest version.
+export function BlockGroupBuilderPage() {
+  const { projectId, uid } = useParams<{ projectId: string; uid: string }>();
+  const base = `/projects/${projectId}`;
+  const group = useApi<BlockGroup>(`${base}/block-groups/${uid}`);
+  const access = useApi<ProjectAccess>(`${base}/me`);
+  const contentTypes = useApi<SchemaSummary[]>(`${base}/content-types`);
+  const globals = useApi<GlobalField[]>(`${base}/global-fields`);
+  const reusable = useApi<ReusableBlock[]>(`${base}/reusable-blocks`);
+
+  const back = { label: 'Content model', to: `/projects/${projectId}?tab=model` };
+  // Only the first load replaces the page: reloads after a save or an update keep it, and the update's message, in place.
+  if ((group.loading && !group.data) || access.loading || contentTypes.loading || globals.loading || reusable.loading) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
+  if (!group.data || !access.data || !contentTypes.data || !globals.data) {
+    return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{group.error || access.error || contentTypes.error || globals.error || 'Not found'}</ErrorText></AppShell>;
+  }
+
+  return (
+    <AppShell breadcrumbs={[back]} fullWidth>
+      <Builder
+        key={group.data.version}
+        kind="block-group"
+        docPath={`${base}/block-groups/${uid}`}
+        afterDelete={`/projects/${projectId}?tab=model`}
+        projectId={projectId!}
+        saved={groupDoc(group.data)}
+        globalFields={globals.data}
+        contentTypes={contentTypes.data.map(ct => ({ uid: ct.uid, title: ct.title }))}
+        librarySections={null}
+        reusableBlocks={reusable.data ?? []}
+        canEdit={access.data.permissions.includes('reusable_blocks.manage')}
+        canShare={false}
+        onSaved={() => group.reload()}
+        onReload={group.reload}
+      />
+      <Box sx={{ mt: 3 }}>
+        {/* Starts afresh for each new version (what needs updating changes), not after an update. */}
+        <BlockGroupUpdates
+          key={group.data.version}
+          path={`${base}/block-groups/${uid}`}
+          group={group.data}
+          canApply={access.data.permissions.includes('content_types.manage')}
+          onApplied={group.reload}
+        />
+      </Box>
+      {group.data.versions && (
+        <Box sx={{ mt: 3 }}>
+          <Card title="Versions">
+            <List dense disablePadding>
+              {group.data.versions.map(v => (
+                <ListItem key={v.version} divider disableGutters sx={{ justifyContent: 'space-between', gap: 2 }}>
+                  <Typography variant="body2" component="span"><strong>v{v.version}</strong> {v.blocks.join(', ')}</Typography>
+                  <Typography variant="body2" component="time" color="text.secondary" dateTime={v.createdAt}>{new Date(v.createdAt).toLocaleString()}</Typography>
+                </ListItem>
+              ))}
+            </List>
+          </Card>
+        </Box>
+      )}
+    </AppShell>
+  );
+}
+
 // A section of a team's library: the same builder, for its fields. Team admins edit it.
 export function SectionBuilderPage() {
   const { teamId, uid } = useParams<{ teamId: string; uid: string }>();
@@ -208,6 +290,7 @@ interface Draft {
   titleField?: string;
   schema: FieldDef[];
   formLayout?: FormLayout;   // content types only
+  contentType?: string | null;   // block groups only: the content type that owns it (null: every one)
   // Saved fields moved to another group (or out of one) since the last save; the save takes
   // their values along in every entry (shared/fieldMoves.ts).
   moves?: FieldMove[];
@@ -241,7 +324,7 @@ function newField(type: FieldType, taken: string[], globalFields: GlobalField[],
   }
 }
 
-function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, contentTypes, librarySections, reusableBlocks = [], canEdit, canShare, onSaved, onReload }: {
+function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, contentTypes, librarySections, reusableBlocks = [], blockGroups = [], onGroupsChanged, canManageGroups = false, canEdit, canShare, onSaved, onReload }: {
   kind: Kind;
   docPath: string;                    // the API path of the content type, global field, reusable block or section
   afterDelete: string;                // where to go once it's deleted
@@ -250,7 +333,10 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
   globalFields: GlobalField[];
   contentTypes: { uid: string; title: string }[];
   librarySections: BlockDef[] | null; // the team's sections, for a content type's blocks fields
-  reusableBlocks?: ReusableBlock[];   // the project's, for a content type's blocks fields
+  reusableBlocks?: ReusableBlock[];   // the project's, for a content type's or block group's blocks fields
+  blockGroups?: BlockGroup[];         // those a content type's blocks fields may use
+  onGroupsChanged?: () => void;
+  canManageGroups?: boolean;          // reusable_blocks.manage: save a field's options as a block group
   canEdit: boolean;
   canShare: boolean;                  // team admins save to the team library
   onSaved: (d: Doc) => void;
@@ -260,9 +346,11 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
   const isContentType = kind === 'content-type';
   const isSection = kind === 'section';
   const isBlock = kind === 'reusable-block';
+  const isGroup = kind === 'block-group';
   const initial: Draft = {
     title: saved.title, description: saved.description, titleField: saved.titleField, schema: saved.schema,
     ...(isContentType && { formLayout: saved.formLayout ?? { steps: [] } }),
+    ...(isGroup && { contentType: ('contentType' in saved ? saved.contentType : null) ?? null }),
     // Moves take their values along: in a content type's entries; for a global field or a
     // team section, in the entries of the content types using it.
     moves: [],
@@ -291,10 +379,12 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
   const issues = useMemo(() => {
     if (isSection) return validateSection(draft.schema, draft.titleField).issues;
     if (isBlock) return validateReusableBlock(draft.schema, draft.titleField).issues;
+    // Paths from the group's options, as the block types of the one blocks field here.
+    if (isGroup) return validateBlockGroup(groupBlocks(draft.schema), { globalFields: globalMap }).issues.map(i => ({ ...i, path: i.path.length ? [0, 'blocks', ...i.path] : [] }));
     const result = validateSchema(draft.schema, isContentType ? { globalFields: globalMap } : { isGlobalField: true });
     if (result.schema && isContentType) return validateTitleField(result.schema, draft.titleField ?? '');
     return result.issues;
-  }, [draft.schema, draft.titleField, globalMap, isContentType, isSection, isBlock]);
+  }, [draft.schema, draft.titleField, globalMap, isContentType, isSection, isBlock, isGroup]);
   const allIssues = issues.length ? issues : serverIssues;
   const layoutIssues = useMemo(
     () => (draft.formLayout ? validateFormLayout(draft.formLayout, draft.schema).issues : []),
@@ -340,7 +430,13 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
       const common = { title: draft.title, description: draft.description, version: saved.version, ...(acknowledgeBreakingChanges && { acknowledgeBreakingChanges: true }) };
       // Offered (and ticked) only when removed fields with data are still in templates.
       const fromTemplates = acknowledgeBreakingChanges && removeFromTemplates && !!breaking?.templateFields?.some(f => f.entriesWithValue > 0);
-      const updated = isSection || isBlock
+      const updated = isGroup
+        ? groupDoc(await api<BlockGroup>(docPath, 'PUT', {
+          ...common, contentType: draft.contentType ?? null, blocks: groupBlocks(draft.schema),
+          // Chains from the options: the blocks field here isn't part of them.
+          ...(draft.moves?.length && { moves: draft.moves.map(m => ({ from: m.from.slice(1), to: m.to.slice(1) })) }),
+        }))
+        : isSection || isBlock
         ? (isSection ? sectionDoc : blockDoc)(await api<TeamSection & ReusableBlock>(docPath, 'PUT', {
           ...common, titleField: draft.titleField ?? null, fields: draft.schema, ...(draft.moves?.length && { moves: draft.moves }),
         }))
@@ -505,6 +601,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
       {!canEdit && <Muted>You can view this schema but not change it.</Muted>}
       {isSection && <Muted>Writers add pages of this section to flexible documents in all the team’s projects. Each page starts on a new page when exported.</Muted>}
       {isBlock && <Muted>Modular blocks fields of the project’s content types offer this block. Saving makes a new version; content types keep theirs until you update them below.</Muted>}
+      {isGroup && <Muted>Modular blocks fields that use this group offer these options, plus any of their own. Saving makes a new version; fields keep theirs until you review and update them below.</Muted>}
       {!isBlock && 'usedBy' in saved && saved.usedBy && saved.usedBy.length > 0 && (
         <Muted>Used by: {saved.usedBy.map(u => u.title).join(', ')}. Changes here update those content types too.</Muted>
       )}
@@ -525,6 +622,14 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
               <MenuItem value="">{isSection ? 'None: pages are named after the section' : 'None: blocks are named after their block type'}</MenuItem>
               {draft.titleField && !titleCandidates.some(f => f.uid === draft.titleField) && <MenuItem value={draft.titleField}>{draft.titleField} (not a single-line text field)</MenuItem>}
               {titleCandidates.map((f, i) => <MenuItem key={`${i}:${f.uid}`} value={f.uid}>{f.displayName}</MenuItem>)}
+            </TextField>
+          )}
+          {isGroup && (
+            <TextField select label="Who can use it" value={draft.contentType ?? ''} disabled={!canEdit}
+              onChange={e => setDraft(d => ({ ...d, contentType: e.target.value || null }))}
+              slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+              <MenuItem value="">Every content type in the project</MenuItem>
+              {contentTypes.map(ct => <MenuItem key={ct.uid} value={ct.uid}>Only {ct.title}</MenuItem>)}
             </TextField>
           )}
           <TextField label="Description" value={draft.description} disabled={!canEdit} onChange={e => setDraft(d => ({ ...d, description: e.target.value }))} sx={{ gridColumn: { sm: '1 / -1' } }} />
@@ -562,7 +667,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
                   ? newBlockType(taken)
                   : newField(type, taken, globalFields, refTo);
                 // Text a reader sees is usually translated: new top-level text fields start translatable.
-                const localized = !isSection && !isBlock && parentPath.length === 0 && (type === 'text' || type === 'multiline' || type === 'rich_text');
+                const localized = !isSection && !isBlock && !isGroup && parentPath.length === 0 && (type === 'text' || type === 'multiline' || type === 'rich_text');
                 const added = appendField(draft.schema, parentPath, localized ? { ...field, localized: true } : field);
                 setSchema(added.schema);
                 setSelected(added.path);
@@ -574,9 +679,10 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
               issueCounts={issueCounts}
               titleIndex={titleIndex}
               canEdit={canEdit}
-              allowGlobalFields={isContentType}
+              allowGlobalFields={isContentType || isGroup}
               allowReferences={!isSection}
-              reusableBlocks={isContentType ? reusableBlocks : undefined}
+              reusableBlocks={isContentType || isGroup ? reusableBlocks : undefined}
+              fixedTop={isGroup}
               onAddReusable={(parentPath, uid) => {
                 const def = reusableBlocks.find(b => b.uid === uid);
                 if (!def) return;
@@ -592,7 +698,8 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
             )}
           </Card>
 
-          {selected && selectedField && (
+          {isGroup && selected?.length === 1 && <Muted>The group’s options are listed under Block options: select one to change it, or add one.</Muted>}
+          {selected && selectedField && !(isGroup && selected.length === 1) && (
             <Card title={`${selectedIsBlockType ? 'Block type' : 'Field'}: ${selectedField.displayName || 'Unnamed'}`}>
               <FieldSettings
                 key={pathKey(selected)}
@@ -616,7 +723,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
                 issues={issuesByField.get(pathKey(selected)) ?? []}
                 globalFields={globalFields}
                 contentTypes={contentTypes}
-                canEdit={canEdit && !inReusableBlock(draft.schema, selected)}
+                canEdit={canEdit && !inReusableBlock(draft.schema, selected) && !inBlockGroup(draft.schema, selected)}
                 inReusableBlock={inReusableBlock(draft.schema, selected)}
                 reusable={selectedSource && {
                   title: sourceDef?.title ?? selectedSource.uid,
@@ -647,6 +754,18 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
                   }
                 }}
               />
+              {isContentType && selectedField.type === 'blocks' && !selectedField.library && (
+                <BlockGroupSettings
+                  field={selectedField}
+                  groups={blockGroups}
+                  projectId={projectId!}
+                  contentType={{ uid: saved.uid, title: saved.title }}
+                  canEdit={canEdit}
+                  canManageGroups={canManageGroups}
+                  onChange={f => setSchema(updateField(draft.schema, selected, () => f))}
+                  onCreated={() => onGroupsChanged?.()}
+                />
+              )}
             </Card>
           )}
 
@@ -848,7 +967,7 @@ function Preview({ schema, globalMap, formLayout, focus }: {
 
 function VersionHistory({ projectId, uid }: { projectId: string; uid: string }) {
   const versions = useApi<SchemaVersion[]>(`/projects/${projectId}/content-types/${uid}/versions`);
-  const reason = { created: 'Created', updated: 'Edited', global_field_updated: 'Global field changed', sections_updated: 'Team sections changed', reusable_block_updated: 'Reusable block updated' };
+  const reason = { created: 'Created', updated: 'Edited', global_field_updated: 'Global field changed', sections_updated: 'Team sections changed', reusable_block_updated: 'Reusable block updated', block_group_updated: 'Block group updated' };
   return (
     <Card title="History">
       {versions.loading && <Loading />}

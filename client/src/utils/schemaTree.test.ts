@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { FieldDef } from '@opencms/shared';
+import type { BlocksField, FieldDef } from '@opencms/shared';
 import {
-  allUidChains, appendField, canMoveTo, dropMovesUnder, inReusableBlock, originOf, pasteField, pasteProblem, placeChoices, recordMove, renameInMoves, followsDisplayName, getField, issueTarget, moveField, moveFieldTo, placeField, removeField, uidChain, uidFromName, uniqueUid, updateField,
+  allUidChains, appendField, canMoveTo, dropMovesUnder, inBlockGroup, inReusableBlock, isGroupOption, originOf, pasteField, pasteProblem, placeChoices, recordMove, renameInMoves, followsDisplayName, getField, issueTarget, moveField, moveFieldTo, placeField, removeField, uidChain, uidFromName, uniqueUid, updateField,
 } from './schemaTree';
 
 const text = (uid: string): FieldDef => ({ uid, displayName: uid, type: 'text' });
@@ -309,5 +309,45 @@ describe('reusable blocks in the tree', () => {
     expect(pasteProblem([text('a')], { uid: 'who', displayName: 'Who', type: 'reference', refTo: ['person'] }, [], 'reusable-block')).toBeNull();
     const pasted = pasteField([text('a')], { ...text('name'), localized: true }, [], 'reusable-block');
     expect(getField(pasted.schema, pasted.path)).toEqual(text('name'));
+  });
+});
+
+describe('block groups in the tree', () => {
+  const option = (uid: string) => ({ uid, displayName: uid, type: 'group' as const, fields: [text(uid)], fromGroup: true });
+  const schema: FieldDef[] = [
+    text('title'),
+    { uid: 'body', displayName: 'Body', type: 'blocks', group: { uid: 'content_blocks', version: 1 }, blocks: [option('text'), option('table'), { uid: 'quote', displayName: 'Quote', type: 'group', fields: [text('quote')] }] },
+    { uid: 'box', displayName: 'Box', type: 'group', fields: [text('inside')] },
+  ];
+
+  it('knows which block types and fields are a block group’s', () => {
+    expect(isGroupOption(schema, [1, 0])).toBe(true);
+    expect(inBlockGroup(schema, [1, 0])).toBe(true);
+    expect(inBlockGroup(schema, [1, 0, 0])).toBe(true);
+    // The field's own options are its own.
+    expect(isGroupOption(schema, [1, 2])).toBe(false);
+    expect(inBlockGroup(schema, [1, 2, 0])).toBe(false);
+    expect(inBlockGroup(schema, [1])).toBe(false);
+  });
+
+  it('keeps the group’s options and their fields where the group puts them', () => {
+    expect(canMoveTo(schema, [1, 0, 0], [2])).toBe(false);
+    expect(canMoveTo(schema, [2, 0], [1, 0])).toBe(false);
+    expect(canMoveTo(schema, [1, 0], [1])).toBe(false);
+    expect(canMoveTo(schema, [1, 2], [1])).toBe(true);
+  });
+
+  it('refuses a paste into a group’s option, but takes an option of the field’s own', () => {
+    expect(pasteProblem(schema, text('more'), [1, 0], 'content-type')).toBe('The options of a block group are changed in the block group');
+    expect(pasteProblem(schema, { uid: 'note', displayName: 'Note', type: 'group', fields: [text('note')] }, [1], 'content-type')).toBeNull();
+  });
+
+  it('pastes a copy of a group’s option, or of a field using a group, as fields of their own', () => {
+    const pastedOption = pasteField(schema, option('text'), [1], 'content-type');
+    expect(getField(pastedOption.schema, pastedOption.path)).toEqual({ uid: 'text_copy', displayName: 'text (copy)', type: 'group', fields: [text('text')] });
+    const pastedField = pasteField(schema, schema[1]!, [], 'content-type');
+    const copy = getField(pastedField.schema, pastedField.path) as BlocksField;
+    expect(copy.group).toBeUndefined();
+    expect(copy.blocks.every(b => b.fromGroup === undefined)).toBe(true);
   });
 });

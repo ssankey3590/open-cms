@@ -13,7 +13,7 @@ import {
   contentTypeDto,
   loadContentTypeUids,
   loadGlobalFieldMap,
-  loadReusableVersions,
+  loadSchemaSources,
   parseUid,
   requireAcknowledgement,
   snapshotContentType,
@@ -70,7 +70,7 @@ router.post('/', canManage, async (req: Request, res: Response) => {
   const titleField = body.titleField ?? 'title';
   // It may link to itself (e.g. related articles).
   const schema = checkContentTypeSchema(body.schema ?? DEFAULT_SCHEMA, titleField, globalFields, [...await loadContentTypeUids(repos), uid], await teamSectionBlocks(req.project!.teamId),
-    await loadReusableVersions(repos, body.schema));
+    await loadSchemaSources(repos, body.schema, uid));
   const formLayout = checkFormLayout(body.formLayout ?? { steps: [] }, schema);
   if (await repos.contentTypes.findOne({ uid })) throw conflict(`A content type with uid "${uid}" already exists`);
 
@@ -127,8 +127,8 @@ router.put('/:uid', canManage, async (req: Request<{ uid: string }>, res: Respon
   if (current.version !== body.version) throw staleContentType();
 
   const globalFields = await loadGlobalFieldMap(repos);
-  const reusable = await loadReusableVersions(repos, body.schema);
-  const schema = checkContentTypeSchema(body.schema, body.titleField, globalFields, await loadContentTypeUids(repos), await teamSectionBlocks(req.project!.teamId), reusable);
+  const sources = await loadSchemaSources(repos, body.schema, uid);
+  const schema = checkContentTypeSchema(body.schema, body.titleField, globalFields, await loadContentTypeUids(repos), await teamSectionBlocks(req.project!.teamId), sources);
   const formLayout = checkFormLayout(body.formLayout ?? current.formLayout ?? { steps: [] }, schema);
   const plan = await planContentTypeSave(repos, current, { title: body.title, description: body.description, titleField: body.titleField, schema, formLayout }, body.moves, globalFields);
   const canEditTemplates = mayRemoveFromTemplates(req.access!.permissions, body.removeFromTemplates);
@@ -174,6 +174,12 @@ router.delete('/:uid', canManage, async (req: Request<{ uid: string }>, res: Res
     if (result.deletedCount === 0) throw notFound('Content type not found');
     await repos.contentTypeVersions.deleteMany({ contentTypeUid: uid }, { session });
     await repos.templates.deleteMany({ contentTypeUid: uid }, { session });
+    // Its own block groups: no other content type may use them.
+    const ownGroups = (await repos.blockGroups.find({ contentType: uid }, { projection: { uid: 1 }, session }).toArray()).map(g => g.uid);
+    if (ownGroups.length) {
+      await repos.blockGroups.deleteMany({ contentType: uid }, { session });
+      await repos.blockGroupVersions.deleteMany({ groupUid: { $in: ownGroups } }, { session });
+    }
     // A role limited to it stays limited to the rest (so a later type with this uid isn't included).
     const restricted = CUSTOMIZABLE_ROLES.filter(r => req.project!.roleOverrides[r]?.contentTypes?.includes(uid));
     const customRestricted = (req.project!.customRoles ?? []).some(r => r.contentTypes?.includes(uid));

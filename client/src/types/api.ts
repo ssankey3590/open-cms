@@ -1,6 +1,6 @@
 // Response shapes from the API (see server/src/services/dto.ts and the routes).
 import type {
-  AssetKind, NotificationType,
+  AssetKind, BlockDef, NotificationType,
   DocumentTemplateDef, EntryValues, FieldDef, FormLayout, LayoutIssue, MemberRole, OrgRole, OutputFormat, Permission, SchemaChange, SchemaIssue, TemplateKind,
   CustomStage, Locale, ScheduleAction, ScheduledStatus, SearchPart, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
@@ -215,9 +215,41 @@ export interface ReusableBlockUpdates {
   contentTypes: (ReusableBlockUser & { changes: SchemaChange[]; entryCount: number; problem?: string })[];
 }
 
+// A set of block options saved once for the project (shared/blockGroups.ts), for every
+// content type or only one's (contentType). usedBy and versions: from GET /block-groups/:uid.
+export interface BlockGroup {
+  uid: string;
+  title: string;
+  description: string;
+  contentType: string | null;
+  blocks: BlockDef[];
+  blockCount?: number;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  usedBy?: BlockGroupUser[];
+  versions?: { version: number; blocks: string[]; createdAt: string }[];
+}
+
+// A content type whose blocks fields use a group: each field, its version and its own options.
+export interface BlockGroupUser {
+  uid: string;
+  title: string;
+  version: number;
+  uses: { label: string; chain: string[]; version: number; localBlocks: string[] }[];
+}
+
+// GET /block-groups/:uid/updates: per content type, its fields on an older version and what
+// the latest would change in it (problem: why it can't be updated).
+export interface BlockGroupUpdates {
+  uid: string;
+  version: number;
+  contentTypes: { uid: string; title: string; version: number; fields: { label: string; chain: string[]; version: number }[]; changes: SchemaChange[]; entryCount: number; problem?: string }[];
+}
+
 export interface SchemaVersion {
   version: number;
-  reason: 'created' | 'updated' | 'global_field_updated' | 'sections_updated' | 'reusable_block_updated';
+  reason: 'created' | 'updated' | 'global_field_updated' | 'sections_updated' | 'reusable_block_updated' | 'block_group_updated';
   createdBy: string | null;
   createdAt: string;
 }

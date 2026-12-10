@@ -12,7 +12,7 @@ import { UsersPage } from './pages/UsersPage';
 import { RetentionPage } from './pages/RetentionPage';
 import { AccessTokensPage } from './pages/AccessTokensPage';
 import { SettingsPage } from './pages/SettingsPage';
-import { ReusableBlockBuilderPage, SchemaBuilderPage, SectionBuilderPage } from './pages/schema/SchemaBuilderPage';
+import { BlockGroupBuilderPage, ReusableBlockBuilderPage, SchemaBuilderPage, SectionBuilderPage } from './pages/schema/SchemaBuilderPage';
 import { EntryEditorPage } from './pages/entries/EntryEditorPage';
 import { TemplateEditorPage } from './pages/templates/TemplateEditorPage';
 import { Loading } from './components/ui';
@@ -36,6 +36,7 @@ function App() {
           <Route path="/projects/:projectId/content-types/:uid" element={<ProtectedRoute><SchemaBuilderPage kind="content-type" /></ProtectedRoute>} />
           <Route path="/projects/:projectId/global-fields/:uid" element={<ProtectedRoute><SchemaBuilderPage kind="global-field" /></ProtectedRoute>} />
           <Route path="/projects/:projectId/reusable-blocks/:uid" element={<ProtectedRoute><ReusableBlockBuilderPage /></ProtectedRoute>} />
+          <Route path="/projects/:projectId/block-groups/:uid" element={<ProtectedRoute><BlockGroupBuilderPage /></ProtectedRoute>} />
           <Route path="/projects/:projectId/entries/:entryId" element={<ProtectedRoute><EntryEditorPage /></ProtectedRoute>} />
           <Route path="/projects/:projectId/templates/:templateId" element={<ProtectedRoute><TemplateEditorPage /></ProtectedRoute>} />
           <Route path="/account/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />

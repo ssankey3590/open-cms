@@ -394,6 +394,29 @@ TOOLS: list[dict] = [
                      "moved_out_by": {"type": "array", "items": {"type": "string"}, "description": "add / change: roles that may move entries out of it"},
                      "before": S("add / change: put it before this stage of its own"), "last": {"type": "boolean", "description": "change: move it last"}},
                      "required": ["project"]}},
+    {"name": "opencms_block_groups",
+     "description": "Block groups: sets of block options (Text, Image, Table, Diagram…) saved once and offered by many modular blocks "
+                    "fields, each field at a version of the group plus options of its own. A group is for every content type of the "
+                    "project, or only one's (contentType: e.g. the same options in each step of that content type). action list, get "
+                    "(uid: its options, versions and usedBy, the fields using it and at which version), create (definition: {title, uid?, "
+                    "description?, contentType?, blocks}; blocks are block types as a blocks field holds them), update (uid, changes: any "
+                    "of title, description, contentType, blocks, moves; saves a new version and changes no content type), delete (uid; "
+                    "only while no field uses it), use (uid, content_type, blocks_field: the blocks field's uid path; the field gets the "
+                    "group's options first and keeps its own), detach (content_type, blocks_field; its options become its own), updates "
+                    "(uid: the fields on an older version and what the latest would change) and apply (uid, fields: \"content_type."
+                    "field_path\" each, or content_types, default every field on an older version; gives them the latest version, values "
+                    "of moved fields move along; changes that could affect entries fail with 409 breaking_changes until acknowledge is "
+                    "true: show them to the user first; remove_from_templates also takes removed fields out of the block templates).",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "get", "create", "update", "delete", "use", "detach", "updates", "apply"]),
+                     "uid": S("the block group's uid"), "definition": OBJ("create: {title, uid?, description?, contentType?, blocks}"),
+                     "changes": OBJ("update: any of title, description, contentType, blocks, moves"),
+                     "content_type": S("use, detach: the content type's uid"), "blocks_field": S("use, detach: the blocks field's uid path"),
+                     "fields": {"type": "array", "items": {"type": "string"}, "description": "apply: content_type.field_path each, e.g. report.intro"},
+                     "content_types": {"type": "array", "items": {"type": "string"}, "description": "apply: every outdated field of these content types"},
+                     "acknowledge": {"type": "boolean", "description": "apply: confirm changes that could affect existing entries"},
+                     "remove_from_templates": {"type": "boolean", "description": "apply: also take removed fields out of the document templates that print them"}},
+                     "required": ["project"]}},
     {"name": "opencms_reusable_blocks",
      "description": "Reusable blocks: block types defined once for the project (an image with a caption, a quote…) that the modular "
                     "blocks fields of many content types offer, each place at a version. action list, get (uid: its fields and usedBy, "
@@ -735,6 +758,21 @@ def call_tool(name: str, a: dict):
         if action == "change":
             return g.change_stage(p, a["stage"], a.get("name"), a.get("moved_in_by"), a.get("moved_out_by"), a.get("before"), bool(a.get("last")))
         if action == "remove": return g.remove_stage(p, a["stage"])
+        raise OpenCMSError(400, f"Unknown action {action}")
+    if name == "opencms_block_groups":
+        action, p = a.get("action") or "list", pid()
+        if action == "list": return g.block_groups(p)
+        if action == "create": return g.create_block_group(p, a.get("definition") or {})
+        if action == "detach": return g.detach_block_group(p, a.get("content_type") or "", a.get("blocks_field") or "")
+        if not a.get("uid"):
+            raise OpenCMSError(400, f"Say which block group to {action}: uid")
+        if action == "get": return g.block_group(p, a["uid"])
+        if action == "update": return g.update_block_group(p, a["uid"], a.get("changes") or {})
+        if action == "delete": return g.delete_block_group(p, a["uid"])
+        if action == "use": return g.use_block_group(p, a.get("content_type") or "", a.get("blocks_field") or "", a["uid"])
+        if action == "updates": return g.block_group_updates(p, a["uid"])
+        if action == "apply":
+            return g.apply_block_group(p, a["uid"], a.get("content_types"), a.get("fields"), bool(a.get("acknowledge")), bool(a.get("remove_from_templates")))
         raise OpenCMSError(400, f"Unknown action {action}")
     if name == "opencms_reusable_blocks":
         p, action = pid(), a.get("action") or "list"
