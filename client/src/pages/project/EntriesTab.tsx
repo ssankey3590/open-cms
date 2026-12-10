@@ -23,6 +23,8 @@ import type { Entry, EntryList, ProjectAccess, SchemaSummary, WorkflowPage } fro
 import { api, errorMessage } from '../../utils/api';
 import { useApi } from '../../utils/useApi';
 import { useDebounced } from '../../utils/useDebounced';
+import { AddToReleaseDialog } from '../entries/AddToReleaseDialog';
+import { ReleasesView } from '../entries/ReleasesView';
 import { stageColor } from '../entries/stages';
 import { BulkActionDialog, type BulkChoice } from './BulkActionDialog';
 import { ExportEntriesDialog, type EntryFilters, type ExportSelection } from './ExportEntriesDialog';
@@ -50,23 +52,37 @@ type EntriesTabProps = {
   defaultLocale: string;
 };
 
-// The entries list, the Trash (?view=trash) or scheduled publishing (?view=scheduled), in the
-// URL so a reload or the back button keeps it.
+// The entries list, the Trash (?view=trash), scheduled publishing (?view=scheduled) or
+// releases (?view=releases), in the URL so a reload or the back button keeps it. A release
+// opened there is `release=<id>` in the URL.
 export function EntriesTab(props: EntriesTabProps) {
   const [params, setParams] = useSearchParams();
-  const show = (view: 'trash' | 'scheduled' | null) => setParams(p => {
+  const show = (view: 'trash' | 'scheduled' | 'releases' | null, release: string | null = null) => setParams(p => {
     const next = new URLSearchParams(p);
     if (view) next.set('view', view);
     else next.delete('view');
+    if (view === 'releases' && release) next.set('release', release);
+    else next.delete('release');
     return next;
   });
   const view = params.get('view');
   if (view === 'trash') return <TrashView projectId={props.projectId} onBack={() => show(null)} />;
   if (view === 'scheduled') return <ScheduledView projectId={props.projectId} onBack={() => show(null)} />;
+  if (view === 'releases') {
+    return (
+      <ReleasesView
+        projectId={props.projectId}
+        access={props.access}
+        releaseId={params.get('release')}
+        onOpenRelease={id => show('releases', id)}
+        onBack={() => show(null)}
+      />
+    );
+  }
   return <EntriesList {...props} onOpen={show} />;
 }
 
-function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: EntriesTabProps & { onOpen: (view: 'trash' | 'scheduled') => void }) {
+function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: EntriesTabProps & { onOpen: (view: 'trash' | 'scheduled' | 'releases') => void }) {
   const contentTypes = useApi<SchemaSummary[]>(`/projects/${projectId}/content-types`);
   const [contentType, setContentType] = useState('');
   const [stage, setStage] = useState<WorkflowStage | ''>('');
@@ -81,12 +97,18 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
   const [exporting, setExporting] = useState<ExportSelection | null>(null);
   const [bulkMenu, setBulkMenu] = useState<HTMLElement | null>(null);
   const [bulk, setBulk] = useState<BulkChoice | null>(null);
+  const [addingToRelease, setAddingToRelease] = useState(false);
   const workflow = useApi<WorkflowPage>(`/projects/${projectId}/workflow`);
   const ownStages = workflow.data?.stages ?? [];
-  const bulkChoices = [
-    ...BULK_MENU.filter(m => m.needs.some(p => access.permissions.includes(p))),
-    // Each stage says who may move entries in and out of it; the server checks every entry.
-    ...(ownStages.length && access.role ? [{ choice: 'move' as const, label: 'Move to a stage…' }] : []),
+  const canManageReleases = access.permissions.includes('releases.manage');
+  // What the selection toolbar's Actions menu offers; the server checks every entry.
+  const bulkChoices: { label: string; choose: () => void }[] = [
+    ...BULK_MENU
+      .filter(m => m.needs.some(p => access.permissions.includes(p)))
+      .map(m => ({ label: m.label, choose: () => setBulk(m.choice) })),
+    ...(canManageReleases ? [{ label: 'Add to release…', choose: () => setAddingToRelease(true) }] : []),
+    // Each stage says who may move entries in and out of it.
+    ...(ownStages.length && access.role ? [{ label: 'Move to a stage…', choose: () => setBulk('move' as BulkChoice) }] : []),
   ];
   // Rows per page, kept with the account.
   const { user, savePreferences } = useAuth();
@@ -139,6 +161,7 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
       title="Entries"
       actions={
         <Stack direction="row" spacing={1}>
+          <Button variant="outlined" onClick={() => onOpen('releases')}>Releases</Button>
           <Button variant="outlined" onClick={() => onOpen('scheduled')}>Scheduled</Button>
           <Button variant="outlined" onClick={() => onOpen('trash')}>Trash</Button>
           {canImport && <Button variant="outlined" onClick={() => setImporting(true)}>Import…</Button>}
@@ -208,9 +231,17 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
       )}
       <Menu anchorEl={bulkMenu} open={!!bulkMenu} onClose={() => setBulkMenu(null)}>
         {bulkChoices.map(m => (
-          <MenuItem key={m.choice} onClick={() => { setBulkMenu(null); setBulk(m.choice); }}>{m.label}</MenuItem>
+          <MenuItem key={m.label} onClick={() => { setBulkMenu(null); m.choose(); }}>{m.label}</MenuItem>
         ))}
       </Menu>
+      {addingToRelease && (
+        <AddToReleaseDialog
+          open
+          projectId={projectId}
+          entryIds={[...picked.keys()]}
+          onClose={() => setAddingToRelease(false)}
+        />
+      )}
       {bulk && (
         <BulkActionDialog
           projectId={projectId}

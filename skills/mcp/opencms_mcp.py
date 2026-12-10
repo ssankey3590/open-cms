@@ -449,6 +449,29 @@ TOOLS: list[dict] = [
                      "at": S("when, e.g. 2026-12-24T15:00Z"),
                      "environments": {"type": "array", "items": {"type": "string"}, "description": "environment uids (default [production])"},
                      "scheduled_id": S("cancel: the scheduled action's id")}, "required": ["project"]}},
+    {"name": "opencms_releases",
+     "description": "Content releases: named sets of entries that go out together to one environment, each entry "
+                    "published or unpublished with the rest. With no action, lists the project's releases, newest first "
+                    "(or with entry_id, the ones holding that entry); get (release_id) shows one, with its items (each "
+                    "entry, its action publish / unpublish, and its state: ok, trashed or missing). action create (name, "
+                    "environment, description) makes one; update (release_id, any of name, environment, description); "
+                    "add (release_id, entry_ids: at most 100, release_action publish or unpublish: what happens to each "
+                    "entry; an entry already in it gets the action instead); remove (release_id, entry_id); run "
+                    "(release_id) sends it out now: every entry is checked first (the rights, that it's complete and not "
+                    "in the Trash) and if any can't go, nothing goes — the error's details.problems say why, entry by "
+                    "entry; schedule (release_id, at: ISO 8601, as for opencms_scheduled) sends it out then instead (if "
+                    "it can't go, the release is open again with failure saying why); unschedule (release_id) cancels "
+                    "that; delete (release_id) deletes the release, leaving its entries alone.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "get", "create", "update", "add", "remove", "run", "schedule", "unschedule", "delete"]),
+                     "release_id": S("get / update / add / remove / run / schedule / unschedule / delete: the release's id"),
+                     "name": S("create: its name; update: its new name"),
+                     "environment": S("create: the environment uid (default production); update: the new one"),
+                     "description": S("create / update: what it's for"),
+                     "entry_ids": {"type": "array", "items": {"type": "string"}, "description": "add: the entries' ids"},
+                     "release_action": S("add: publish (default) or unpublish", enum=["publish", "unpublish"]),
+                     "entry_id": S("list: only the releases holding this entry"),
+                     "at": S("schedule: when, e.g. 2026-12-24T15:00Z")}, "required": ["project"]}},
     {"name": "opencms_templates",
      "description": "A project's document templates (optionally of one content type), or save a starter file for a content type "
                     "(starter_path: where to save it, .docx for a Word template or .md for a Markdown one; it has every placeholder).",
@@ -770,6 +793,31 @@ def call_tool(name: str, a: dict):
         if not a.get("entry_id") or not a.get("at"):
             raise OpenCMSError(400, f"Give the entry_id and at to schedule a {action}")
         return g.schedule(p, a["entry_id"], action, a.get("environments") or ["production"], a["at"])
+    if name == "opencms_releases":
+        p, action = pid(), a.get("action") or ("get" if a.get("release_id") and not a.get("entry_ids") and not a.get("entry_id") else "list")
+        if action == "list": return g.releases(p, a.get("entry_id"))
+        if action == "create": return g.create_release(p, a["name"], a.get("environment") or "production", a.get("description"))
+        if not a.get("release_id"):
+            raise OpenCMSError(400, "Give the release_id")
+        if action == "get": return g.release(p, a["release_id"])
+        if action == "update":
+            return g.update_release(p, a["release_id"], a.get("name"), a.get("environment"), a.get("description"))
+        if action == "add":
+            if not a.get("entry_ids"):
+                raise OpenCMSError(400, "Give the entry_ids to add")
+            return g.add_to_release(p, a["release_id"], a["entry_ids"], a.get("release_action") or "publish")
+        if action == "remove":
+            if not a.get("entry_id"):
+                raise OpenCMSError(400, "Give the entry_id to remove")
+            return g.remove_from_release(p, a["release_id"], a["entry_id"])
+        if action == "run": return g.run_release(p, a["release_id"])
+        if action == "schedule":
+            if not a.get("at"):
+                raise OpenCMSError(400, "Give the at to schedule the release for")
+            return g.schedule_release(p, a["release_id"], a["at"])
+        if action == "unschedule": return g.unschedule_release(p, a["release_id"])
+        if action == "delete": return g.delete_release(p, a["release_id"])
+        raise OpenCMSError(400, f"Unknown action {action}")
     if name == "opencms_templates":
         if a.get("starter_path"):
             if not a.get("content_type"):

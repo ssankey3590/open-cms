@@ -8,6 +8,7 @@ export const NOTIFICATION_TYPES = [
   'approved',           // your entry was approved
   'returned_to_draft',  // your entry was returned to draft
   'schedule_failed',    // a scheduled action you set up failed
+  'release_failed',     // a release you scheduled couldn't go out
   'added_to_project',
   'added_to_team',
   'mentioned',          // someone mentioned you in a comment on an entry
@@ -20,6 +21,7 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   approved: true,
   returned_to_draft: true,
   schedule_failed: true,
+  release_failed: true,
   added_to_project: true,
   added_to_team: true,
   mentioned: true,
@@ -31,6 +33,7 @@ export const NOTIFICATION_LABELS: Record<NotificationType, string> = {
   approved: 'My entry is approved',
   returned_to_draft: 'My entry is returned to draft',
   schedule_failed: 'Scheduled publishing I set up fails',
+  release_failed: 'A release I scheduled can’t go out',
   added_to_project: 'I’m added to a project',
   added_to_team: 'I’m added to a team',
   mentioned: 'Someone mentions me in a comment',
@@ -49,7 +52,7 @@ export interface NotificationTextInput {
   title: string;            // the (first) entry's title, or the project's or team's name
   actor: string | null;     // who did it; null when nobody did (or they're gone)
   action?: 'publish' | 'unpublish' | undefined;   // schedule_failed
-  detail?: string | undefined;                    // schedule_failed: why
+  detail?: string | undefined;                    // schedule_failed, release_failed: why
   stage?: string | undefined;                     // review_requested: a project's own stage it was sent to
 }
 
@@ -66,6 +69,8 @@ export function notificationText(n: NotificationTextInput): string {
       return one ? `${who} returned “${n.title}” to draft` : `${who} returned ${n.count} of your entries to draft`;
     case 'schedule_failed':
       return `Scheduled ${n.action === 'unpublish' ? 'unpublishing' : 'publishing'} of “${n.title}” failed${n.detail ? `: ${n.detail}` : ''}`;
+    case 'release_failed':
+      return `The release “${n.title}” didn’t go out${n.detail ? `: ${n.detail}` : ''}`;
     case 'added_to_project':
       return `${who} added you to the project “${n.title}”`;
     case 'added_to_team':

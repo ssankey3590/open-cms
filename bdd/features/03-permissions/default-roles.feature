@@ -43,6 +43,7 @@ Feature: Default roles
       | Manage environments         |            |             |        |        |           | x     | x     |
       | Manage API tokens           |            |             |        |        |           | x     | x     |
       | Manage webhooks             |            |             |        |        |           | x     | x     |
+      | Manage releases             |            |             |        |        | x         | x     | x     |
       | Edit project settings       |            |             |        |        |           | x     | x     |
       | Manage members              |            |             |        |        |           | x     | x     |
       | View audit log              |            |             |        |        |           | x     | x     |

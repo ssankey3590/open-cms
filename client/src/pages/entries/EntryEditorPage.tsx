@@ -48,7 +48,7 @@ import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import { Card, Dialog, ErrorText, Loading, Muted, Tabs } from '../../components/ui';
 import { useAuth } from '../../contexts/AuthContext';
-import type { DocumentExport, Entry, EntryActions, EntryVersion, EntryVersionDetail, InvalidEntryDetails, Project, ScheduledAction, ScheduledList, TeamSection, WorkflowPage } from '../../types/api';
+import type { DocumentExport, Entry, EntryActions, EntryVersion, EntryVersionDetail, InvalidEntryDetails, Project, ProjectAccess, ScheduledAction, ScheduledList, TeamSection, WorkflowPage } from '../../types/api';
 import { ApiError, api, errorCode, errorMessage } from '../../utils/api';
 import { Autosaver, type SaveStatus } from '../../utils/autosaver';
 import { useApi } from '../../utils/useApi';
@@ -66,6 +66,7 @@ import { ExportList, ExportMenu, ExportNotice } from './EntryExports';
 import { useEntryExports } from './useEntryExports';
 import { NewSectionDialog, type NewSection } from './NewSectionDialog';
 import { FixedContentTypeDialog, type FixedContentTypeRequest } from './FixedContentTypeDialog';
+import { AddToReleaseDialog } from './AddToReleaseDialog';
 import { PublishDialog } from './PublishDialog';
 import { EntryComments } from './EntryComments';
 import { EditWarning, PresenceList } from './EntryPresence';
@@ -114,6 +115,8 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
   const base = `/projects/${projectId}/entries/${saved.id}`;
   const schema = saved.contentType.schema;
   const scheduled = useApi<ScheduledList>(`/projects/${projectId}/scheduled?entry=${saved.id}`);
+  // Whether "Add to release…" shows: the caller's project permissions.
+  const access = useApi<ProjectAccess>(`/projects/${projectId}/me`);
   const upcoming = scheduled.data?.upcoming ?? [];
   // A flexible document's pages (a blocks field using the team's sections) are navigated
   // one by one after the steps, so that field leaves its step (and a step it empties).
@@ -153,6 +156,7 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
   const closeNarrowNav = () => setNavOpenNarrow(false);
   const [showDocument, setShowDocument] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [addingToRelease, setAddingToRelease] = useState(false);
   // Documents: the template shown (document view, Preview) and the Preview's language,
   // which the Export menu makes its files from; the export just made, followed until it's
   // ready; and the latest exports, for the history.
@@ -534,6 +538,9 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
               {(meta.actions.canPublish || meta.actions.canUnpublish) && (
                 <Button variant="outlined" disabled={status === 'conflict'} onClick={() => setPublishing(true)}>Publish</Button>
               )}
+              {!!access.data?.permissions.includes('releases.manage') && (
+                <Button variant="outlined" onClick={() => setAddingToRelease(true)}>Add to release…</Button>
+              )}
               {meta.actions.canExport && (
                 <ExportMenu
                   templateName={templateChoice.templates.loading ? null : exportTemplateId ? exportTemplate?.name ?? 'Template' : 'Default (all fields)'}
@@ -713,6 +720,15 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
             onCancelScheduled={cancelScheduled}
             onClose={() => setPublishing(false)}
           />
+
+          {addingToRelease && (
+            <AddToReleaseDialog
+              open
+              projectId={projectId}
+              entryIds={[saved.id]}
+              onClose={() => setAddingToRelease(false)}
+            />
+          )}
 
           {library && (
             <Dialog

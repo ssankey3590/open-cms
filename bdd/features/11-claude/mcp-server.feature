@@ -64,6 +64,7 @@ Feature: Claude Desktop's connector
       | opencms_bulk            |
       | opencms_publish_entry   |
       | opencms_scheduled       |
+      | opencms_releases        |
       | opencms_templates       |
       | opencms_upload_markdown_template |
       | opencms_blueprints      |
@@ -416,6 +417,154 @@ Feature: Claude Desktop's connector
     When 3 hours go by
     And the job worker runs
     Then the entry "Harbor opens" is live in "production"
+
+  Scenario: Putting a release together and sending it out with a tool
+    Given "Olive Owner" has created a "Press release" entry titled "Harbor opens"
+    And "Olive Owner" has created a "Press release" entry titled "Ferry timetable"
+    And the entry "Ferry timetable" has been published to "production"
+    And "Olive Owner" has created a "Press release" entry titled "Old news"
+    And the time 2 hours from now is remembered as "night"
+    When Claude Desktop calls the tool "opencms_releases" with:
+      """
+      { "project": "Harbor Site", "action": "create", "name": "Spring launch", "environment": "production", "description": "Everything about the opening" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "name": "Spring launch", "description": "Everything about the opening", "environment": "production", "status": "open", "summary": "No entries yet" }
+      """
+    And the tool's result "id" is remembered as "release"
+    When Claude Desktop calls the tool "opencms_releases" with:
+      """
+      { "project": "Harbor Site", "action": "update", "release_id": "{var:release}", "description": "The harbor's opening day" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "name": "Spring launch", "description": "The harbor's opening day" }
+      """
+    When Claude Desktop calls the tool "opencms_releases" with:
+      """
+      { "project": "Harbor Site", "action": "add", "release_id": "{var:release}", "entry_ids": ["{entry:Harbor opens}"] }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "summary": "1 to publish", "items": [{ "entry": { "title": "Harbor opens" }, "action": "publish", "state": "ok" }] }
+      """
+    When Claude Desktop calls the tool "opencms_releases" with:
+      """
+      { "project": "Harbor Site", "action": "add", "release_id": "{var:release}", "entry_ids": ["{entry:Ferry timetable}"], "release_action": "unpublish" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "summary": "1 to publish, 1 to unpublish" }
+      """
+    When Claude Desktop calls the tool "opencms_releases" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Ferry timetable}" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "releases": [{ "name": "Spring launch", "status": "open", "summary": "1 to publish, 1 to unpublish" }] }
+      """
+    When Claude Desktop calls the tool "opencms_releases" with:
+      """
+      { "project": "Harbor Site", "action": "add", "release_id": "{var:release}", "entry_ids": ["{entry:Old news}"] }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_trash" with:
+      """
+      { "project": "Harbor Site", "action": "delete_forever", "entry_id": "{entry:Old news}" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_releases" with:
+      """
+      { "project": "Harbor Site", "action": "run", "release_id": "{var:release}" }
+      """
+    Then the tool call fails with:
+      """
+      { "status": 409, "details": { "code": "release_problems", "problems": [{ "title": "Old news" }] } }
+      """
+    When Claude Desktop calls the tool "opencms_releases" with:
+      """
+      { "project": "Harbor Site", "action": "get", "release_id": "{var:release}" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "items": [{ "entry": { "title": "Harbor opens" }, "action": "publish" }, { "entry": { "title": "Ferry timetable" }, "action": "unpublish" },
+                  { "entry": { "title": "Old news" }, "action": "publish", "state": "missing" }] }
+      """
+    When Claude Desktop calls the tool "opencms_releases" with:
+      """
+      { "project": "Harbor Site", "action": "remove", "release_id": "{var:release}", "entry_id": "{entry:Old news}" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_releases" with:
+      """
+      { "project": "Harbor Site", "action": "run", "release_id": "{var:release}" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "status": "released", "releasedBy": { "name": "Olive Owner" } }
+      """
+    And the entry "Harbor opens" is live in "production"
+    And the entry "Ferry timetable" isn't live anywhere
+    When Claude Desktop calls the tool "opencms_releases" with:
+      """
+      { "project": "Harbor Site", "action": "create", "name": "Night landing", "environment": "production" }
+      """
+    Then the tool call succeeds
+    And the tool's result "id" is remembered as "night release"
+    When Claude Desktop calls the tool "opencms_releases" with:
+      """
+      { "project": "Harbor Site", "action": "add", "release_id": "{var:night release}", "entry_ids": ["{entry:Ferry timetable}"] }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_releases" with:
+      """
+      { "project": "Harbor Site", "action": "schedule", "release_id": "{var:night release}", "at": "{var:night}" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "status": "scheduled", "scheduledBy": { "name": "Olive Owner" } }
+      """
+    When Claude Desktop calls the tool "opencms_releases" with:
+      """
+      { "project": "Harbor Site", "action": "unschedule", "release_id": "{var:night release}" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "status": "open" }
+      """
+    When Claude Desktop calls the tool "opencms_releases" with:
+      """
+      { "project": "Harbor Site", "action": "schedule", "release_id": "{var:night release}", "at": "{var:night}" }
+      """
+    Then the tool call succeeds
+    When 2 hours go by
+    And the job worker runs
+    Then the entry "Ferry timetable" is live in "production"
+    When Claude Desktop calls the tool "opencms_releases" with:
+      """
+      { "project": "Harbor Site", "action": "delete", "release_id": "{var:release}" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_releases" with:
+      """
+      { "project": "Harbor Site" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "releases": [{ "name": "Night landing", "status": "released" }] }
+      """
 
   Scenario: Translating an entry with a tool
     Given the project has a content type "Notice" with fields:

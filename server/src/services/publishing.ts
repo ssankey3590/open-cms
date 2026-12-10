@@ -2,7 +2,7 @@
 // environment's published_entries, which is all the Delivery API ever reads.
 // Publishing is separate from the workflow: it doesn't require approval, but the entry
 // must be complete (pass full validation).
-import { ObjectId } from 'mongodb';
+import { ObjectId, type ClientSession } from 'mongodb';
 import { withTransaction } from '../db/mongo';
 import { forProject, type ProjectRepos } from '../db/projectScope';
 import type { EntryDoc, PublishedEntryDoc } from '../db/schema';
@@ -36,7 +36,6 @@ export async function checkEnvironments(repos: ProjectRepos, uids: string[]): Pr
 // `scheduled`: done by a scheduled action (services/scheduling.ts); `bulk`: one of a bulk
 // action (services/bulk.ts). The audit record says which.
 type PublishOptions = { scheduled?: boolean; bulk?: boolean };
-const how = (opts: PublishOptions) => ({ ...(opts.scheduled && { scheduled: true }), ...(opts.bulk && { bulk: true }) });
 
 // POST /entries/:id/publish, and each entry of a bulk publish: the caller's rights, then the
 // version they saw (bulk actions take the current one). `environments` already checked.
@@ -57,53 +56,92 @@ export async function unpublishAs(entry: EntryDoc, access: ProjectAccess, userId
   return removed;
 }
 
-export async function publishEntry(projectId: ObjectId, entry: EntryDoc, environments: string[], actorId: ObjectId, opts: PublishOptions = {}) {
+// `release`: done by a content release (services/releases.ts), named in the audit record.
+type WriteOptions = PublishOptions & { release?: string };
+const how = (opts: WriteOptions) => ({
+  ...(opts.scheduled && { scheduled: true }), ...(opts.bulk && { bulk: true }), ...(opts.release && { release: opts.release }),
+});
+
+export type PreparedPublish = { entry: EntryDoc; environments: string[]; copies: Omit<PublishedEntryDoc, '_id'>[] };
+
+// Full validation (the parsed values also leave out fields removed from the schema) and the
+// published copies to write. Throws the reason it can't be published.
+export async function preparePublish(projectId: ObjectId, entry: EntryDoc, environments: string[], actorId: ObjectId): Promise<PreparedPublish> {
   const repos = forProject(projectId);
   const ctx = await loadContentTypeContext(repos, entry.contentTypeUid);
   if (!ctx) throw badRequest('The entry’s content type no longer exists');
-  // Full validation; the parsed values also leave out fields removed from the schema.
   const fields = validateFields(ctx, entry.fields, false);
   await checkReferences(repos, ctx, fields, { full: true });
-
   const now = new Date();
-  const copies: Omit<PublishedEntryDoc, '_id'>[] = environments.map(environment => ({
+  const copies = environments.map(environment => ({
     projectId, environment, entryId: entry._id, contentTypeUid: entry.contentTypeUid,
     contentTypeVersion: ctx.doc.version, entryVersion: entry.version, title: entry.title, fields,
     translations: entry.translations ?? {}, assetIds: entry.assetIds ?? [],
     publishedBy: actorId, publishedAt: now,
   }));
-  await withTransaction(async session => {
-    for (const copy of copies) {
-      await repos.published.updateOne(
-        { environment: copy.environment, entryId: entry._id },
-        { $set: copy, $setOnInsert: { _id: new ObjectId() } },
-        { upsert: true, session },
-      );
-    }
-    await recordAudit({
-      projectId, actorId, action: 'entry.published', target: target('entry', entry._id),
-      details: { title: entry.title, contentType: entry.contentTypeUid, version: entry.version, environments, ...how(opts) },
-    }, session);
-  });
-  for (const copy of copies) await emitEvent(projectId, 'entry.published', { entry: deliveryEntry(copy) }, copy.environment);
+  return { entry, environments, copies };
+}
+
+// Inside a transaction: the copies and the audit record.
+export async function writePublish(p: PreparedPublish, actorId: ObjectId, opts: WriteOptions, session: ClientSession) {
+  const { entry } = p;
+  const repos = forProject(entry.projectId);
+  for (const copy of p.copies) {
+    await repos.published.updateOne(
+      { environment: copy.environment, entryId: entry._id },
+      { $set: copy, $setOnInsert: { _id: new ObjectId() } },
+      { upsert: true, session },
+    );
+  }
+  await recordAudit({
+    projectId: entry.projectId, actorId, action: 'entry.published', target: target('entry', entry._id),
+    details: { title: entry.title, contentType: entry.contentTypeUid, version: entry.version, environments: p.environments, ...how(opts) },
+  }, session);
+}
+
+// After the commit: the webhooks.
+export async function announcePublish(p: PreparedPublish) {
+  for (const copy of p.copies) await emitEvent(p.entry.projectId, 'entry.published', { entry: deliveryEntry(copy) }, copy.environment);
+}
+
+export async function publishEntry(projectId: ObjectId, entry: EntryDoc, environments: string[], actorId: ObjectId, opts: PublishOptions = {}) {
+  const prepared = await preparePublish(projectId, entry, environments, actorId);
+  await withTransaction(session => writePublish(prepared, actorId, opts, session));
+  await announcePublish(prepared);
+}
+
+export type PreparedUnpublish = { entry: EntryDoc; live: string[] };
+
+// Where it's live of those environments (nothing to do when none).
+export async function prepareUnpublish(projectId: ObjectId, entry: EntryDoc, environments: string[]): Promise<PreparedUnpublish> {
+  const live = await forProject(projectId).published.find({ entryId: entry._id, environment: { $in: environments } }, { projection: { environment: 1 } }).toArray();
+  return { entry, live: live.map(p => p.environment) };
+}
+
+export async function writeUnpublish(p: PreparedUnpublish, actorId: ObjectId, opts: WriteOptions, session: ClientSession) {
+  if (!p.live.length) return;
+  const { entry } = p;
+  await forProject(entry.projectId).published.deleteMany({ entryId: entry._id, environment: { $in: p.live } }, { session });
+  await recordAudit({
+    projectId: entry.projectId, actorId, action: 'entry.unpublished', target: target('entry', entry._id),
+    details: { title: entry.title, contentType: entry.contentTypeUid, environments: p.live, ...how(opts) },
+  }, session);
+}
+
+export async function announceUnpublish(p: PreparedUnpublish) {
+  const { entry } = p;
+  for (const environment of p.live) {
+    await emitEvent(entry.projectId, 'entry.unpublished', { entry: { id: entry._id.toHexString(), contentType: entry.contentTypeUid, title: entry.title } }, environment);
+  }
 }
 
 // Returns the environments it was actually removed from.
 export async function unpublishEntry(projectId: ObjectId, entry: EntryDoc, environments: string[], actorId: ObjectId, opts: PublishOptions = {}): Promise<string[]> {
-  const repos = forProject(projectId);
-  const live = await repos.published.find({ entryId: entry._id, environment: { $in: environments } }).toArray();
-  if (live.length === 0) return [];
-  await withTransaction(async session => {
-    await repos.published.deleteMany({ entryId: entry._id, environment: { $in: live.map(p => p.environment) } }, { session });
-    await recordAudit({
-      projectId, actorId, action: 'entry.unpublished', target: target('entry', entry._id),
-      details: { title: entry.title, contentType: entry.contentTypeUid, environments: live.map(p => p.environment), ...how(opts) },
-    }, session);
-  });
-  for (const p of live) {
-    await emitEvent(projectId, 'entry.unpublished', { entry: { id: entry._id.toHexString(), contentType: entry.contentTypeUid, title: entry.title } }, p.environment);
-  }
-  return live.map(p => p.environment);
+  const prepared = await prepareUnpublish(projectId, entry, environments);
+  if (!prepared.live.length) return [];
+  await withTransaction(session => writeUnpublish(prepared, actorId, opts, session));
+  await announceUnpublish(prepared);
+  return prepared.live;
 }
 
 // Where an entry is live, for the entry DTOs.

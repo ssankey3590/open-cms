@@ -1297,6 +1297,58 @@ class OpenCMS:
         """Cancels a scheduled action that hasn't run (yours, or anyone's if you may publish or unpublish any entry)."""
         return self.delete(f"/projects/{pid}/scheduled/{scheduled_id}")
 
+    def releases(self, pid: str, entry: str | None = None) -> dict:
+        """The project's content releases, newest first (or only the ones holding one entry): {releases: [{id, name,
+        description, environment, status (open, scheduled or released), at, summary, items, createdBy, failure}]}."""
+        return self.get(f"/projects/{pid}/releases", **({"entry": entry} if entry else {}))
+
+    def release(self, pid: str, release_id: str) -> dict:
+        """One release: its items ({entry: {id, title, contentType}, action: publish or unpublish, state: ok, trashed
+        or missing}), who added each, and its failure, if a scheduled run couldn't send it out."""
+        return self.get(f"/projects/{pid}/releases/{release_id}")
+
+    def create_release(self, pid: str, name: str, environment: str, description: str | None = None) -> dict:
+        """Makes a release: a named set of entries that go out together to one environment (publishers and up; you
+        also need the right to publish or unpublish every entry you put in it)."""
+        body: dict = {"name": name, "environment": environment}
+        if description is not None:
+            body["description"] = description
+        return self.post(f"/projects/{pid}/releases", body)
+
+    def update_release(self, pid: str, release_id: str, name: str | None = None, environment: str | None = None,
+                       description: str | None = None) -> dict:
+        """Changes a release's name, environment or description (only while it's open or scheduled)."""
+        body = {k: v for k, v in {"name": name, "environment": environment, "description": description}.items() if v is not None}
+        return self.patch(f"/projects/{pid}/releases/{release_id}", body)
+
+    def add_to_release(self, pid: str, release_id: str, entry_ids: list[str], action: str = "publish") -> dict:
+        """Adds entries to a release, to be published (default) or unpublished with it. An entry already in it gets the
+        action instead; at most 100 at a time. Entries in the Trash (or gone) are flagged, not refused."""
+        return self.post(f"/projects/{pid}/releases/{release_id}/items", {"entryIds": entry_ids, "action": action})
+
+    def remove_from_release(self, pid: str, release_id: str, entry_id: str) -> dict:
+        """Takes an entry out of a release."""
+        return self.delete(f"/projects/{pid}/releases/{release_id}/items/{entry_id}")
+
+    def run_release(self, pid: str, release_id: str) -> dict:
+        """Sends a release out now: every entry in it is checked first (the rights, that it's complete and not in the
+        Trash), and if any of them can't go, nothing goes: 409 with details.problems, {id, title, code, message} per
+        entry. Only once: after it has gone, the release is released."""
+        return self.post(f"/projects/{pid}/releases/{release_id}/release")
+
+    def schedule_release(self, pid: str, release_id: str, at: str) -> dict:
+        """Sends a release out at `at` instead: an ISO 8601 time, in the future (utc_time's formats). If it can't go
+        then, nothing goes and the release is open again with `failure` saying why, entry by entry."""
+        return self.post(f"/projects/{pid}/releases/{release_id}/schedule", {"at": utc_time(at)})
+
+    def unschedule_release(self, pid: str, release_id: str) -> dict:
+        """Cancels a release's schedule; it stays open for another time (409 not_scheduled if it wasn't scheduled)."""
+        return self.delete(f"/projects/{pid}/releases/{release_id}/schedule")
+
+    def delete_release(self, pid: str, release_id: str) -> None:
+        """Deletes a release (its entries are untouched; can't be undone)."""
+        return self.delete(f"/projects/{pid}/releases/{release_id}")
+
     def bulk(self, pid: str, action: str, ids: list[str] | None = None, content_type: str | None = None, stage: str | None = None,
              mine: bool = False, environments: list[str] | None = None, at: str | None = None, to: str | None = None) -> dict:
         """Does one thing to many entries at once (at most 100), as the app's selection toolbar does: action publish,
@@ -2394,6 +2446,21 @@ def main(argv: list[str] | None = None) -> int:
     cmd("schedule-unpublish", "take the entry off environments later", pid, (("entry",), {}), at, (("--env",), {"default": "production", "help": "comma-separated environment uids"}))
     cmd("scheduled", "scheduled publishing: upcoming and recent", pid, (("--entry",), {"help": "only this entry's"}))
     cmd("cancel-scheduled", "cancel a scheduled publish or unpublish", pid, (("scheduled",), {"help": "scheduled action id"}))
+    rid = (("release",), {"help": "release id"})
+    cmd("releases", "the project's content releases, newest first", pid, (("--entry",), {"help": "only the ones holding this entry"}))
+    cmd("release", "one release, with the entries in it", pid, rid)
+    cmd("create-release", "a named set of entries that go out together to one environment", pid, (("name",), {}),
+        (("--env",), {"default": "production", "help": "the environment uid"}), (("--description",), {"default": ""}))
+    cmd("update-release", "change a release's name, environment or description", pid, rid,
+        (("--name",), {}), (("--env",), {"help": "the environment uid"}), (("--description",), {}))
+    cmd("add-to-release", "add entries to a release, to be published (default) or unpublished with it", pid, rid,
+        (("entries",), {"nargs": "+", "help": "entry ids"}), (("--unpublish",), {"action": "store_true", "help": "unpublish them with the release instead"}))
+    cmd("remove-from-release", "take an entry out of a release", pid, rid, (("entry",), {}))
+    cmd("run-release", "send a release out now; if an entry can't go, nothing goes and the problems come back", pid, rid)
+    cmd("schedule-release", "send a release out at a time instead", pid, rid,
+        (("--at",), {"required": True, "help": "when: ISO 8601, e.g. 2026-12-24T09:00 (local time) or 2026-12-24T15:00Z"}))
+    cmd("unschedule-release", "cancel a release's schedule; it stays open", pid, rid)
+    cmd("delete-release", "delete a release (its entries are untouched)", pid, rid)
     cmd("bulk", "do one thing to many entries at once (at most 100); skipped ones say why", pid,
         (("action",), {"choices": list(BULK_ACTIONS)}),
         (("--ids",), {"help": "comma-separated entry ids"}), (("--content-type",), {"help": "or pick every entry of this content type..."}),
@@ -2651,6 +2718,19 @@ def main(argv: list[str] | None = None) -> int:
                 result = g.schedule(project(), args.entry, c.removeprefix("schedule-"), args.env.split(","), args.at)
             elif c == "scheduled": result = g.scheduled(project(), args.entry)
             elif c == "cancel-scheduled": result = g.cancel_scheduled(project(), args.scheduled)
+            elif c == "releases": result = g.releases(project(), args.entry)
+            elif c == "release": result = g.release(project(), args.release)
+            elif c == "create-release":
+                result = g.create_release(project(), args.name, args.env, args.description or None)
+            elif c == "update-release":
+                result = g.update_release(project(), args.release, args.name, args.env, args.description)
+            elif c == "add-to-release":
+                result = g.add_to_release(project(), args.release, args.entries, "unpublish" if args.unpublish else "publish")
+            elif c == "remove-from-release": result = g.remove_from_release(project(), args.release, args.entry)
+            elif c == "run-release": result = g.run_release(project(), args.release)
+            elif c == "schedule-release": result = g.schedule_release(project(), args.release, args.at)
+            elif c == "unschedule-release": result = g.unschedule_release(project(), args.release)
+            elif c == "delete-release": result = g.delete_release(project(), args.release)
             elif c == "bulk":
                 result = g.bulk(project(), args.action, args.ids.split(",") if args.ids else None, args.content_type, args.stage,
                                 args.mine, args.env.split(","), args.at, args.to)

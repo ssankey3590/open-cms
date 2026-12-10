@@ -266,6 +266,15 @@ const MIGRATIONS: Migration[] = [
       await c.reusableBlockVersions.createIndex({ projectId: 1, blockUid: 1, version: 1 }, { unique: true });
     },
   },
+  {
+    id: '024-releases',
+    async up(db) {
+      const c = collections(db);
+      // A project's releases, newest first (services/releases.ts), and the ones holding an entry.
+      await c.releases.createIndex({ projectId: 1, createdAt: -1 });
+      await c.releases.createIndex({ projectId: 1, 'items.entryId': 1 });
+    },
+  },
 ];
 
 // Not safe to run from two processes at once; the stack runs a single app container.

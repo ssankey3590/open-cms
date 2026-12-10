@@ -32,6 +32,10 @@ Once set up, ask Claude in your own words. Some examples:
 - New entries are drafts. Claude doesn't submit them for review or publish them unless you ask.
   Claude can also [schedule](../02-entries/05-publishing.md#publishing-later) publishing or
   unpublishing for a time you give, list what's scheduled and cancel it.
+- Claude can put a [release](../02-entries/16-content-releases.md) together: create one for an
+  environment, add entries to publish or unpublish and take them out again, send it out now or
+  schedule it, cancel the schedule, and delete it. A release goes all at once or not at all, and
+  Claude tells you which entries stopped it and why.
 - Before bringing back an earlier [version](../02-entries/03-history.md) of an entry, Claude
   compares it with the entry as it is now and shows you what restoring would change.
 - Claude [finds entries](../02-entries/11-finding-entries.md) by the text in their titles and
