@@ -10,7 +10,7 @@
 // A path is removed when every field it can mean is (or is inside) a removed one.
 import { isFilled } from './document';
 import { BLOCK_KEY, type FieldDef } from './fields';
-import { PATH_PATTERN, PLACEHOLDER, type PageSettings, type TableBlock, type TemplateBlock } from './templates';
+import { PATH_PATTERN, PLACEHOLDER, placeholderPath, type PageSettings, type TableBlock, type TemplateBlock } from './templates';
 
 type Parts = { layout: TemplateBlock[]; page: PageSettings };
 
@@ -113,7 +113,7 @@ export function removeFieldsFromTemplate(tpl: Parts, schema: FieldDef[], removed
     const names: string[] = [];
     const out = text.replace(PLACEHOLDER, (m, p: string) => {
       total++;
-      const g = gone(placesOf(p.trim(), schema, scopes));
+      const g = gone(placesOf(placeholderPath(p), schema, scopes));
       if (!g) return m;
       dropped++;
       names.push(...g);
