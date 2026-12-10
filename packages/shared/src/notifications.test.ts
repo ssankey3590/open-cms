@@ -21,6 +21,8 @@ describe('notificationText', () => {
       .toBe('Scheduled publishing of “Mug” failed: price: Required');
     expect(notificationText({ type: 'schedule_failed', count: 1, title: 'Mug', actor: null, action: 'unpublish', detail: 'Gone' }))
       .toBe('Scheduled unpublishing of “Mug” failed: Gone');
+    expect(notificationText({ type: 'release_failed', count: 1, title: 'Spring launch', actor: null, detail: '2 entries need attention' }))
+      .toBe('The release “Spring launch” didn’t go out: 2 entries need attention');
     expect(notificationText({ type: 'added_to_project', count: 1, title: 'Launch', actor: 'Olive Owner' })).toBe('Olive Owner added you to the project “Launch”');
     expect(notificationText({ type: 'added_to_team', count: 1, title: 'Harbor', actor: null })).toBe('Someone added you to the team “Harbor”');
   });

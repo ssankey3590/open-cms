@@ -90,6 +90,9 @@ export async function notifyWorkflow(
 
 type Reader = { id: ObjectId; orgRole: string };
 
+// Kinds about a project's content: reading them needs entries.read there.
+const aboutContent = (n: NotificationDoc) => ENTRY_NOTIFICATION_TYPES.includes(n.type) || n.type === 'release_failed';
+
 // May the reader still see what the notification is about?
 async function canSee(reader: Reader, n: NotificationDoc): Promise<boolean> {
   const { projects, teams } = collections();
@@ -97,7 +100,7 @@ async function canSee(reader: Reader, n: NotificationDoc): Promise<boolean> {
     const project = await projects.findOne({ _id: n.projectId });
     const access = project && await projectAccessFor(reader, project);
     if (!access) return false;
-    return !ENTRY_NOTIFICATION_TYPES.includes(n.type) || access.permissions.has('entries.read');
+    return !aboutContent(n) || access.permissions.has('entries.read');
   }
   if (n.teamId) return !!(await teams.findOne({ _id: n.teamId }, { projection: { _id: 1 } })) && (await teamRoleFor(reader, n.teamId)) !== null;
   return true;
@@ -110,7 +113,7 @@ export async function visibleNotifications(reader: Reader, filter: Filter<Notifi
   const seen = new Map<string, boolean>();
   const visible: NotificationDoc[] = [];
   for (const n of docs) {
-    const key = `${n.projectId ?? n.teamId ?? ''}:${ENTRY_NOTIFICATION_TYPES.includes(n.type)}`;
+    const key = `${n.projectId ?? n.teamId ?? ''}:${aboutContent(n)}`;
     if (!seen.has(key)) seen.set(key, await canSee(reader, n));
     if (seen.get(key)) visible.push(n);
   }
@@ -137,6 +140,7 @@ export async function notificationDtos(docs: NotificationDoc[]) {
       // A single entry links to it; a bulk action's to the entries list.
       entryId: n.entryIds.length === 1 ? n.entryIds[0]!.toHexString() : null,
       entryIds: n.entryIds.map(id => id.toHexString()),
+      releaseId: n.releaseId?.toHexString() ?? null,
     };
   });
 }

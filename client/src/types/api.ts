@@ -1,6 +1,6 @@
 // Response shapes from the API (see server/src/services/dto.ts and the routes).
 import type {
-  AssetKind, NotificationType,
+  AssetKind, NotificationType, ReleaseAction, ReleaseItemState, ReleaseProblem, ReleaseStatus,
   DocumentTemplateDef, EntryValues, FieldDef, FormLayout, LayoutIssue, MemberRole, OrgRole, OutputFormat, Permission, SchemaChange, SchemaIssue, TemplateKind,
   CustomStage, Locale, ScheduleAction, ScheduledStatus, SearchPart, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
@@ -534,7 +534,43 @@ export interface AppNotification {
   teamId: string | null;
   entryId: string | null;   // one entry; null for a bulk action's
   entryIds: string[];
+  releaseId: string | null;  // the release of a release_failed notification; null for other kinds
 }
+
+// An entry in a release: what happens to it when the release goes out, and how it is now.
+export interface ReleaseItem {
+  entry: { id: string; title: string; contentType: { uid: string; title: string } };
+  action: ReleaseAction;
+  state: ReleaseItemState;
+  addedBy: Person;
+  addedAt: string;
+}
+
+// GET /projects/:id/releases and the release routes (server's release DTO). A release goes
+// out all at once: `failure` keeps why the last attempt stopped.
+export interface Release {
+  id: string;
+  name: string;
+  description: string;
+  environment: string;
+  status: ReleaseStatus;
+  at: string | null;            // scheduled: when it goes out
+  summary: string;              // e.g. "2 to publish, 1 to unpublish"
+  items: ReleaseItem[];
+  createdBy: Person;
+  createdAt: string;
+  updatedAt: string;
+  scheduledBy: Person | null;
+  releasedBy: Person | null;
+  releasedAt: string | null;
+  failure: { at: string; message: string; problems: ReleaseProblem[] } | null;
+  canEdit: boolean;
+  canRun: boolean;
+}
+export interface ReleaseList { releases: Release[] }
+
+// error.details for 409 release_problems (nothing was released: these entries stopped it)
+export interface ReleaseProblemsDetails { code: 'release_problems'; problems: ReleaseProblem[] }
 
 // GET /api/projects/:id/entries/:entryId/comments (server/src/services/comments.ts)
 export interface EntryComment {

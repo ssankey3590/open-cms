@@ -3,7 +3,7 @@ import type {
   AssetDoc, AssetFolderDoc,
   DiagramRenderDoc,
   AuditDoc, ContentTypeDoc, EntryCommentDoc, EntryPresenceDoc, ContentTypeVersionDoc, DeliveryTokenDoc, DocumentTemplateDoc, EntryDoc, EntryVersionDoc, EnvironmentDoc, ExportDoc,
-  GlobalFieldDoc, JobDoc, ReusableBlockDoc, ReusableBlockVersionDoc, LoginFailureDoc, MigrationDoc, NotificationDoc, OrgSettingsDoc, PublishedEntryDoc, PersonalTokenDoc, ScheduledActionDoc, SessionDoc, TeamBlueprintDoc, TeamSectionDoc, WebhookDeliveryDoc, WebhookDoc, ProjectDoc, ProjectMemberDoc, TeamDoc, TeamMemberDoc, UserDoc,
+  GlobalFieldDoc, JobDoc, ReusableBlockDoc, ReusableBlockVersionDoc, LoginFailureDoc, MigrationDoc, NotificationDoc, OrgSettingsDoc, PublishedEntryDoc, PersonalTokenDoc, ScheduledActionDoc, ReleaseDoc, SessionDoc, TeamBlueprintDoc, TeamSectionDoc, WebhookDeliveryDoc, WebhookDoc, ProjectDoc, ProjectMemberDoc, TeamDoc, TeamMemberDoc, UserDoc,
 } from './schema';
 
 let client: MongoClient | null = null;
@@ -51,6 +51,7 @@ export function collections(d: Db = getDb()) {
     environments: d.collection<EnvironmentDoc>('environments'),
     publishedEntries: d.collection<PublishedEntryDoc>('published_entries'),
     scheduledActions: d.collection<ScheduledActionDoc>('scheduled_actions'),
+    releases: d.collection<ReleaseDoc>('releases'),
     deliveryTokens: d.collection<DeliveryTokenDoc>('delivery_tokens'),
     webhooks: d.collection<WebhookDoc>('webhooks'),
     webhookDeliveries: d.collection<WebhookDeliveryDoc>('webhook_deliveries'),

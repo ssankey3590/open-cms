@@ -47,6 +47,7 @@ import reusableBlocksRouter from './reusableBlocks';
 import entriesRouter from './entries';
 import trashRouter from './trash';
 import scheduledRouter from './scheduled';
+import releasesRouter from './releases';
 import exportsRouter from './exports';
 import templatesRouter from './templates';
 import environmentsRouter from './environments';
@@ -518,6 +519,7 @@ project.use('/workflow', workflowStagesRouter);   // the project's own workflow 
 project.use('/entries', entriesRouter);
 project.use('/trash', trashRouter);   // entries in the Trash
 project.use('/scheduled', scheduledRouter);   // scheduled publishing
+project.use('/releases', releasesRouter);     // content releases
 project.use('/spreadsheets', spreadsheetsRouter);   // reading files for table fields
 project.use('/diagrams', diagramsRouter);   // rendering diagram fields
 

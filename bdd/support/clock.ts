@@ -15,10 +15,10 @@ export async function earlier<T>(ms: number, fn: () => Promise<T>): Promise<T> {
 
 // Moving forward in time, for what the database schedules: everything in the Trash was
 // deleted `ms` earlier, every queued job falls due `ms` sooner and every scheduled action
-// is that much nearer, so the Trash's purges and scheduled publishing come due as they
+// and release is that much nearer, so the Trash's purges and scheduled publishing come due as they
 // would. Run the jobs afterwards ("the job worker runs").
 export async function passTime(ms: number): Promise<void> {
-  const { entries, jobs, scheduledActions } = collections();
+  const { entries, jobs, scheduledActions, releases } = collections();
   for (const e of await entries.find({ deletedAt: { $exists: true } }).toArray()) {
     await entries.updateOne({ _id: e._id }, { $set: { deletedAt: new Date(e.deletedAt!.getTime() - ms) } });
   }
@@ -27,6 +27,9 @@ export async function passTime(ms: number): Promise<void> {
   }
   for (const s of await scheduledActions.find({ status: 'scheduled' }).toArray()) {
     await scheduledActions.updateOne({ _id: s._id }, { $set: { at: new Date(s.at.getTime() - ms) } });
+  }
+  for (const r of await releases.find({ status: 'scheduled' }).toArray()) {
+    await releases.updateOne({ _id: r._id }, { $set: { at: new Date(r.at!.getTime() - ms) } });
   }
   await ageRecords(ms);
 }
