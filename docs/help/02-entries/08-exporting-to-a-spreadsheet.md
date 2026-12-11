@@ -48,7 +48,8 @@ Files and images, tables and diagrams don't fit in a cell, so they aren't offere
 
 A field with several values puts each value on its own line in the cell. In a list of groups or
 blocks, each item gets its own line, so line 2 of "Contacts › Name" and line 2 of
-"Contacts › Email" belong to the same contact.
+"Contacts › Email" belong to the same contact. Lists with [Auto IDs](../05-content-model/07-auto-ids.md)
+also offer columns for each item's ID, Parent ID and Child IDs.
 
 Under **Entry details** you can also add each entry's **Entry ID**, **Stage**, the environments it's
 **Live in**, and when it was **Last changed** (in UTC). These are unticked at first.

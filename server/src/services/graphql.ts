@@ -296,8 +296,10 @@ export function buildSchema(model: Model): { schema: GraphQLSchema; where: Map<s
     };
 
     switch (f.type) {
-      case 'text': case 'multiline': case 'date': case 'select':
+      case 'text': case 'multiline': case 'date': case 'select': case 'auto_id': case 'parent_id':
         return scalar(GraphQLString);
+      case 'child_ids':
+        return { type: listOf(GraphQLString), description, resolve: n => asList(value(n)).filter(x => typeof x === 'string') };
       case 'number':
         return scalar(GraphQLFloat);
       case 'boolean':
@@ -415,7 +417,7 @@ export function buildSchema(model: Model): { schema: GraphQLSchema; where: Map<s
       const f = defs[0]!;
       let t: GraphQLInputType | null = null;
       switch (f.type) {
-        case 'text': case 'multiline': case 'date': case 'select': t = FILTERS.string; break;
+        case 'text': case 'multiline': case 'date': case 'select': case 'auto_id': case 'parent_id': case 'child_ids': t = FILTERS.string; break;
         case 'number': t = FILTERS.number; break;
         case 'boolean': t = FILTERS.boolean; break;
         case 'reference': t = FILTERS.id; break;

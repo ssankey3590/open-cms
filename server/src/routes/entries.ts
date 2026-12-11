@@ -1,7 +1,7 @@
 import express, { Router, type Request, type Response } from 'express';
 import { ObjectId, type Filter } from 'mongodb';
 import { z } from 'zod';
-import { BULK_ACTIONS, BULK_LIMIT, ENTRY_ID_PATTERN, ENTRY_LIST_MAX, ENTRY_SPREADSHEET_LIMITS, SCHEDULE_ACTIONS, SPREADSHEET_TYPES, UID_PATTERN, bulkActionProblem, fixedShapeOf, keepTranslated, libraryField, resolveSchema, isWorkflowStage, stageLabel, searchExcerpt, spreadsheetColumns, stageAfterEdit, toUid, translatableFields, withBlockGroups, withoutForeignGroups, type WorkflowStage } from '@opencms/shared';
+import { BULK_ACTIONS, BULK_LIMIT, ENTRY_ID_PATTERN, RECOUNT_ORDERS, ENTRY_LIST_MAX, ENTRY_SPREADSHEET_LIMITS, SCHEDULE_ACTIONS, SPREADSHEET_TYPES, UID_PATTERN, bulkActionProblem, fixedShapeOf, keepTranslated, libraryField, resolveSchema, isWorkflowStage, stageLabel, searchExcerpt, spreadsheetColumns, stageAfterEdit, toUid, translatableFields, withBlockGroups, withoutForeignGroups, type WorkflowStage } from '@opencms/shared';
 import { withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import type { ContentTypeDoc, EntryDoc } from '../db/schema';
@@ -24,6 +24,7 @@ import { uniqueKeysOf } from '../services/uniqueValues';
 import { searchFilter, searchOf, setSearch } from '../services/search';
 import { compareVersions } from '../services/versionCompare';
 import { createEntryAs, entryAudit, saveEntryAs, type Actor } from '../services/entrySaves';
+import { recountIdsAs } from '../services/autoIds';
 import { planDto, planImport, runImport, spreadsheetTable } from '../services/entryImport';
 import { SPREADSHEET_LIMITS } from '../services/spreadsheets';
 import { moveEntry } from '../services/workflow';
@@ -280,6 +281,23 @@ router.put('/:entryId', canRead, async (req: Request<{ entryId: string }>, res: 
   const ctx = await contextFor(req, current.contentTypeUid);
   const restored = body.restoredFrom === undefined ? null : await repos.entryVersions.findOne({ entryId: current._id, version: body.restoredFrom });
   const next = await saveEntryAs(repos, ctx, current, actor(req), body.fields, { version: body.version, restoredFrom: body.restoredFrom, restored });
+  res.json(await entryDto(next, ctx, req.access!, req.user!.id));
+});
+
+const recountBody = z.object({
+  field: z.string().min(1).max(200),           // the list's path, e.g. "tasks"
+  mode: z.enum(RECOUNT_ORDERS),
+  version: z.number().int().nonnegative(),     // the version being edited; stale → 409
+});
+
+// POST /entries/:entryId/recount-ids — numbers a list's Auto IDs again (closing the gaps, or by
+// place in the list), updating its Parent and Child IDs; saved like an edit.
+router.post('/:entryId/recount-ids', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
+  const body = parseBody(recountBody, req.body);
+  const repos = forProject(req.project!._id);
+  const current = await loadEntry(repos, parseId(req.params.entryId));
+  const ctx = await contextFor(req, current.contentTypeUid);
+  const next = await recountIdsAs(repos, ctx, current, actor(req), body);
   res.json(await entryDto(next, ctx, req.access!, req.user!.id));
 });
 

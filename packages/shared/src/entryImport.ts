@@ -53,8 +53,10 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 
 export function importColumns(schema: FieldDef[], header: string[]): ImportColumn[] {
   const known = new Map<string, { key: string; readOnly: boolean }>();
+  // Child IDs are worked out from the Parent IDs on save, so their column is export only.
+  const derived = new Set(columnSpecs(schema).specs.filter(c => c.field.type === 'child_ids').map(c => c.key));
   for (const c of [...columnSpecs(schema).specs, ...ENTRY_DETAIL_COLUMNS]) {
-    const entry = { key: c.key, readOnly: c.key.startsWith('$') && c.key !== '$id' };
+    const entry = { key: c.key, readOnly: (c.key.startsWith('$') && c.key !== '$id') || derived.has(c.key) };
     known.set(norm(c.label), entry);
     known.set(norm(c.key), entry);
   }

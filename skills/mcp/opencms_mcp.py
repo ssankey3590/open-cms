@@ -176,6 +176,31 @@ TOOLS: list[dict] = [
                     "lists, translatable or Markdown text.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "field": S("the field's uid"),
                      "unique": {"type": "boolean", "description": "default true"}}, "required": ["project", "content_type", "field"]}},
+    {"name": "opencms_auto_id_field",
+     "description": "Number the items of a list of groups automatically (a top-level group field with multiple items): each item gets an ID "
+                    "made of the prefix and its number, padded with zeros to digits (\"CAD-007\"), from start on. It adds the list's Auto ID "
+                    "field (with its settings replaced if it has one); parent also adds a Parent ID field (another item's ID, or none) and "
+                    "children a Child IDs field (worked out from the parents, never sent). recount: manual (default) keeps the IDs items "
+                    "have, automatic closes the gaps when an item is removed. Changing the prefix, digits or start of a list whose items have "
+                    "IDs rewrites them: refused (409 breaking_changes) until resent with acknowledge_breaking_changes after the user agrees. "
+                    "The prefix may hold letters, digits, spaces and - _ . / : only, at most 30 characters.",
+     "inputSchema": {"type": "object", "properties": {
+         "project": PROJECT, "content_type": S("content type uid"), "field": S("the list's uid: a top-level group with multiple items"),
+         "prefix": S("before the number, e.g. \"CAD-\" (letters, digits, spaces and - _ . / : only, at most 30)"),
+         "digits": {"type": "integer", "description": "how many digits the number has, padded with zeros (default 1)"},
+         "start": {"type": "integer", "description": "the number the list starts at (default 1)"},
+         "recount": S("manual (keep the IDs items have, default) or automatic (close the gaps when an item is removed)",
+                      enum=["manual", "automatic"]),
+         "parent": {"type": "boolean", "description": "also add a Parent ID field"},
+         "children": {"type": "boolean", "description": "also add a Child IDs field"},
+         "acknowledge_breaking_changes": {"type": "boolean", "description": "confirm a change that rewrites the IDs items already have"}},
+         "required": ["project", "content_type", "field", "prefix"]}},
+    {"name": "opencms_recount_ids",
+     "description": "Number a list's items with Auto IDs again (an edit of the entry, as the list's Recount IDs does): mode gaps closes the "
+                    "gaps between their numbers, keeping their order (CAD-2, CAD-5 → CAD-1, CAD-2); order numbers them by their place in the "
+                    "list. Parent IDs follow their items; Child IDs are worked out again.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"), "field": S("the list's uid"),
+                     "mode": S("gaps (default) or order", enum=["gaps", "order"])}, "required": ["project", "entry_id", "field"]}},
     {"name": "opencms_print_as_table",
      "description": "Show a group field as a table in generated Word and PDF documents, or (table false) as headings and values again; the entry "
                     "form doesn't change. A list of groups prints a row per item and a column per field; a single group, its fields' names and values.",
@@ -1035,6 +1060,12 @@ def call_tool(name: str, a: dict):
         return g.markdown_field(pid(), a["schema"], a["field"], a.get("markdown", True) is not False)
     if name == "opencms_unique_field":
         return g.unique_field(pid(), a["content_type"], a["field"], a.get("unique", True) is not False)
+    if name == "opencms_auto_id_field":
+        return g.auto_id_field(pid(), a["content_type"], a["field"], a["prefix"], a.get("digits", 1), a.get("start", 1),
+                               a.get("recount", "manual"), bool(a.get("parent")), bool(a.get("children")),
+                               bool(a.get("acknowledge_breaking_changes")))
+    if name == "opencms_recount_ids":
+        return g.recount_ids(pid(), a["entry_id"], a["field"], a.get("mode", "gaps"))
     if name == "opencms_print_as_table":
         return g.print_as_table(pid(), a["content_type"], a["field"], a.get("table", True) is not False)
     if name == "opencms_list_entries":

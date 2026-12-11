@@ -40,6 +40,9 @@ Every field has `uid`, `displayName` and `type`; optional on all: `helpText` (�
 | `asset` | `options: { kind?: "image" }` | an asset id (from `upload`), or `{ "assetId": "…", "caption": "…" }` | a caption is printed under the picture; see Captions |
 | `table` | `options: { columns?: ["Item", "Price"], maxRows? (≤ 1000) }` | `{ "header": ["Item", "Price"], "rows": [["Tea", "2.50"]] }` or `null` | can't be `multiple`; see below |
 | `diagram` | none | `{ "xml": "<mxfile>…</mxfile>", "caption"?: "…" }` or `null` | a draw.io diagram; can't be `multiple`; see below |
+| `auto_id` | `options: { prefix, digits?, start?, recount?: "manual" \| "on_remove" }` | `"CAD-007"` or `null` | numbers the items of its list of groups; see Auto IDs |
+| `parent_id` | none | another item's ID, or `null` | goes in a list with an Auto ID; see Auto IDs |
+| `child_ids` | none | `["CAD-2", "CAD-3"]` | worked out by the server; see Auto IDs |
 | `group` | `fields: [ … ]` (≥ 1), `printAs?: "table"` | `{ "subfield": value, … }` | `required` only with `multiple`; `printAs`: see below |
 | `blocks` | `blocks: [{ "uid", "displayName", "type": "group", "fields": [ … ], "titleField"? }]` (1–20), or `library: true` | `[{ "_block": "quote", "text": "…" }, …]` | always a list; no blocks inside blocks; `library`: see Flexible documents |
 | `global_field` | `globalFieldUid: "address"`, `printAs?: "table"` | like a group | the global field must exist |
@@ -178,6 +181,38 @@ draw.io can't draw is refused (400 `invalid_entry` naming the field). `null` mea
 **opencms-diagrams** skill explains the XML. Diagram fields can't be queried in the Delivery API,
 which returns `{ "xml", "caption", "image": { "url", "width", "height" } }`.
 
+## Auto IDs
+
+A list of groups (a `group` field with `multiple: true`) can number its items: one `auto_id` field
+in it, and optionally one `parent_id` and one `child_ids` field, all directly in its `fields`:
+
+```json
+{ "uid": "tasks", "displayName": "Tasks", "type": "group", "multiple": true, "fields": [
+  { "uid": "id", "displayName": "ID", "type": "auto_id",
+    "options": { "prefix": "CAD-", "digits": 3, "start": 1, "recount": "manual" } },
+  { "uid": "parent", "displayName": "Parent ID", "type": "parent_id" },
+  { "uid": "children", "displayName": "Child IDs", "type": "child_ids" },
+  { "uid": "name", "displayName": "Name", "type": "text" } ] }
+```
+
+Each item's ID is the prefix and its number, padded with zeros to `digits` (`"CAD-007"`), counting
+from `start`. `prefix` is required: letters, digits, spaces and `-` `_` `.` `/` `:` only, at most 30
+characters. `digits` is 1–10 (default 1), `start` a whole number from 1 (default 1). `recount` is
+`"manual"` (Keep IDs, the default: a number an item had is never given out again) or `"on_remove"`
+(Recount automatically: the gaps close on every save).
+
+The uid `id` is allowed for an Auto ID (it's reserved for every other field). A list has one of
+each of the three fields, and none of them can be `required`, `multiple`, `unique` or `localized`;
+a list with an Auto ID can't be translatable, inside another list, or in a block, a global field or
+a section (400 `invalid_schema`). Set them up with
+
+`auto-id-field <project> <content type> <list> --prefix "CAD-" [--digits 3] [--start 1]
+[--recount automatic] [--parent] [--children]`
+
+whose `<list>` is a top-level group with multiple items: it puts the Auto ID first in the list
+(replacing its settings if it has one), then Parent ID and Child IDs. Changing the prefix, digits or start of a list whose items have IDs rewrites them: 409
+`breaking_changes` until `--acknowledge`. The values are under "Auto IDs in entries".
+
 ## Flexible documents
 
 A content type becomes a flexible document with one top-level blocks field marked
@@ -241,3 +276,28 @@ blocks. A content type uses one with `{ "uid": "office_address", "displayName": 
   it back. Editing an approved entry returns it to draft.
 - `publish` copies the saved entry (fully valid, not necessarily approved) to environments.
 - Translations: only `localized` fields, per locale code (`translate-entry … fr-fr {...}`).
+
+### Auto IDs in entries
+
+An item of a list with an Auto ID holds its ID under the Auto ID's uid: a string (`"CAD-007"`) or
+`null`. Leave it out (or send `null`) and the server numbers the item on save, after the highest
+number the list has ever given out. `parent` holds another item's ID or `null`; `children` is
+worked out by the server from the parents and is ignored when sent (leave it out).
+
+```json
+{ "title": "Harbor plan", "tasks": [
+  { "id": "CAD-1", "name": "Dredge", "parent": null },
+  { "id": "CAD-2", "name": "Pilings", "parent": "CAD-1" } ] }
+```
+
+An ID the list's prefix and digits don't write (`"CAD-7"` where the list writes `"CAD-007"`), or one
+an earlier item already has, is refused (400 `invalid_entry`, keyed `tasks.0.id`), as is a parent
+that no item has, the item's own ID, or one that makes a loop. Every entry carries `idCounters`,
+the highest number each list has given out (`{ "tasks": 2 }`); the server keeps it, so an ID is
+never given out twice.
+
+Number a list's items again with `recount-ids <project> <entry> <list> [--mode gaps|order]`: `gaps`
+closes the gaps between their numbers, keeping their order (CAD-2, CAD-5 → CAD-1, CAD-2); `order`
+numbers them by their place in the list. Parent IDs follow their items; the history records the save
+as `ids_recounted`. It's an edit of the entry (403 without the right to edit it), so the entry's
+`version` is sent (409 `stale_version`), and 400 when the field isn't a list with an Auto ID.

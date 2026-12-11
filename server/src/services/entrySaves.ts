@@ -3,7 +3,7 @@
 // store exactly the same (rights, draft validation, references, diagrams, files, unique
 // values, search, history and audit).
 import { ObjectId } from 'mongodb';
-import { stageAfterEdit } from '@opencms/shared';
+import { assignEntryIds, stageAfterEdit, type IdCounters } from '@opencms/shared';
 import { withTransaction } from '../db/mongo';
 import type { ProjectRepos } from '../db/projectScope';
 import type { EntryDoc, EntryVersionDoc } from '../db/schema';
@@ -35,7 +35,9 @@ export function entryAudit(actorId: ObjectId, action: string, entry: EntryDoc, d
 export async function createEntryAs(repos: ProjectRepos, projectId: ObjectId, ctx: ContentTypeContext, actor: Actor, values: unknown,
   auditDetails: Record<string, unknown> = {}): Promise<EntryDoc> {
   if (!entryPermissions(actor.access, ctx.doc.uid).has('entries.create')) throw forbidden(`Your role can’t create ${ctx.doc.title} entries`);
-  const fields = validateFields(ctx, values, true);
+  // Items of lists with an Auto ID without one get theirs (shared/autoIds.ts), then everything is checked.
+  const numbered = assignEntryIds(ctx.resolved, values);
+  const fields = validateFields(ctx, numbered.values, true);
   await checkReferences(repos, ctx, fields);
   await attachDiagrams(repos, ctx.resolved, fields);
   const assetIds = await checkAssets(repos, ctx, fields);
@@ -53,6 +55,7 @@ export async function createEntryAs(repos: ProjectRepos, projectId: ObjectId, ct
     assetIds,
     ...(uniqueKeys.length && { uniqueKeys }),
     ...(search.length && { search }),
+    ...(Object.keys(numbered.counters).length && { idCounters: numbered.counters }),
     version: 1,
     workflowStage: 'draft',
     createdBy: actor.userId,
@@ -73,6 +76,8 @@ export interface SaveOptions {
   version: number;                    // the version being edited; stale → 409
   restoredFrom?: number;              // restoring this version…
   restored?: EntryVersionDoc | null;  // …whose snapshot this is (null when it isn't found)
+  idCounters?: IdCounters;            // the Auto ID counters to number from, instead of the entry's (a recount starts over)
+  reason?: 'ids_recounted';           // its own history snapshot, instead of an edit's
 }
 
 // Saves `values` as `current`'s fields, validated as a draft. Editing an approved entry
@@ -83,7 +88,8 @@ export async function saveEntryAs(repos: ProjectRepos, ctx: ContentTypeContext, 
 
   // What the entry holds already may stay: its saved values, and a restored version's.
   const saved = [current.fields, opts.restored?.fields];
-  const parsed = validateFields(ctx, values, true, saved);
+  const numbered = assignEntryIds(ctx.resolved, values, opts.idCounters ?? current.idCounters);
+  const parsed = validateFields(ctx, numbered.values, true, saved);
   await checkReferences(repos, ctx, parsed, { kept: new Set(saved.flatMap(f => [...referenceIds(ctx, f)])) });
   await attachDiagrams(repos, ctx.resolved, parsed);
   await checkAssets(repos, ctx, parsed);
@@ -103,16 +109,22 @@ export async function saveEntryAs(repos: ProjectRepos, ctx: ContentTypeContext, 
   };
   if (uniqueKeys.length) next.uniqueKeys = uniqueKeys;
   else delete next.uniqueKeys;
+  const hasCounters = Object.keys(numbered.counters).length > 0;
+  if (hasCounters) next.idCounters = numbered.counters;
+  else delete next.idCounters;
 
   await savingUniqueKeys(repos, ctx, uniqueKeys, current._id, () => withTransaction(async session => {
     const { title, contentTypeVersion, workflowStage, updatedBy, updatedAt } = next;
     const keys = setUniqueKeys(uniqueKeys);
     const search = setSearch(searchOf(ctx.resolved, { fields, translations: current.translations }));
-    const unset = { ...keys.$unset, ...search.$unset };
+    const unset = { ...keys.$unset, ...search.$unset, ...(!hasCounters && current.idCounters && { idCounters: '' as const }) };
     const result = await repos.entries.updateOne(
       { _id: current._id, version: opts.version },
       {
-        $set: { fields, assetIds, title, contentTypeVersion, workflowStage, updatedBy, updatedAt, ...keys.$set, ...search.$set },
+        $set: {
+          fields, assetIds, title, contentTypeVersion, workflowStage, updatedBy, updatedAt, ...keys.$set, ...search.$set,
+          ...(hasCounters && { idCounters: numbered.counters }),
+        },
         ...(Object.keys(unset).length && { $unset: unset }), $inc: { version: 1 },
       },
       { session },
@@ -123,7 +135,7 @@ export async function saveEntryAs(repos: ProjectRepos, ctx: ContentTypeContext, 
       await recordEntryVersion(repos, next, 'restored', actor.userId, session, { restoredFrom: opts.restoredFrom });
       await recordAudit(entryAudit(actor.userId, 'entry.restored', next, { version: opts.restoredFrom }), session);
     } else {
-      await recordEntryVersion(repos, next, 'updated', actor.userId, session);
+      await recordEntryVersion(repos, next, opts.reason ?? 'updated', actor.userId, session);
     }
     if (workflowStage !== current.workflowStage) {
       await recordAudit(entryAudit(actor.userId, 'entry.workflow_changed', next, { from: current.workflowStage, to: workflowStage, byEdit: true }), session);

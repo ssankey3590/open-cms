@@ -2,7 +2,7 @@
 import type {
   AssetKind, BlockDef, NotificationType, ReleaseAction, ReleaseItemState, ReleaseProblem, ReleaseStatus,
   DocumentTemplateDef, EntryValues, FieldDef, FormLayout, LayoutIssue, MemberRole, OrgRole, OutputFormat, Permission, SchemaChange, SchemaIssue, TemplateKind,
-  CustomStage, Locale, ScheduleAction, ScheduledStatus, SearchPart, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
+  CustomStage, IdCounters, Locale, ScheduleAction, ScheduledStatus, SearchPart, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
 export interface User {
@@ -296,6 +296,9 @@ export interface Entry {
   stageName: string;
   contentTypeVersion: number;
   hiddenFields: string[];
+  // The highest number each list with Auto IDs has given out, by the list's dotted path
+  // (autoIds.ts); `{}` when the content type has none.
+  idCounters: IdCounters;
   referenced: Record<string, { title: string; contentTypeUid: string }>;   // entries its references link to, by id
   assets: Record<string, Asset>;   // assets its fields use, by id
   diagrams: Record<string, DiagramImage>;   // its diagrams' pictures, by render id
@@ -374,7 +377,7 @@ export interface ScheduledList { upcoming: ScheduledAction[]; recent: ScheduledA
 
 export interface EntryVersion {
   version: number;
-  reason: 'created' | 'updated' | 'restored' | 'workflow' | 'moved' | 'restored_from_trash';
+  reason: 'created' | 'updated' | 'restored' | 'workflow' | 'moved' | 'restored_from_trash' | 'ids_recounted' | 'ids_assigned';
   title: string;
   workflowStage: WorkflowStage;
   restoredFrom?: number;

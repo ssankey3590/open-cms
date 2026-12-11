@@ -1,4 +1,4 @@
-import { FIELD_TYPE_INFO, TABLE_LIMITS, TEMPLATE_LIMITS, TEXT_FORMATS, DEFAULT_PATTERN_MESSAGE, tableCells, toUid, type BlockDef, type FieldDef, type SchemaIssue, type TextFormat } from '@opencms/shared';
+import { AUTO_ID_LIMITS, FIELD_TYPE_INFO, ID_FIELD_TYPES, RECOUNT_LABELS, RECOUNT_MODES, TABLE_LIMITS, TEMPLATE_LIMITS, TEXT_FORMATS, DEFAULT_PATTERN_MESSAGE, formatId, tableCells, toUid, type BlockDef, type FieldDef, type SchemaIssue, type RecountMode, type TextFormat } from '@opencms/shared';
 import CloseIcon from '@mui/icons-material/Close';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -72,7 +72,9 @@ export function FieldSettings({ field, siblings, placement, uidLocked, isTitleFi
     set({ displayName, uid: uidFromName(renamed, siblings.map(s => (s === field ? renamed : s))) });
   }
 
-  const requiredAllowed = field.type !== 'boolean' && (field.multiple || (field.type !== 'group' && field.type !== 'global_field'));
+  const isIdField = ID_FIELD_TYPES.includes(field.type);
+  // The ID fields hold one value that the list works out; they are never required.
+  const requiredAllowed = !isIdField && field.type !== 'boolean' && (field.multiple || (field.type !== 'group' && field.type !== 'global_field'));
 
   return (
     <Stack spacing={2}>
@@ -113,7 +115,7 @@ export function FieldSettings({ field, siblings, placement, uidLocked, isTitleFi
           disabled={disabled || (!requiredAllowed && !field.required)}
           onChange={e => set({ required: e.target.checked || undefined })}
         />
-        {field.type !== 'boolean' && field.type !== 'blocks' && field.type !== 'rich_text' && field.type !== 'table' && (
+        {field.type !== 'boolean' && field.type !== 'blocks' && field.type !== 'rich_text' && field.type !== 'table' && !isIdField && (
           <CheckboxField
             label={field.type === 'group' || field.type === 'global_field' ? 'Multiple items' : 'Multiple values'}
             checked={!!field.multiple}
@@ -308,6 +310,12 @@ function TypeOptions({ field, disabled, onChange, issueFor, globalFields, conten
           <ErrorText>{issueFor('options', 'min')}</ErrorText>
         </Stack>
       );
+    case 'auto_id':
+      return <AutoIdOptions field={field} disabled={disabled} onChange={onChange} issueFor={issueFor} />;
+    case 'parent_id':
+      return <Muted>Editors pick the ID of another item of the same list that this item belongs under. The IDs come from the list’s Auto ID field.</Muted>;
+    case 'child_ids':
+      return <Muted>Filled in automatically with the IDs of the items whose parent this item is, in list order. Nobody types it.</Muted>;
     case 'select':
       return <ChoicesEditor field={field} disabled={disabled} onChange={onChange} issueFor={issueFor} />;
     case 'reference': {
@@ -410,6 +418,40 @@ function TableOptions({ field, disabled, onChange, issueFor }: {
       ) : (
         <Muted>Editors add, name and remove columns in each entry, up to {TABLE_LIMITS.maxColumns}. They can also import a spreadsheet or paste cells copied from one.</Muted>
       )}
+    </Stack>
+  );
+}
+
+// An Auto ID field's settings (shared/autoIds.ts): how the list's IDs are written and
+// what happens to the numbering when an item is removed.
+function AutoIdOptions({ field, disabled, onChange, issueFor }: {
+  field: Extract<FieldDef, { type: 'auto_id' }>;
+  disabled: boolean;
+  onChange: (f: FieldDef) => void;
+  issueFor: (...keys: (string | number)[]) => string | undefined;
+}) {
+  const o = field.options ?? {};
+  const prefix = o.prefix ?? '';
+  const digits = o.digits ?? 1;
+  const start = o.start ?? 1;
+  return (
+    <Stack spacing={1.5}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1.5 }}>
+        <TextField label="Prefix" value={prefix} disabled={disabled} onChange={e => onChange(withOption(field, 'prefix', e.target.value))}
+          error={!!issueFor('options', 'prefix')} helperText={issueFor('options', 'prefix') ?? 'Letters, digits, spaces and - _ . / :'}
+          slotProps={{ htmlInput: { maxLength: AUTO_ID_LIMITS.maxPrefixLength, spellCheck: false, style: { fontFamily: 'monospace' } } }} />
+        <TextField label="Digits" type="number" value={str(digits)} disabled={disabled} onChange={e => onChange(withOption(field, 'digits', num(e.target.value)))}
+          error={!!issueFor('options', 'digits')} helperText={issueFor('options', 'digits') ?? 'How many digits each number is padded to'}
+          slotProps={{ htmlInput: { min: 1, max: AUTO_ID_LIMITS.maxDigits } }} />
+      </Box>
+      <TextField label="Start at" type="number" value={str(start)} disabled={disabled} onChange={e => onChange(withOption(field, 'start', num(e.target.value) ?? 0))}
+        helperText="The first item’s number; every entry numbers its items from it"
+        slotProps={{ htmlInput: { min: 0 } }} />
+      <TextField select label="When an item is removed" value={o.recount ?? 'manual'} disabled={disabled}
+        onChange={e => onChange(withOption(field, 'recount', e.target.value as RecountMode))}>
+        {RECOUNT_MODES.map(m => <MenuItem key={m} value={m}>{RECOUNT_LABELS[m]}</MenuItem>)}
+      </TextField>
+      <Muted>Each item of the list is numbered automatically — IDs look like {formatId({ prefix, digits }, start)}.</Muted>
     </Stack>
   );
 }

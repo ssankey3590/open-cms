@@ -2,10 +2,11 @@
 // The server validates every saved schema with validateSchema(); the builder runs
 // the same checks live, so the two never disagree.
 import { z } from 'zod/mini';
+import { RECOUNT_MODES, digitsProblem, prefixProblem, type AutoIdOptions } from './autoIds';
 import { TABLE_LIMITS } from './tables';
 import { TEXT_PATTERN_LIMITS, textPatternProblem } from './textPattern';
 
-export const FIELD_TYPES = ['text', 'multiline', 'rich_text', 'number', 'boolean', 'date', 'select', 'reference', 'asset', 'table', 'diagram', 'group', 'blocks', 'global_field'] as const;
+export const FIELD_TYPES = ['text', 'multiline', 'rich_text', 'number', 'boolean', 'date', 'select', 'reference', 'asset', 'table', 'diagram', 'auto_id', 'parent_id', 'child_ids', 'group', 'blocks', 'global_field'] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
 
 // 'regex' takes the field's own `pattern`, which runs through RE2 (textPattern.ts),
@@ -25,6 +26,9 @@ export const FIELD_TYPE_INFO: Record<FieldType, { label: string; description: st
   asset: { label: 'File / image', description: 'A file from the project’s assets, e.g. a photo or a PDF' },
   table: { label: 'Table', description: 'Rows and columns of text, typed in or imported from a spreadsheet' },
   diagram: { label: 'Diagram (draw.io)', description: 'A flowchart or other diagram, drawn in the draw.io editor or imported from a .drawio file' },
+  auto_id: { label: 'Auto ID', description: 'Numbers each item of a list automatically, e.g. CAD-7' },
+  parent_id: { label: 'Parent ID', description: 'The ID of another item of the same list that this item belongs under' },
+  child_ids: { label: 'Child IDs', description: 'The IDs of the items whose parent this item is, filled in automatically' },
   group: { label: 'Group', description: 'Nested fields, e.g. a contact with name and email' },
   blocks: { label: 'Modular blocks', description: 'A list of sections, each one of several block types (hero, quote, image and text …)' },
   global_field: { label: 'Global field', description: "A reusable group defined in the project's global fields" },
@@ -97,6 +101,25 @@ export interface TableField extends BaseField {
 export interface DiagramField extends BaseField {
   type: 'diagram';
 }
+// Auto IDs (autoIds.ts): only directly in a list of groups, one of each per list, holding one
+// value and never required, unique or translatable (validateSchema refuses those flags,
+// which the types only allow so it can say so). An Auto ID's value is "CAD-7" (null until
+// numbered), a Parent ID's another item's ID or null, Child IDs a list of IDs.
+export interface AutoIdField extends BaseField {
+  type: 'auto_id';
+  unique?: boolean;
+  options?: AutoIdOptions;
+}
+export interface ParentIdField extends BaseField {
+  type: 'parent_id';
+  unique?: boolean;
+}
+export interface ChildIdsField extends BaseField {
+  type: 'child_ids';
+  unique?: boolean;
+}
+export const ID_FIELD_TYPES: readonly FieldType[] = ['auto_id', 'parent_id', 'child_ids'];
+
 // printAs 'table': how generated documents show it (templates.ts, defaultTemplate). A list
 // of groups prints a row per item and a column per field; a single group, its fields'
 // names and values side by side. The entry form is the same either way.
@@ -146,7 +169,8 @@ export interface GlobalFieldRef extends BaseField {
 }
 
 export type FieldDef =
-  | TextField | MultilineField | RichTextField | NumberField | BooleanField | DateField | SelectField | ReferenceField | AssetField | TableField | DiagramField | GroupField | BlocksField | GlobalFieldRef;
+  | TextField | MultilineField | RichTextField | NumberField | BooleanField | DateField | SelectField | ReferenceField | AssetField | TableField | DiagramField
+  | AutoIdField | ParentIdField | ChildIdsField | GroupField | BlocksField | GlobalFieldRef;
 
 // Global fields available to a schema, by uid (only their schema matters here).
 export type GlobalFieldMap = Record<string, { title: string; schema: FieldDef[] }>;
@@ -272,6 +296,18 @@ export const fieldDefSchema: z.ZodMiniType<FieldDef> = z.lazy(() =>
       })),
     }),
     z.strictObject({ ...base, type: z.literal('diagram') }),
+    // Prefix and digits are checked in validateSchema, with readable messages.
+    z.strictObject({
+      ...base, type: z.literal('auto_id'), unique: z.optional(z.boolean()),
+      options: z.optional(z.strictObject({
+        prefix: z.optional(z.string()),
+        digits: z.optional(z.number()),
+        start: z.optional(count(z.maximum(1_000_000_000))),
+        recount: z.optional(z.enum(RECOUNT_MODES)),
+      })),
+    }),
+    z.strictObject({ ...base, type: z.literal('parent_id'), unique: z.optional(z.boolean()) }),
+    z.strictObject({ ...base, type: z.literal('child_ids'), unique: z.optional(z.boolean()) }),
     z.strictObject({ ...base, type: z.literal('group'), fields: z.array(fieldDefSchema), printAs: z.optional(z.literal('table')) }),
     z.strictObject({
       ...base, type: z.literal('blocks'),
@@ -326,16 +362,21 @@ export function validateSchema(input: unknown, opts: ValidateSchemaOptions = {})
   let total = 0;
   let libraryFields = 0;
 
-  // inBlocks: inside a block type, where another blocks field isn't allowed.
-  const walk = (fields: FieldDef[], path: (string | number)[], depth: number, inBlocks = false) => {
+  // inBlocks: inside a block type, where another blocks field isn't allowed. where.list: the
+  // fields are directly in a list of groups; where.outer: inside a list or a block (or a
+  // global field's, section's or reusable block's fields), at any depth; where.translated:
+  // in a translatable group.
+  const walk = (fields: FieldDef[], path: (string | number)[], depth: number, inBlocks = false, where: Where = {}) => {
     const seen = new Set<string>();
     fields.forEach((f, i) => {
       const at = (...rest: (string | number)[]) => [...path, i, ...rest];
       total++;
+      if (ID_FIELD_TYPES.includes(f.type)) idFieldIssues(f, fields.slice(0, i), fields, where, !!(opts.isGlobalField || opts.isSection || opts.isBlock)).forEach(([k, message]) => issues.push({ path: at(...k.split('.')), message }));
 
       if (seen.has(f.uid)) issues.push({ path: at('uid'), message: `Another field here already uses "${f.uid}"` });
       seen.add(f.uid);
-      if (RESERVED_UIDS.includes(f.uid)) issues.push({ path: at('uid'), message: `"${f.uid}" is reserved` });
+      // An Auto ID is an item's ID, so it may be called that (it only goes in a list of groups).
+      if (RESERVED_UIDS.includes(f.uid) && !(f.uid === 'id' && f.type === 'auto_id')) issues.push({ path: at('uid'), message: `"${f.uid}" is reserved` });
 
       if (f.required && f.type === 'boolean') {
         issues.push({ path: at('required'), message: 'A checkbox always has a value, so it cannot be required' });
@@ -409,12 +450,15 @@ export function validateSchema(input: unknown, opts: ValidateSchemaOptions = {})
           break;
         }
         case 'group':
+          if (f.multiple && (f.localized || where.translated) && f.fields.some(c => c.type === 'auto_id')) {
+            issues.push({ path: at(f.localized ? 'localized' : 'type'), message: 'A list with Auto IDs can’t be translatable' });
+          }
           if (depth >= SCHEMA_LIMITS.maxDepth) {
             issues.push({ path: at('fields'), message: `Groups can be nested at most ${SCHEMA_LIMITS.maxDepth} levels deep` });
           } else if (f.fields.length === 0) {
             issues.push({ path: at('fields'), message: 'Add at least one field to the group' });
           } else {
-            walk(f.fields, at('fields'), depth + 1, inBlocks);
+            walk(f.fields, at('fields'), depth + 1, inBlocks, { list: !!f.multiple, outer: where.outer || where.list, translated: where.translated || !!f.localized });
           }
           break;
         case 'blocks': {
@@ -436,7 +480,7 @@ export function validateSchema(input: unknown, opts: ValidateSchemaOptions = {})
             if (blockUids.has(b.uid)) issues.push({ path: at('blocks', bi, 'uid'), message: `Another block type here already uses "${b.uid}"` });
             blockUids.add(b.uid);
             if (b.fields.length === 0) issues.push({ path: at('blocks', bi, 'fields'), message: 'Add at least one field to the block' });
-            else walk(b.fields, at('blocks', bi, 'fields'), depth + 1, true);
+            else walk(b.fields, at('blocks', bi, 'fields'), depth + 1, true, { outer: true });
             const titleIssue = b.titleField === undefined ? null : blockTitleProblem(b.fields, b.titleField);
             if (titleIssue) issues.push({ path: at('blocks', bi, 'titleField'), message: titleIssue });
           });
@@ -477,11 +521,39 @@ export function validateSchema(input: unknown, opts: ValidateSchemaOptions = {})
 
   // A section's or reusable block's fields sit inside a block type (depth 2) wherever it's used.
   const asBlock = !!(opts.isSection || opts.isBlock);
-  walk(parsed.data, [], asBlock ? 2 : 1, asBlock);
+  walk(parsed.data, [], asBlock ? 2 : 1, asBlock, { outer: asBlock || !!opts.isGlobalField });
   if (total > SCHEMA_LIMITS.maxFields) {
     issues.push({ path: [], message: `A schema can have at most ${SCHEMA_LIMITS.maxFields} fields` });
   }
   return { schema: issues.length ? null : parsed.data, issues };
+}
+
+interface Where { list?: boolean; outer?: boolean; translated?: boolean }
+
+// An Auto ID, Parent ID or Child IDs field's issues, as [key under the field, message].
+// `before`: the fields before it in its list, `siblings` all of them. `shared`: the schema is
+// a global field's, a section's or a reusable block's.
+function idFieldIssues(f: FieldDef, before: FieldDef[], siblings: FieldDef[], where: Where, shared: boolean): [string, string][] {
+  const out: [string, string][] = [];
+  const label = FIELD_TYPE_INFO[f.type].label;
+  if (f.type === 'auto_id') {
+    if (!where.list) out.push(['type', 'An Auto ID goes directly in a list of groups']);
+    else if (where.outer || shared) out.push(['type', 'A list with Auto IDs can’t be inside another list, modular blocks, a global field, a section or a reusable block']);
+    else if (before.some(x => x.type === 'auto_id')) out.push(['type', 'A list can have one Auto ID']);
+    const prefix = prefixProblem(f.options?.prefix ?? '');
+    if (prefix) out.push(['options.prefix', prefix]);
+    const digits = f.options?.digits === undefined ? null : digitsProblem(f.options.digits);
+    if (digits) out.push(['options.digits', digits]);
+  } else if (!where.list || !siblings.some(x => x.type === 'auto_id')) {
+    out.push(['type', 'Add an Auto ID to this list first']);
+  } else if (before.some(x => x.type === f.type)) {
+    out.push(['type', f.type === 'parent_id' ? 'A list can have one Parent ID' : 'A list can have one Child IDs field']);
+  }
+  if (f.multiple) out.push(['multiple', `${label} fields hold one value`]);
+  if (f.required) out.push(['required', `${label} fields can’t be required`]);
+  if ('unique' in f && f.unique) out.push(['unique', `${label} fields can’t be unique`]);
+  if (f.localized) out.push(['localized', `${label} fields can’t be translatable`]);
+  return out;
 }
 
 // Titles show as plain text in lists, tabs and file names.

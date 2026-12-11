@@ -20,6 +20,8 @@ Once set up, ask Claude in your own words. Some examples:
 - "Make a Media panel block with an image, a caption and a diagram, and offer it in the Body of
   Article and Guide."
 - "Add a Credit field to the Media panel block, show me what that changes, then update Article."
+- "Give each task in the Projects list a CAD ID with three digits, and add parent and child IDs."
+- "Recount the task IDs in the Harbor plan by their place in the list."
 - "Save the Introduction field's block options as a group for the Report, and use it in every step."
 - "Add a Diagram option to the Content blocks group, show me which fields that changes, then update
   the Findings step."

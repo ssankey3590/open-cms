@@ -18,6 +18,7 @@ import { TABLE_LIMITS, isTableEmpty, matchesColumns, type TableValue } from './t
 import { DEFAULT_PATTERN_MESSAGE, matchesTextPattern } from './textPattern';
 import { cleanDiagramValue, isDiagramValue, type DiagramValue } from './diagrams';
 import { assetIdOf, cleanAssetValue } from './captions';
+import { AUTO_ID_LIMITS, idListOf, idProblems, parentProblems } from './autoIds';
 
 export type EntryValues = Record<string, unknown>;
 
@@ -110,6 +111,10 @@ function scalarSchema(f: FieldDef, opts: EntryValidatorOptions): z.ZodMiniType {
       throw new Error('fieldSchema handles tables');
     case 'diagram':
       throw new Error('fieldSchema handles diagrams');
+    case 'auto_id':
+    case 'parent_id':
+    case 'child_ids':
+      throw new Error('fieldSchema handles IDs');
     case 'global_field':
       // Callers resolve global fields first (see buildEntryValidator).
       throw new Error(`Unresolved global field "${f.uid}"`);
@@ -255,7 +260,36 @@ function assetSchema(f: Extract<FieldDef, { type: 'asset' }>, opts: EntryValidat
   }));
 }
 
+// An Auto ID or a Parent ID: one ID, or nothing yet (null). Whether it's the list's is
+// checked on the list (idListChecks).
+const idSchema = z.unknown().check(z.superRefine((v, ctx) => {
+  if (v === undefined || v === null || v === '') return;
+  if (typeof v !== 'string' || v.length > AUTO_ID_LIMITS.maxIdLength) ctx.addIssue({ code: 'custom', message: 'An ID is one line of text' });
+}));
+
+// Child IDs: a list of IDs (the server works them out again on every save).
+const childIdsSchema = z.unknown().check(z.superRefine((v, ctx) => {
+  if (v === undefined || v === null) return;
+  if (!Array.isArray(v) || v.length > SCHEMA_LIMITS.maxListItems || v.some(id => typeof id !== 'string' || id.length > AUTO_ID_LIMITS.maxIdLength)) {
+    ctx.addIssue({ code: 'custom', message: 'A list of IDs' });
+  }
+}));
+
+// A list with an Auto ID: its items' IDs are the list's and unique, and Parent IDs are other items'.
+function idListChecks(f: FieldDef): z.core.$ZodCheck<unknown[]>[] {
+  const list = idListOf(f);
+  if (!list) return [];
+  return [z.superRefine((items: unknown[], ctx) => {
+    for (const [key, message] of Object.entries({ ...idProblems(list, items), ...parentProblems(list, items) })) {
+      const [i, field] = key.split('.');
+      ctx.addIssue({ code: 'custom', message, path: [Number(i), field!] });
+    }
+  })];
+}
+
 function fieldSchema(f: FieldDef, opts: EntryValidatorOptions): z.ZodMiniType {
+  if (f.type === 'auto_id' || f.type === 'parent_id') return idSchema;
+  if (f.type === 'child_ids') return childIdsSchema;
   if (f.type === 'asset') return assetSchema(f, opts);
   if (f.type === 'blocks') return blocksSchema(f, opts, !!f.required && !opts.partial);
   if (f.type === 'rich_text') return richTextSchema(!!f.required && !opts.partial);
@@ -272,6 +306,7 @@ function fieldSchema(f: FieldDef, opts: EntryValidatorOptions): z.ZodMiniType {
       z.maxLength(SCHEMA_LIMITS.maxListItems, `At most ${SCHEMA_LIMITS.maxListItems} items`),
       ...(required ? [z.minLength(1, f.type === 'group' ? 'Add at least one item' : 'Required')] : []),
       ...(f.type === 'select' ? [z.refine<unknown[]>(vs => new Set(vs).size === vs.length, 'Each choice can be selected once')] : []),
+      ...idListChecks(f),
     );
     // A missing list is the same as an empty one.
     return required ? z.pipe(z.transform((v: unknown) => v ?? []), list) : z.optional(list);
@@ -394,7 +429,8 @@ export function initialValues(schema: FieldDef[], globalFields: GlobalFieldMap =
   const valueFor = (f: FieldDef): unknown => {
     if (f.multiple || f.type === 'blocks') return [];
     switch (f.type) {
-      case 'number': case 'rich_text': case 'table': case 'diagram': return null;
+      case 'number': case 'rich_text': case 'table': case 'diagram': case 'auto_id': case 'parent_id': return null;
+      case 'child_ids': return [];
       case 'boolean': return false;
       case 'group': return Object.fromEntries(f.fields.map(c => [c.uid, valueFor(c)]));
       default: return '';

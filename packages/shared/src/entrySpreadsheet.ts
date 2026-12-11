@@ -25,7 +25,8 @@ export const ENTRY_SPREADSHEET_LIMITS = {
   maxCellLength: 32_767,   // Excel's limit for a cell
 } as const;
 
-export const SPREADSHEET_FIELD_TYPES: readonly FieldType[] = ['text', 'multiline', 'rich_text', 'number', 'boolean', 'date', 'select', 'reference'];
+// Child IDs are export only: the server works them out from the Parent IDs.
+export const SPREADSHEET_FIELD_TYPES: readonly FieldType[] = ['text', 'multiline', 'rich_text', 'number', 'boolean', 'date', 'select', 'reference', 'auto_id', 'parent_id', 'child_ids'];
 
 // One column: `key` is the field's uid path ("contact.email"; a block's fields include the
 // block type: "pages.quote.author"), or one of the entry details ("$id"…).

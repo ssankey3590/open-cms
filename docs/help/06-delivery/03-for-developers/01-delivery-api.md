@@ -14,7 +14,9 @@ curl -H "Authorization: Bearer gdt_…" https://cms.example.com/v1/delivery/cont
 | `GET /v1/delivery/locales` | The project's languages |
 
 - **Filtering**: `where` is JSON, such as `{"price":{"$gte":10}}`. Operators: `$eq $ne $lt $lte $gt
-  $gte $in $nin $exists $contains $startsWith $and $or`.
+  $gte $in $nin $exists $contains $startsWith $and $or`. For a list with Auto IDs, filter its
+  items by ID or parent, for example `where={"tasks.parent":"CAD-1"}` or
+  `where={"tasks.id":{"$in":["CAD-1","CAD-9"]}}`.
 - **Linked entries**: `include=author` replaces the author reference with the author's entry, up to
   three links deep.
 - **Languages**: `locale=fr-fr` returns translated values, falling back for anything not translated.

@@ -513,6 +513,32 @@ race into the same refusal (`services/uniqueValues.ts`).
   `409 duplicate_values` listing them; it can't be acknowledged away.
 - Delivery, GraphQL and the generated types don't change: uniqueness is a rule for saves only.
 
+**Auto IDs.** A top-level `group` with `multiple: true` may contain one `auto_id` field, with
+`options: { prefix, digits, start, on_remove: 'keep' | 'recount' }`, and at most one each of
+`parent_id` and `child_ids`. These fields are not required, multiple, unique or translatable; the
+list cannot be localized or nested in another list, blocks, a global field, team section or reusable
+block. A `parent_id` stores the linked item's current ID (or null), and `child_ids` is derived in
+list order. `idCounters` on each entry is keyed by the list's field path and tracks the next number
+so that, with `on_remove: 'keep'`, a removed ID is never reused. `on_remove: 'recount'` closes gaps
+when an item is removed. Adding Auto ID to a populated list assigns IDs in list order.
+
+Every server save path numbers missing IDs and synchronizes parent and child references; the form
+uses the same implementation in `packages/shared/src/autoIds.ts`, so preview and persisted values
+agree. Shared validation rejects malformed prefixes and options, invalid IDs or parent references,
+self-parenting and cycles with field-path errors. Content type saves that add Auto ID or change its
+prefix, digits or start rewrite the IDs and their references in all entries, history snapshots and
+published copies in the content type save's transaction. Prefix or digit changes need confirmation
+and reformat existing IDs; changing the start renumbers in existing order. Those history snapshots
+use reason `ids_assigned`.
+
+`POST /projects/:id/entries/:entryId/recount-ids { field, mode: 'gaps'|'order', version }` explicitly
+renumbers a list (`gaps` closes gaps in current order; `order` numbers by list position), then
+synchronizes parents and children and adds an `ids_recounted` history snapshot. Delivery returns each
+list item with `id`, `parent` and `children`; REST `where` can filter `id` and `parent`, GraphQL
+exposes them as `String` and `[String]`, and TypeScript type generation includes the same properties.
+Spreadsheet export includes ID columns, including Child IDs; import preserves IDs provided by the
+file, numbers items that have none, and treats Child IDs as export-only.
+
 ---
 
 ## 5. Forms and the builder

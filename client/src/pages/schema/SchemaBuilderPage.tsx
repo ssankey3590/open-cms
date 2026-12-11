@@ -308,9 +308,14 @@ function newField(type: FieldType, taken: string[], globalFields: GlobalField[],
   const label = {
     text: 'Text', multiline: 'Description', rich_text: 'Body', number: 'Number', boolean: 'Checkbox', date: 'Date', select: 'Choice',
     reference: 'Link', asset: 'Image', table: 'Table', diagram: 'Diagram', group: 'Group', blocks: 'Sections', global_field: 'Global field',
+    auto_id: 'ID', parent_id: 'Parent ID', child_ids: 'Child IDs',
   }[type];
   const base = { uid: uniqueUid(toUid(label), taken), displayName: label };
   switch (type) {
+    // The Auto ID fields (shared/autoIds.ts): their usual uids, and an Auto ID's defaults.
+    case 'auto_id': return { ...base, uid: uniqueUid('id', taken), type, options: { prefix: '', digits: 1, start: 1, recount: 'manual' } };
+    case 'parent_id': return { ...base, uid: uniqueUid('parent', taken), type };
+    case 'child_ids': return { ...base, uid: uniqueUid('children', taken), type };
     case 'select': return { ...base, type, options: { choices: [{ value: 'option_1', label: 'Option 1' }] } };
     case 'reference': return { ...base, type, refTo };
     case 'asset': return { ...base, type, options: { kind: 'image' } };
@@ -680,6 +685,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
               titleIndex={titleIndex}
               canEdit={canEdit}
               allowGlobalFields={isContentType || isGroup}
+              allowIdFields={isContentType}
               allowReferences={!isSection}
               reusableBlocks={isContentType || isGroup ? reusableBlocks : undefined}
               fixedTop={isGroup}

@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent } from 'react';
-import { FIELD_TYPES, FIELD_TYPE_INFO, type BlockDef, type FieldDef, type FieldType } from '@opencms/shared';
+import { FIELD_TYPES, FIELD_TYPE_INFO, ID_FIELD_TYPES, type BlockDef, type FieldDef, type FieldType } from '@opencms/shared';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import CloseIcon from '@mui/icons-material/Close';
@@ -16,7 +16,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import type { CopiedField } from '../../utils/fieldClipboard';
-import { pathKey, type FieldPath } from '../../utils/schemaTree';
+import { inOuterList, pathKey, type FieldPath } from '../../utils/schemaTree';
 import { dragRowSx, useDragReorder } from '../../utils/useDragReorder';
 
 interface Props {
@@ -40,6 +40,7 @@ interface Props {
   titleIndex: number;                   // top-level index of the title field, -1 if none
   canEdit: boolean;
   allowGlobalFields: boolean;
+  allowIdFields?: boolean;              // Auto ID fields: only in a content type's lists
   allowReferences?: boolean;            // not in a team section
   // The project's reusable blocks, which a blocks field can offer as block types (content types only).
   reusableBlocks?: { uid: string; title: string }[];
@@ -89,6 +90,18 @@ export function FieldTree(props: Props) {
 function Level(props: Props & { drag: Drag; fields: FieldDef[]; parentPath: FieldPath; parent: FieldDef | null; inBlock?: boolean; isBlockType?: boolean }) {
   const { fields, parentPath, selected, canEdit, parent, drag } = props;
   const blockTypes = parent?.type === 'blocks';
+  // Which Auto ID fields (shared/autoIds.ts) may be added here: only directly into a list
+  // of groups of a content type that isn't inside another list or a block type — an Auto
+  // ID while the list has none, then a Parent ID and a Child IDs field alongside it.
+  const idTypes: FieldType[] =
+    !props.allowIdFields || !parent || parent.type !== 'group' || !parent.multiple || props.inBlock || inOuterList(props.schema, parentPath)
+      ? []
+      : fields.some(f => f.type === 'auto_id')
+        ? [
+          ...(fields.some(f => f.type === 'parent_id') ? [] : ['parent_id' as const]),
+          ...(fields.some(f => f.type === 'child_ids') ? [] : ['child_ids' as const]),
+        ]
+        : ['auto_id' as const];
   return (
     <Box sx={parentPath.length ? { ml: 2.5, pl: 1.5, borderLeft: 1, borderColor: 'divider' } : undefined}>
       <Box component="ul" sx={{ display: 'grid', gap: 0.5, listStyle: 'none', m: 0, p: 0 }}>
@@ -169,7 +182,7 @@ function Level(props: Props & { drag: Drag; fields: FieldDef[]; parentPath: Fiel
                 <AddReusableBlock blocks={props.reusableBlocks} onAdd={uid => props.onAddReusable!(parentPath, uid)} />
               )}
             </>
-            : <AddField onAdd={type => props.onAdd(parentPath, type)} allowGlobalFields={props.allowGlobalFields} allowBlocks={props.allowGlobalFields && !props.inBlock} allowReferences={props.allowReferences ?? true} into={parentPath.length === 0 ? null : props.isBlockType ? 'block' : 'group'} />}
+            : <AddField onAdd={type => props.onAdd(parentPath, type)} allowGlobalFields={props.allowGlobalFields} allowBlocks={props.allowGlobalFields && !props.inBlock} allowReferences={props.allowReferences ?? true} idTypes={idTypes} into={parentPath.length === 0 ? null : props.isBlockType ? 'block' : 'group'} />}
           {/* Only a group (or another block type) can become a block type. */}
           {props.clip && (!blockTypes || props.clip.field.type === 'group') && (
             <PasteButton clip={props.clip} into={parent} onPaste={() => props.onPaste(parentPath)} />
@@ -206,15 +219,20 @@ function AddReusableBlock({ blocks, onAdd }: { blocks: { uid: string; title: str
 }
 
 // allowBlocks: not inside a block type, and not in a global field.
+// idTypes: the Auto ID fields that may be added to this list (none elsewhere).
 // into: what the field is added to (null for the top level).
-function AddField({ onAdd, allowGlobalFields, allowBlocks, allowReferences, into }: { onAdd: (t: FieldType) => void; allowGlobalFields: boolean; allowBlocks: boolean; allowReferences: boolean; into: 'group' | 'block' | null }) {
+function AddField({ onAdd, allowGlobalFields, allowBlocks, allowReferences, idTypes, into }: { onAdd: (t: FieldType) => void; allowGlobalFields: boolean; allowBlocks: boolean; allowReferences: boolean; idTypes?: readonly FieldType[]; into: 'group' | 'block' | null }) {
   const [type, setType] = useState<FieldType>('text');
-  const types = FIELD_TYPES.filter(t => (t !== 'global_field' || allowGlobalFields) && (t !== 'blocks' || allowBlocks) && (t !== 'reference' || allowReferences));
+  const types = FIELD_TYPES.filter(t =>
+    (t !== 'global_field' || allowGlobalFields) && (t !== 'blocks' || allowBlocks) && (t !== 'reference' || allowReferences)
+    && (!ID_FIELD_TYPES.includes(t) || idTypes?.includes(t)));
+  // A type that stops being offered (the list's one Auto ID was added) falls back to Text.
+  const shown = types.includes(type) ? type : 'text';
   return (
     <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
       <TextField
         select
-        value={type}
+        value={shown}
         onChange={e => setType(e.target.value as FieldType)}
         slotProps={{ htmlInput: { 'aria-label': into ? `Field type to add to ${into}` : 'Field type to add' } }}
         sx={{ minWidth: 180 }}

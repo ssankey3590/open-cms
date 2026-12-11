@@ -110,6 +110,9 @@ python3 scripts/opencms.py set-caption "Demo Project" <entry id> hero "The new p
 python3 scripts/opencms.py print-as-table "Demo Project" sdp revision_history   # a group list → a table in Word / PDF
 python3 scripts/opencms.py markdown-field "Demo Project" sdp summary   # text holds Markdown: previewed, printed formatted (--off)
 python3 scripts/opencms.py unique-field "Demo Project" product sku    # no two entries may share a value (--off)
+python3 scripts/opencms.py auto-id-field "Demo Project" plan tasks --prefix "CAD-" --digits 3   # each item numbered CAD-001…
+                                                                          # (--start, --recount automatic, --parent, --children)
+python3 scripts/opencms.py recount-ids "Demo Project" <entry id> tasks --mode order   # number them again: close the gaps (default) or by list order
 python3 scripts/opencms.py move-field "Demo Project" sdp phase --into details   # entries' values move with it
 python3 scripts/opencms.py copy-field "Demo Project" sdp contacts --to press_release --after title   # a field (and all in it) into another schema
 python3 scripts/opencms.py sections "Demo Team"                                  # page types of flexible documents
@@ -240,6 +243,13 @@ The `api` command reaches every endpoint the app uses (see `reference/api.md`). 
   `apply-reusable-block`, and ask before `--acknowledge` (see "Reusable blocks" in
   `reference/content-model.md`). When several content types need the same block type, suggest a
   reusable block rather than copying it.
+- **Auto IDs number a list's items.** `auto-id-field` gives a list of groups (a top-level `group`
+  with `multiple`) an ID per item ("CAD-007"), and optionally a Parent ID and a Child IDs field.
+  Leave the Auto ID out of the item values you write and the server numbers each item; a Parent ID
+  is another item's ID or null, Child IDs are worked out. Changing the prefix, digits or start of a
+  list whose items have IDs rewrites them: show the user the 409 `breaking_changes` and only then
+  rerun with `--acknowledge`. `recount-ids` renumbers a list when the user asks (it's an edit of the
+  entry); see "Auto IDs" in `reference/content-model.md`.
 - **Diagrams are draw.io XML.** Fill `diagram` fields, or add diagrams to rich text, with
   `import-diagram` from a `.drawio` file, after checking the picture with `render-diagram --out`;
   offer a flowchart when content describes a process (**opencms-diagrams** skill). `export-diagram`
