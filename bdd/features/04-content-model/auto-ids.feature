@@ -1,9 +1,11 @@
 Feature: Auto IDs in lists
   A list of groups (a group with multiple items) can number its items with an Auto ID
   field: each item gets an ID such as "CAD-7" as soon as it's added, and nobody types it.
-  The format puts the number where the # signs are ("CAD-###" pads it to three digits,
-  "CAD-007"); text may come before and after it, using letters, digits, spaces and
-  - _ . / : only. Numbering starts at the start number (1 unless set) in each entry.
+  The Prefix ("CAD-") is set here, in the content model, and comes before every number:
+  entries show it already filled in and can't change it. It uses letters, digits, spaces and
+  - _ . / : only, at most 30 characters, and may be left empty for plain numbers. Digits
+  pads the number with zeros (3 digits: "CAD-007"). Numbering starts at the start number
+  (1 unless set) in each entry.
 
   Keep IDs (the default) never gives a number out twice, even after its item is removed;
   Recount automatically closes the gaps whenever an item is removed.
@@ -24,7 +26,7 @@ Feature: Auto IDs in lists
       [
         { "uid": "title", "displayName": "Title", "type": "text", "required": true },
         { "uid": "tasks", "displayName": "Tasks", "type": "group", "multiple": true, "fields": [
-          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "format": "CAD-###", "start": 1, "recount": "manual" } },
+          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "prefix": "CAD-", "digits": 3, "start": 1, "recount": "manual" } },
           { "uid": "parent", "displayName": "Parent", "type": "parent_id" },
           { "uid": "children", "displayName": "Children", "type": "child_ids" },
           { "uid": "name", "displayName": "Name", "type": "text" }
@@ -35,7 +37,7 @@ Feature: Auto IDs in lists
     And the response contains:
       """
       { "schema": [{ "uid": "title" }, { "uid": "tasks", "fields": [
-        { "uid": "id", "type": "auto_id", "options": { "format": "CAD-###", "start": 1, "recount": "manual" } },
+        { "uid": "id", "type": "auto_id", "options": { "prefix": "CAD-", "digits": 3, "start": 1, "recount": "manual" } },
         { "uid": "parent", "type": "parent_id" },
         { "uid": "children", "type": "child_ids" },
         { "uid": "name" }
@@ -47,22 +49,22 @@ Feature: Auto IDs in lists
       """
       [
         { "uid": "title", "displayName": "Title", "type": "text", "required": true },
-        { "uid": "code", "displayName": "Code", "type": "auto_id", "options": { "format": "C-#" } },
+        { "uid": "code", "displayName": "Code", "type": "auto_id", "options": { "prefix": "C-" } },
         { "uid": "phases", "displayName": "Phases", "type": "group", "multiple": true, "fields": [
           { "uid": "steps", "displayName": "Steps", "type": "group", "multiple": true, "fields": [
-            { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "format": "S-#" } }
+            { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "prefix": "S-" } }
           ] }
         ] },
         { "uid": "tasks", "displayName": "Tasks", "type": "group", "multiple": true, "fields": [
-          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "format": "T-#" } },
-          { "uid": "other", "displayName": "Other ID", "type": "auto_id", "options": { "format": "O-#" } }
+          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "prefix": "T-" } },
+          { "uid": "other", "displayName": "Other ID", "type": "auto_id", "options": { "prefix": "O-" } }
         ] },
         { "uid": "notes", "displayName": "Notes", "type": "group", "multiple": true, "fields": [
           { "uid": "parent", "displayName": "Parent", "type": "parent_id" },
           { "uid": "children", "displayName": "Children", "type": "child_ids" }
         ] },
         { "uid": "names", "displayName": "Names", "type": "group", "multiple": true, "localized": true, "fields": [
-          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "format": "N-#" } }
+          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "prefix": "N-" } }
         ] }
       ]
       """
@@ -81,7 +83,7 @@ Feature: Auto IDs in lists
       [
         { "uid": "title", "displayName": "Title", "type": "text", "required": true },
         { "uid": "tasks", "displayName": "Tasks", "type": "group", "multiple": true, "fields": [
-          { "uid": "id", "displayName": "ID", "type": "auto_id", "required": true, "options": { "format": "T-#" } },
+          { "uid": "id", "displayName": "ID", "type": "auto_id", "required": true, "options": { "prefix": "T-" } },
           { "uid": "parent", "displayName": "Parent", "type": "parent_id", "multiple": true }
         ] }
       ]
@@ -91,26 +93,27 @@ Feature: Auto IDs in lists
       | 1.fields.0.required | Auto ID fields can’t be required |
       | 1.fields.1.multiple | Parent ID fields hold one value  |
 
-  Scenario Outline: The format needs one run of # and plain characters around it
+  Scenario Outline: The prefix uses plain characters, and digits is a whole number from 1 to 10
     When "Olive Owner" creates a content type titled "Plan" with schema:
       """
       [
         { "uid": "title", "displayName": "Title", "type": "text", "required": true },
         { "uid": "tasks", "displayName": "Tasks", "type": "group", "multiple": true, "fields": [
-          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "format": "<format>" } }
+          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "prefix": "<prefix>", "digits": <digits> } }
         ] }
       ]
       """
     Then the schema is refused with the issues:
-      | path                     | message   |
-      | 1.fields.0.options.format | <message> |
+      | path                         | message   |
+      | 1.fields.0.options.<setting> | <message> |
 
     Examples:
-      | format                            | message                                                        |
-      | CAD                               | Put one run of # where the number goes                         |
-      | A#B#                              | Put one run of # where the number goes                         |
-      | CAD-#!                            | Use only letters, digits, spaces and - _ . / : around the number |
-      | ABCDEFGHIJKLMNOPQRSTUVWXYZABCD-#  | At most 30 characters                                          |
+      | prefix                          | digits | setting | message                                        |
+      | CAD#                            | 1      | prefix  | Use only letters, digits, spaces and - _ . / : |
+      | <b>                             | 1      | prefix  | Use only letters, digits, spaces and - _ . / : |
+      | ABCDEFGHIJKLMNOPQRSTUVWXYZABCD- | 1      | prefix  | At most 30 characters                          |
+      | CAD-                            | 0      | digits  | Enter a whole number from 1 to 10              |
+      | CAD-                            | 11     | digits  | Enter a whole number from 1 to 10              |
 
   Scenario: Adding an Auto ID numbers the items entries already have, in list order
     Given the project has a content type "Plan" with schema:
@@ -131,7 +134,7 @@ Feature: Auto IDs in lists
       [
         { "uid": "title", "displayName": "Title", "type": "text", "required": true },
         { "uid": "tasks", "displayName": "Tasks", "type": "group", "multiple": true, "fields": [
-          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "format": "CAD-###" } },
+          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "prefix": "CAD-", "digits": 3 } },
           { "uid": "name", "displayName": "Name", "type": "text" }
         ] }
       ]
@@ -143,13 +146,13 @@ Feature: Auto IDs in lists
       | CAD-002 | Pour |
     And the latest version in the history of the entry "Harbor" is "ids_assigned"
 
-  Scenario: Changing the format asks first, then rewrites the IDs, parents and children
+  Scenario: Changing the prefix or digits asks first, then rewrites the IDs, parents and children
     Given the project has a content type "Plan" with schema:
       """
       [
         { "uid": "title", "displayName": "Title", "type": "text", "required": true },
         { "uid": "tasks", "displayName": "Tasks", "type": "group", "multiple": true, "fields": [
-          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "format": "CAD-#" } },
+          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "prefix": "CAD-" } },
           { "uid": "parent", "displayName": "Parent", "type": "parent_id" },
           { "uid": "children", "displayName": "Children", "type": "child_ids" },
           { "uid": "name", "displayName": "Name", "type": "text" }
@@ -165,7 +168,7 @@ Feature: Auto IDs in lists
       [
         { "uid": "title", "displayName": "Title", "type": "text", "required": true },
         { "uid": "tasks", "displayName": "Tasks", "type": "group", "multiple": true, "fields": [
-          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "format": "T-##" } },
+          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "prefix": "T-", "digits": 2 } },
           { "uid": "parent", "displayName": "Parent", "type": "parent_id" },
           { "uid": "children", "displayName": "Children", "type": "child_ids" },
           { "uid": "name", "displayName": "Name", "type": "text" }
@@ -173,8 +176,8 @@ Feature: Auto IDs in lists
       ]
       """
     Then the save asks to confirm these changes:
-      | field      | change                                                 |
-      | Tasks › ID | Now writes IDs as T-##: existing IDs will be rewritten |
+      | field      | change                                                  |
+      | Tasks › ID | Now writes IDs like T-01: existing IDs will be rewritten |
     When "Olive Owner" confirms the changes
     Then the request succeeds
     And the list "tasks" of the entry "Harbor" holds:

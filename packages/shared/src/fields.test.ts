@@ -159,7 +159,7 @@ describe('resolveSchema and helpers', () => {
 });
 
 describe('validateSchema: Auto ID, Parent ID and Child IDs', () => {
-  const autoId = (options: object = { format: 'CAD-#' }, extra: object = {}) => ({ uid: 'id', displayName: 'ID', type: 'auto_id', options, ...extra });
+  const autoId = (options: object = { prefix: 'CAD-' }, extra: object = {}) => ({ uid: 'id', displayName: 'ID', type: 'auto_id', options, ...extra });
   const parent = (extra: object = {}) => ({ uid: 'parent', displayName: 'Parent', type: 'parent_id', ...extra });
   const children = (extra: object = {}) => ({ uid: 'children', displayName: 'Children', type: 'child_ids', ...extra });
   const name = { uid: 'name', displayName: 'Name', type: 'text' };
@@ -174,8 +174,9 @@ describe('validateSchema: Auto ID, Parent ID and Child IDs', () => {
 
   it('accepts a list of groups with one of each and the Auto ID’s settings', () => {
     expect(issuesOf([title, tasks([autoId(), parent(), children(), name])])).toEqual([]);
-    expect(issuesOf([title, tasks([autoId({ format: 'CAD-###', start: 0, recount: 'on_remove' }), name])])).toEqual([]);
-    expect(issuesOf([title, tasks([autoId({ format: 'T-#', recount: 'manual' }), name])])).toEqual([]);
+    expect(issuesOf([title, tasks([autoId({ prefix: 'CAD-', digits: 3, start: 0, recount: 'on_remove' }), name])])).toEqual([]);
+    expect(issuesOf([title, tasks([autoId({ prefix: 'T-', recount: 'manual' }), name])])).toEqual([]);
+    expect(issuesOf([title, tasks([autoId({}), name])])).toEqual([]);
   });
 
   it('puts an Auto ID directly in a list of groups, one per list', () => {
@@ -227,12 +228,16 @@ describe('validateSchema: Auto ID, Parent ID and Child IDs', () => {
     }
   });
 
-  it('checks the ID format, start number and recount setting', () => {
-    const format = (f: string) => issuesOf([title, tasks([autoId({ format: f })])]);
-    expect(format('CAD')).toEqual([{ path: [1, 'fields', 0, 'options', 'format'], message: 'Put one run of # where the number goes' }]);
-    expect(format('CAD-#!')).toEqual([{ path: [1, 'fields', 0, 'options', 'format'], message: 'Use only letters, digits, spaces and - _ . / : around the number' }]);
-    expect(format('C'.repeat(30) + '#')).toEqual([{ path: [1, 'fields', 0, 'options', 'format'], message: 'At most 30 characters' }]);
-    for (const options of [{ format: 'CAD-#', start: -1 }, { format: 'CAD-#', start: 1.5 }, { format: 'CAD-#', recount: 'sometimes' }, {}]) {
+  it('checks the prefix, digits, start number and recount setting', () => {
+    const at = [1, 'fields', 0, 'options'];
+    const prefix = (p: string) => issuesOf([title, tasks([autoId({ prefix: p })])]);
+    expect(prefix('CAD#')).toEqual([{ path: [...at, 'prefix'], message: 'Use only letters, digits, spaces and - _ . / :' }]);
+    expect(prefix('C'.repeat(31))).toEqual([{ path: [...at, 'prefix'], message: 'At most 30 characters' }]);
+    for (const digits of [0, 11, 2.5]) {
+      expect(issuesOf([title, tasks([autoId({ prefix: 'CAD-', digits })])])).toEqual([{ path: [...at, 'digits'], message: 'Enter a whole number from 1 to 10' }]);
+    }
+    // `format` was the earlier draft's option: unknown now, so refused like any unknown option.
+    for (const options of [{ prefix: 'CAD-', start: -1 }, { prefix: 'CAD-', start: 1.5 }, { prefix: 'CAD-', recount: 'sometimes' }, { format: 'CAD-#' }]) {
       const found = issuesOf([title, tasks([autoId(options)])]);
       expect(found.length, JSON.stringify(options)).toBeGreaterThan(0);
       expect(found[0]!.path.slice(0, 4)).toEqual([1, 'fields', 0, 'options']);

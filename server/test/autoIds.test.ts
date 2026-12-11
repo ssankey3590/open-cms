@@ -1,7 +1,7 @@
 // Auto IDs: the server numbers the items of a list with an Auto ID field on every save path
 // (create, save, import), keeps the IDs items already have, never gives a number out twice
 // (or recounts on removal when the list asks for it), checks Parent IDs and writes Child IDs.
-// Content type saves number existing items, and format changes rewrite existing IDs.
+// Content type saves number existing items, and prefix or digits changes rewrite existing IDs.
 import { describe, expect, it } from 'vitest';
 import { ObjectId } from 'mongodb';
 import type { FieldDef } from '@opencms/shared';
@@ -11,7 +11,7 @@ import { api, cookieFor, createProject, createTeam, createUser } from './helpers
 
 const title: FieldDef = { uid: 'title', displayName: 'Title', type: 'text', required: true };
 const name: FieldDef = { uid: 'name', displayName: 'Name', type: 'text' };
-const tasks = (options: object = { format: 'CAD-#' }, withLinks = true) => ({
+const tasks = (options: object = { prefix: 'CAD-' }, withLinks = true) => ({
   uid: 'tasks', displayName: 'Tasks', type: 'group', multiple: true, fields: [
     { uid: 'id', displayName: 'ID', type: 'auto_id', options },
     ...(withLinks ? [{ uid: 'parent', displayName: 'Parent', type: 'parent_id' }, { uid: 'children', displayName: 'Children', type: 'child_ids' }] : []),
@@ -84,17 +84,17 @@ describe('numbering items as entries are saved', () => {
   });
 
   it('numbers each entry’s list on its own, from the start number', async () => {
-    const { created } = await setup([title, tasks({ format: 'CAD-###', start: 100 })]);
+    const { created } = await setup([title, tasks({ prefix: 'CAD-', digits: 3, start: 100 })]);
     expect(ids(await created({ title: 'A', tasks: [{ name: 'x' }] }))).toEqual(['CAD-100']);
     expect(ids(await created({ title: 'B', tasks: [{ name: 'y' }, { name: 'z' }] }))).toEqual(['CAD-100', 'CAD-101']);
   });
 
-  it('refuses IDs in the wrong format and IDs two items share', async () => {
+  it('refuses IDs without the list’s prefix and IDs two items share', async () => {
     const { create } = await setup();
-    const res = await create({ title: 'Harbor', tasks: [{ id: 'CAD-1', name: 'a' }, { id: 'cad-2', name: 'b' }, { id: 'CAD-1', name: 'c' }] });
+    const res = await create({ title: 'Harbor', tasks: [{ id: 'CAD-1', name: 'a' }, { id: 'X-2', name: 'b' }, { id: 'CAD-1', name: 'c' }] });
     expect(res.status).toBe(400);
     expect(res.body.details).toEqual({ code: 'invalid_entry', errors: {
-      'tasks.1.id': 'Doesn’t match the ID format CAD-#',
+      'tasks.1.id': 'Should look like CAD-1',
       'tasks.2.id': 'Already used by item 1',
     } });
   });
@@ -127,7 +127,7 @@ describe('numbering items as entries are saved', () => {
   });
 
   it('closes gaps on every save when the list recounts automatically, updating parents and children', async () => {
-    const { created, saved } = await setup([title, tasks({ format: 'CAD-#', recount: 'on_remove' })]);
+    const { created, saved } = await setup([title, tasks({ prefix: 'CAD-', recount: 'on_remove' })]);
     const e = await created({ title: 'Harbor', tasks: [{ name: 'A' }, { name: 'B' }, { parent: 'CAD-1', name: 'C' }, { parent: 'CAD-3', name: 'D' }] });
     const after = await saved(e, { title: 'Harbor', tasks: [e.fields.tasks[0], e.fields.tasks[2], e.fields.tasks[3], { name: 'E' }] });
     expect(after.fields.tasks).toEqual([
@@ -197,7 +197,7 @@ describe('content type saves', () => {
     const e = await created({ title: 'Harbor', tasks: [{ name: 'Dig' }, { name: 'Pour' }] });
     await as.post(`/entries/${e.id}/publish`, { environments: ['production'], version: e.version }).expect(200);
 
-    expect((await saveType([title, tasks({ format: 'CAD-###' }, false)])).status).toBe(200);
+    expect((await saveType([title, tasks({ prefix: 'CAD-', digits: 3 }, false)])).status).toBe(200);
     const after = (await as.get(`/entries/${e.id}`)).body as Entry;
     expect(after.fields.tasks).toEqual([{ id: 'CAD-001', name: 'Dig' }, { id: 'CAD-002', name: 'Pour' }]);
     expect(after.idCounters).toEqual({ tasks: 2 });
@@ -207,16 +207,16 @@ describe('content type saves', () => {
     expect((copy!.fields as Entry['fields']).tasks.map(t => t.id)).toEqual(['CAD-001', 'CAD-002']);
   });
 
-  it('ask before changing the format, then rewrite existing IDs and the Parent and Child IDs', async () => {
+  it('ask before changing the prefix or digits, then rewrite existing IDs and the Parent and Child IDs', async () => {
     const { as, created, saveType } = await setup();
     const e = await created({ title: 'Harbor', tasks: [{ name: 'Site' }, { parent: 'CAD-1', name: 'Dig' }] });
 
-    const asked = await saveType([title, tasks({ format: 'T-##' })]);
+    const asked = await saveType([title, tasks({ prefix: 'T-', digits: 2 })]);
     expect(asked.status).toBe(409);
     expect(asked.body.details.code).toBe('breaking_changes');
     expect(asked.body.details.changes).toEqual(expect.arrayContaining([expect.objectContaining({ breaking: true })]));
 
-    expect((await saveType([title, tasks({ format: 'T-##' })], { acknowledgeBreakingChanges: true })).status).toBe(200);
+    expect((await saveType([title, tasks({ prefix: 'T-', digits: 2 })], { acknowledgeBreakingChanges: true })).status).toBe(200);
     const after = (await as.get(`/entries/${e.id}`)).body as Entry;
     expect(after.fields.tasks).toEqual([
       { id: 'T-01', parent: null, children: ['T-02'], name: 'Site' },
@@ -227,7 +227,7 @@ describe('content type saves', () => {
   it('ask before changing the start number too', async () => {
     const { created, saveType } = await setup();
     await created({ title: 'Harbor', tasks: [{ name: 'Site' }] });
-    expect((await saveType([title, tasks({ format: 'CAD-#', start: 10 })])).body.details?.code).toBe('breaking_changes');
+    expect((await saveType([title, tasks({ prefix: 'CAD-', start: 10 })])).body.details?.code).toBe('breaking_changes');
   });
 });
 

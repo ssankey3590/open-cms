@@ -304,14 +304,14 @@ Feature: Claude Desktop's connector
       """
     When Claude Desktop calls the tool "opencms_auto_id_field" with:
       """
-      { "project": "Harbor Site", "content_type": "press_release", "field": "contacts", "format": "PR-###", "parent": true }
+      { "project": "Harbor Site", "content_type": "press_release", "field": "contacts", "prefix": "PR-", "digits": 3, "parent": true }
       """
     Then the tool call succeeds
     When "Olive Owner" sends GET "/api/projects/{project}/content-types/press_release"
     Then the response contains:
       """
       { "schema": [{ "uid": "title" }, { "uid": "contacts", "fields": [
-        { "uid": "id", "type": "auto_id", "options": { "format": "PR-###", "start": 1, "recount": "manual" } },
+        { "uid": "id", "type": "auto_id", "options": { "prefix": "PR-", "digits": 3, "start": 1, "recount": "manual" } },
         { "uid": "parent", "type": "parent_id" },
         { "uid": "name" },
         { "uid": "email" }
@@ -323,7 +323,7 @@ Feature: Claude Desktop's connector
       | PR-002 |        | Grace |
     When Claude Desktop calls the tool "opencms_auto_id_field" with:
       """
-      { "project": "Harbor Site", "content_type": "press_release", "field": "title", "format": "PR-#" }
+      { "project": "Harbor Site", "content_type": "press_release", "field": "title", "prefix": "PR-" }
       """
     Then the tool call fails with:
       """
@@ -336,7 +336,7 @@ Feature: Claude Desktop's connector
       [
         { "uid": "title", "displayName": "Title", "type": "text", "required": true },
         { "uid": "tasks", "displayName": "Tasks", "type": "group", "multiple": true, "fields": [
-          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "format": "CAD-#" } },
+          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "prefix": "CAD-" } },
           { "uid": "name", "displayName": "Name", "type": "text" }
         ] }
       ]

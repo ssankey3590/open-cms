@@ -371,13 +371,13 @@ Feature: Claude's command line
       """
       { "title": "Launch", "contacts": [{ "name": "Ada" }, { "name": "Grace" }] }
       """
-    When Claude runs `opencms.py auto-id-field "Harbor Site" press_release contacts --format 'PR-###' --parent --children`
+    When Claude runs `opencms.py auto-id-field "Harbor Site" press_release contacts --prefix 'PR-' --digits 3 --parent --children`
     Then the command succeeds
     When "Olive Owner" sends GET "/api/projects/{project}/content-types/press_release"
     Then the response contains:
       """
       { "schema": [{ "uid": "title" }, { "uid": "summary" }, { "uid": "contacts", "fields": [
-        { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "format": "PR-###", "start": 1, "recount": "manual" } },
+        { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "prefix": "PR-", "digits": 3, "start": 1, "recount": "manual" } },
         { "uid": "parent", "displayName": "Parent ID", "type": "parent_id" },
         { "uid": "children", "displayName": "Child IDs", "type": "child_ids" },
         { "uid": "name" },
@@ -388,17 +388,17 @@ Feature: Claude's command line
       | id     | name  |
       | PR-001 | Ada   |
       | PR-002 | Grace |
-    When Claude runs `opencms.py auto-id-field "Harbor Site" press_release contacts --format 'PR-#' --start 10 --recount automatic`
+    When Claude runs `opencms.py auto-id-field "Harbor Site" press_release contacts --prefix 'PR-' --start 10 --recount automatic`
     Then the command fails with status 409 and code "breaking_changes"
 
-  Scenario: An Auto ID needs a list of groups and a format with one run of #
-    When Claude runs `opencms.py auto-id-field "Harbor Site" press_release title --format 'PR-#'`
+  Scenario: An Auto ID needs a list of groups and a prefix of plain characters
+    When Claude runs `opencms.py auto-id-field "Harbor Site" press_release title --prefix 'PR-'`
     Then the command fails with status 400
     And the command's error contains:
       """
       { "error": "\"title\" isn't a list of groups of content type \"press_release\"" }
       """
-    When Claude runs `opencms.py auto-id-field "Harbor Site" press_release contacts --format 'PR'`
+    When Claude runs `opencms.py auto-id-field "Harbor Site" press_release contacts --prefix 'PR#'`
     Then the command fails with status 400 and code "invalid_schema"
 
   Scenario: Recounting a list's IDs, closing the gaps or by list order
@@ -407,7 +407,7 @@ Feature: Claude's command line
       [
         { "uid": "title", "displayName": "Title", "type": "text", "required": true },
         { "uid": "tasks", "displayName": "Tasks", "type": "group", "multiple": true, "fields": [
-          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "format": "CAD-#" } },
+          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "prefix": "CAD-" } },
           { "uid": "name", "displayName": "Name", "type": "text" }
         ] }
       ]

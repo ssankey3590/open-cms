@@ -163,7 +163,7 @@ describe('buildEntryValidator (partial, for drafts)', () => {
 describe('Auto ID, Parent ID and Child IDs values', () => {
   const tasks: FieldDef[] = [{
     uid: 'tasks', displayName: 'Tasks', type: 'group', multiple: true, fields: [
-      { uid: 'id', displayName: 'ID', type: 'auto_id', options: { format: 'CAD-###' } },
+      { uid: 'id', displayName: 'ID', type: 'auto_id', options: { prefix: 'CAD-', digits: 3 } },
       { uid: 'parent', displayName: 'Parent', type: 'parent_id' },
       { uid: 'children', displayName: 'Children', type: 'child_ids' },
       { uid: 'name', displayName: 'Name', type: 'text' },
@@ -178,7 +178,7 @@ describe('Auto ID, Parent ID and Child IDs values', () => {
     expect(initialItem(tasks[0]!)).toEqual({ id: null, parent: null, children: [], name: '' });
   });
 
-  it('accepts IDs in the format, a parent ID or none, and a list of child IDs', () => {
+  it('accepts IDs with the prefix and digits, a parent ID or none, and a list of child IDs', () => {
     const items = [
       { id: 'CAD-001', parent: null, children: ['CAD-002'], name: 'Dig' },
       { id: 'CAD-002', parent: 'CAD-001', children: [], name: 'Pour' },
@@ -189,8 +189,11 @@ describe('Auto ID, Parent ID and Child IDs values', () => {
     expect(buildEntryValidator(tasks).parse({ tasks: items })).toEqual({ tasks: items });
   });
 
-  it('refuses an ID that isn’t written in the format', () => {
-    expect(errors({ tasks: [{ id: 'CAD-1', parent: null, children: [], name: 'a' }] }, true)).toEqual({ 'tasks.0.id': 'Doesn’t match the ID format CAD-###' });
+  it('refuses an ID with another prefix or without the digits: entries can’t change the prefix', () => {
+    expect(errors({ tasks: [
+      { id: 'CAD-1', parent: null, children: [], name: 'a' },
+      { id: 'X-002', parent: null, children: [], name: 'b' },
+    ] }, true)).toEqual({ 'tasks.0.id': 'Should look like CAD-001', 'tasks.1.id': 'Should look like CAD-001' });
   });
 
   it('refuses values of the wrong type', () => {

@@ -2,8 +2,8 @@ Feature: Auto IDs in entries
   Items of a list with an Auto ID get their ID as soon as they're added: the next number
   after the highest one the list has ever given out, so a removed item's number isn't
   given again (Keep IDs). IDs an item already has are kept, so a spreadsheet of existing
-  numbers can be imported as it is; an ID in the wrong format, or one two items share, is
-  refused. A Parent ID must be the ID of another item of the list, without making a loop,
+  numbers can be imported as it is. The prefix comes from the content model, so an ID
+  without it (or without its digits), or one two items share, is refused. A Parent ID must be the ID of another item of the list, without making a loop,
   and each item's Child IDs list the items whose parent it is, in list order.
 
   Anyone who may edit the entry can recount a list: closing the gaps (keeping the IDs in
@@ -21,7 +21,7 @@ Feature: Auto IDs in entries
       [
         { "uid": "title", "displayName": "Title", "type": "text", "required": true },
         { "uid": "tasks", "displayName": "Tasks", "type": "group", "multiple": true, "fields": [
-          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "format": "CAD-#" } },
+          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "prefix": "CAD-" } },
           { "uid": "parent", "displayName": "Parent", "type": "parent_id" },
           { "uid": "children", "displayName": "Children", "type": "child_ids" },
           { "uid": "name", "displayName": "Name", "type": "text" }
@@ -65,15 +65,15 @@ Feature: Auto IDs in entries
       | CAD-2 | Pour |
       | CAD-4 | Seal |
 
-  Scenario: IDs in the wrong format and IDs two items share are refused
+  Scenario: IDs with another prefix and IDs two items share are refused
     When "Eddie Editor" saves a new "Plan" entry with:
       """
-      { "title": "Harbor", "tasks": [{ "id": "CAD-1", "name": "a" }, { "id": "cad-2", "name": "b" }, { "id": "CAD-1", "name": "c" }] }
+      { "title": "Harbor", "tasks": [{ "id": "CAD-1", "name": "a" }, { "id": "X-2", "name": "b" }, { "id": "CAD-1", "name": "c" }] }
       """
     Then the entry's values are refused with:
-      | field       | message                           |
-      | tasks.1.id  | Doesn’t match the ID format CAD-# |
-      | tasks.2.id  | Already used by item 1            |
+      | field       | message                  |
+      | tasks.1.id  | Should look like CAD-1   |
+      | tasks.2.id  | Already used by item 1   |
 
   Scenario: Child IDs list the items whose parent an item is
     When "Eddie Editor" saves a new "Plan" entry with:
@@ -153,7 +153,7 @@ Feature: Auto IDs in entries
       [
         { "uid": "title", "displayName": "Title", "type": "text", "required": true },
         { "uid": "steps", "displayName": "Steps", "type": "group", "multiple": true, "fields": [
-          { "uid": "id", "displayName": "Step", "type": "auto_id", "options": { "format": "S#", "recount": "on_remove" } },
+          { "uid": "id", "displayName": "Step", "type": "auto_id", "options": { "prefix": "S", "recount": "on_remove" } },
           { "uid": "parent", "displayName": "After", "type": "parent_id" },
           { "uid": "text", "displayName": "Text", "type": "text" }
         ] }

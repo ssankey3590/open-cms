@@ -10,13 +10,13 @@ import {
   idNumber,
   idProblems,
   parentProblems,
-  parseIdFormat,
+  prefixProblem,
   recountIds,
   withChildIds,
   type IdList,
 } from './autoIds';
 
-const tasksField = (options: object = { format: 'CAD-#' }): FieldDef => ({
+const tasksField = (options: object = { prefix: 'CAD-' }): FieldDef => ({
   uid: 'tasks', displayName: 'Tasks', type: 'group', multiple: true, fields: [
     { uid: 'id', displayName: 'ID', type: 'auto_id', options },
     { uid: 'parent', displayName: 'Parent', type: 'parent_id' },
@@ -25,60 +25,54 @@ const tasksField = (options: object = { format: 'CAD-#' }): FieldDef => ({
   ],
 } as unknown as FieldDef);
 
-const list = (options: object = { format: 'CAD-#' }): IdList => idListOf(tasksField(options))!;
+const list = (options: object = { prefix: 'CAD-' }): IdList => idListOf(tasksField(options))!;
 const ids = (items: { id?: unknown }[]) => items.map(i => i.id);
 
-describe('parseIdFormat', () => {
-  it('splits a format into the text before the number, its width and the text after it', () => {
-    expect(parseIdFormat('CAD-#')).toEqual({ prefix: 'CAD-', width: 1, suffix: '' });
-    expect(parseIdFormat('CAD-###')).toEqual({ prefix: 'CAD-', width: 3, suffix: '' });
-    expect(parseIdFormat('R#-draft')).toEqual({ prefix: 'R', width: 1, suffix: '-draft' });
-    expect(parseIdFormat('#')).toEqual({ prefix: '', width: 1, suffix: '' });
-    expect(parseIdFormat('Item 2026/#.a_b:c')).toEqual({ prefix: 'Item 2026/', width: 1, suffix: '.a_b:c' });
+// The prefix ("CAD-") is set in the content model and comes before every number; entries
+// can't change it. Digits pads the number with zeros.
+describe('prefixProblem', () => {
+  it('accepts letters, digits, spaces and - _ . / :, or no prefix at all', () => {
+    for (const prefix of ['CAD-', 'R', '', 'Item 2026/', 'a_b.c:d ', 'A'.repeat(30)]) expect(prefixProblem(prefix), prefix).toBeNull();
   });
 
-  it('needs exactly one run of # for the number', () => {
-    const problem = { problem: 'Put one run of # where the number goes' };
-    expect(parseIdFormat('')).toEqual(problem);
-    expect(parseIdFormat('CAD')).toEqual(problem);
-    expect(parseIdFormat('A#B#')).toEqual(problem);
-  });
-
-  it('allows only letters, digits, spaces and - _ . / : around it, at most 30 characters', () => {
-    const chars = { problem: 'Use only letters, digits, spaces and - _ . / : around the number' };
-    expect(parseIdFormat('CAD-#!')).toEqual(chars);
-    expect(parseIdFormat('<b>#')).toEqual(chars);
-    expect(parseIdFormat('(a+)+#')).toEqual(chars);
-    expect(parseIdFormat('A'.repeat(30) + '#')).toEqual({ problem: 'At most 30 characters' });
-    expect(parseIdFormat('A'.repeat(29) + '#')).toEqual({ prefix: 'A'.repeat(29), width: 1, suffix: '' });
+  it('refuses other characters and prefixes over 30 characters', () => {
+    const chars = 'Use only letters, digits, spaces and - _ . / :';
+    expect(prefixProblem('CAD#')).toBe(chars);
+    expect(prefixProblem('<b>')).toBe(chars);
+    expect(prefixProblem('(a+)+')).toBe(chars);
+    expect(prefixProblem('A'.repeat(31))).toBe('At most 30 characters');
   });
 });
 
 describe('formatId and idNumber', () => {
-  it('writes a number in the format, padded to the width of the # run', () => {
-    expect(formatId('CAD-#', 7)).toBe('CAD-7');
-    expect(formatId('CAD-###', 7)).toBe('CAD-007');
-    expect(formatId('CAD-###', 1234)).toBe('CAD-1234');
-    expect(formatId('R#-draft', 12)).toBe('R12-draft');
+  const cad = { prefix: 'CAD-', digits: 1 };
+  const cad3 = { prefix: 'CAD-', digits: 3 };
+
+  it('writes the prefix, then the number padded with zeros to the number of digits', () => {
+    expect(formatId(cad, 7)).toBe('CAD-7');
+    expect(formatId(cad3, 7)).toBe('CAD-007');
+    expect(formatId(cad3, 1234)).toBe('CAD-1234');
+    expect(formatId({ prefix: '', digits: 1 }, 12)).toBe('12');
   });
 
-  it('reads the number back only from an ID written exactly that way', () => {
-    expect(idNumber('CAD-#', 'CAD-7')).toBe(7);
-    expect(idNumber('CAD-###', 'CAD-007')).toBe(7);
-    expect(idNumber('CAD-###', 'CAD-1234')).toBe(1234);
-    expect(idNumber('R#-draft', 'R12-draft')).toBe(12);
-    expect(idNumber('CAD-#', 'CAD-0')).toBe(0);
-    for (const id of ['CAD-07', 'cad-7', 'CAD-', 'CAD-1x', 'XCAD-1', 'CAD-1.5', 'CAD--1', 'CAD-99999999999999999999']) {
-      expect(idNumber('CAD-#', id)).toBeNull();
+  it('reads the number back only from an ID with the prefix, written exactly that way', () => {
+    expect(idNumber(cad, 'CAD-7')).toBe(7);
+    expect(idNumber(cad3, 'CAD-007')).toBe(7);
+    expect(idNumber(cad3, 'CAD-1234')).toBe(1234);
+    expect(idNumber({ prefix: '', digits: 1 }, '12')).toBe(12);
+    expect(idNumber(cad, 'CAD-0')).toBe(0);
+    for (const id of ['CAD-07', 'cad-7', 'X-7', 'CAD-', 'CAD-1x', 'XCAD-1', 'CAD-1.5', 'CAD--1', 'CAD-99999999999999999999']) {
+      expect(idNumber(cad, id), id).toBeNull();
     }
-    expect(idNumber('CAD-###', 'CAD-7')).toBeNull();
+    expect(idNumber(cad3, 'CAD-7')).toBeNull();
   });
 });
 
 describe('idListOf', () => {
   it('describes a list with an Auto ID, its Parent ID and Child IDs fields and its settings', () => {
-    expect(list()).toEqual({ field: 'id', parent: 'parent', children: 'children', format: 'CAD-#', start: 1, recount: 'manual' });
-    expect(list({ format: 'T-##', start: 0, recount: 'on_remove' })).toMatchObject({ format: 'T-##', start: 0, recount: 'on_remove' });
+    expect(list()).toEqual({ field: 'id', parent: 'parent', children: 'children', prefix: 'CAD-', digits: 1, start: 1, recount: 'manual' });
+    expect(list({ prefix: 'T-', digits: 2, start: 0, recount: 'on_remove' })).toMatchObject({ prefix: 'T-', digits: 2, start: 0, recount: 'on_remove' });
+    expect(list({})).toMatchObject({ prefix: '', digits: 1 });
   });
 
   it('is null for anything else', () => {
@@ -92,7 +86,7 @@ describe('assignIds (Keep IDs)', () => {
     const r = assignIds(list(), [{ id: null, name: 'A' }, { id: '', name: 'B' }, { name: 'C' }]);
     expect(ids(r.items)).toEqual(['CAD-1', 'CAD-2', 'CAD-3']);
     expect(r.counter).toBe(3);
-    expect(ids(assignIds(list({ format: 'CAD-###', start: 100 }), [{ id: null }]).items)).toEqual(['CAD-100']);
+    expect(ids(assignIds(list({ prefix: 'CAD-', digits: 3, start: 100 }), [{ id: null }]).items)).toEqual(['CAD-100']);
   });
 
   it('keeps the IDs items have and goes on after the highest', () => {
@@ -117,7 +111,7 @@ describe('assignIds (Keep IDs)', () => {
 });
 
 describe('assignIds (Recount automatically)', () => {
-  const auto = list({ format: 'CAD-#', recount: 'on_remove' });
+  const auto = list({ prefix: 'CAD-', recount: 'on_remove' });
 
   it('closes the gaps a removed item leaves, keeping the IDs in order, then numbers new items', () => {
     const r = assignIds(auto, [{ id: 'CAD-5' }, { id: 'CAD-2' }, { id: null }], 5);
@@ -170,7 +164,7 @@ describe('recountIds', () => {
   });
 
   it('counts from the start number, gives items without an ID one, and resets the counter', () => {
-    const r = recountIds(list({ format: 'T-##', start: 10 }), [{ id: 'T-40' }, { id: null }, { id: 'T-12' }], 'gaps');
+    const r = recountIds(list({ prefix: 'T-', digits: 2, start: 10 }), [{ id: 'T-40' }, { id: null }, { id: 'T-12' }], 'gaps');
     expect(ids(r.items)).toEqual(['T-11', 'T-12', 'T-10']);
     expect(r.counter).toBe(12);
     expect(recountIds(list(), [], 'order').counter).toBe(0);
@@ -178,10 +172,11 @@ describe('recountIds', () => {
 });
 
 describe('idProblems', () => {
-  it('reports IDs that don’t match the format and IDs another item already has', () => {
-    expect(idProblems(list({ format: 'CAD-###' }), [{ id: 'CAD-001' }, { id: 'CAD-1' }, { id: 'CAD-001' }, { id: null }])).toEqual({
-      '1.id': 'Doesn’t match the ID format CAD-###',
+  it('reports IDs without the list’s prefix or digits and IDs another item already has', () => {
+    expect(idProblems(list({ prefix: 'CAD-', digits: 3 }), [{ id: 'CAD-001' }, { id: 'CAD-1' }, { id: 'CAD-001' }, { id: 'X-002' }, { id: null }])).toEqual({
+      '1.id': 'Should look like CAD-001',
       '2.id': 'Already used by item 1',
+      '3.id': 'Should look like CAD-001',
     });
     expect(idProblems(list(), [{ id: 'CAD-1' }, { id: 'CAD-2' }])).toEqual({});
   });
