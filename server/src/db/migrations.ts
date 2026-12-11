@@ -275,15 +275,6 @@ const MIGRATIONS: Migration[] = [
       await c.releases.createIndex({ projectId: 1, 'items.entryId': 1 });
     },
   },
-  {
-    id: '025-block-groups',
-    async up(db) {
-      const c = collections(db);
-      // A project's block groups by uid, and each one's versions (routes/blockGroups.ts).
-      await c.blockGroups.createIndex({ projectId: 1, uid: 1 }, { unique: true });
-      await c.blockGroupVersions.createIndex({ projectId: 1, groupUid: 1, version: 1 }, { unique: true });
-    },
-  },
 ];
 
 // Not safe to run from two processes at once; the stack runs a single app container.

@@ -20,9 +20,6 @@ Once set up, ask Claude in your own words. Some examples:
 - "Make a Media panel block with an image, a caption and a diagram, and offer it in the Body of
   Article and Guide."
 - "Add a Credit field to the Media panel block, show me what that changes, then update Article."
-- "Save the Introduction field's block options as a group for the Report, and use it in every step."
-- "Add a Diagram option to the Content blocks group, show me which fields that changes, then update
-  the Findings step."
 
 ## What to expect
 

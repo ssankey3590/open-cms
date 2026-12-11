@@ -115,26 +115,17 @@ export interface BlockSource { uid: string; version: number }
 // field tree treats it as one, but never required or multiple itself. `titleField`
 // names a single-line text field of the block that labels each block (a page's title).
 // `source`: a reusable block's; its fields and titleField are then that version's,
-// which the server puts in on every save (withReusableBlocks). `fromGroup`: one of the
-// options of the block group its blocks field uses (blockGroups.ts), not the field's own.
-export type BlockDef = Omit<GroupField, 'required' | 'multiple' | 'printAs'> & { titleField?: string; source?: BlockSource; fromGroup?: boolean };
-
-// Where a blocks field's options come from when it uses one of the project's block groups
-// (blockGroups.ts): the group and the version of it the content type was given.
-export interface BlockGroupRef { uid: string; version: number }
+// which the server puts in on every save (withReusableBlocks).
+export type BlockDef = Omit<GroupField, 'required' | 'multiple' | 'printAs'> & { titleField?: string; source?: BlockSource };
 
 // Always a list. Each item is `{ _block: <block uid>, ...that block's fields }`
 // (field uids start with a letter, so `_block` can't clash with one).
 // `library`: the block types are the team's section library (sections.ts), and the
 // server keeps `blocks` in step with it; the entry editor shows each item as a page.
-// `group`: the block types start with that version of a block group's (marked
-// `fromGroup`), which the server puts in on every save (withBlockGroups); the rest are
-// the field's own.
 export interface BlocksField extends BaseField {
   type: 'blocks';
   blocks: BlockDef[];
   library?: boolean;
-  group?: BlockGroupRef;
 }
 
 export const BLOCK_KEY = '_block';
@@ -279,10 +270,8 @@ export const fieldDefSchema: z.ZodMiniType<FieldDef> = z.lazy(() =>
         uid: uidSchema, displayName: base.displayName, helpText: base.helpText, type: z.literal('group'), fields: z.array(fieldDefSchema),
         titleField: z.optional(uidSchema),
         source: z.optional(z.strictObject({ uid: uidSchema, version: z.int().check(z.positive()) })),
-        fromGroup: z.optional(z.boolean()),
       })).check(z.maxLength(SCHEMA_LIMITS.maxBlockTypes)),
       library: z.optional(z.boolean()),
-      group: z.optional(z.strictObject({ uid: uidSchema, version: z.int().check(z.positive()) })),
     }),
     z.strictObject({ ...base, type: z.literal('global_field'), globalFieldUid: uidSchema, printAs: z.optional(z.literal('table')) }),
   ]),

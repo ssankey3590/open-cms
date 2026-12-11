@@ -1,11 +1,7 @@
 import type { ClientSession, ObjectId } from 'mongodb';
 import {
   UID_PATTERN,
-  blockGroupIssues,
-  blockGroupRefs,
-  blockGroupVersionKey,
   blockSources,
-  withBlockGroups,
   diffSchemas,
   reusableBlockIssues,
   versionKey,
@@ -16,7 +12,6 @@ import {
   validateTitleField,
   withLibrarySections,
   type BlockDef,
-  type BlockGroupVersions,
   type FieldDef,
   type FormLayout,
   type GlobalFieldMap,
@@ -43,13 +38,7 @@ export async function loadGlobalFieldMap(repos: ProjectRepos, session?: ClientSe
   return Object.fromEntries(docs.map(g => [g.uid, { title: g.title, schema: g.schema }]));
 }
 
-// What a content type's schema takes from elsewhere in the project: the versions of the
-// block groups (blockGroups.ts) and reusable blocks it asks for, and the content type it is
-// (`contentType`, for groups that belong to one). Blueprints and library copies use none.
-export interface SchemaSources { groups: BlockGroupVersions; reusable: ReusableBlockVersions; contentType?: string }
-export const NO_SOURCES: SchemaSources = { groups: {}, reusable: {} };
-
-// The versions of reusable blocks a (not yet checked) schema asks for.
+// The versions of reusable blocks a (not yet checked) schema asks for, for checkContentTypeSchema.
 export async function loadReusableVersions(repos: ProjectRepos, schema: unknown, session?: ClientSession): Promise<ReusableBlockVersions> {
   const wanted = blockSources(schema);
   if (wanted.length === 0) return {};
@@ -57,39 +46,13 @@ export async function loadReusableVersions(repos: ProjectRepos, schema: unknown,
   return Object.fromEntries(docs.map(d => [versionKey({ uid: d.blockUid, version: d.version }), { fields: d.fields, ...(d.titleField && { titleField: d.titleField }) }]));
 }
 
-// The versions of block groups a (not yet checked) schema asks for, with each group's owner.
-export async function loadBlockGroupVersions(repos: ProjectRepos, schema: unknown, session?: ClientSession): Promise<BlockGroupVersions> {
-  const wanted = blockGroupRefs(schema);
-  if (wanted.length === 0) return {};
-  const [docs, groups] = [
-    await repos.blockGroupVersions.find({ $or: wanted.map(w => ({ groupUid: w.uid, version: w.version })) }, { session }).toArray(),
-    await repos.blockGroups.find({ uid: { $in: wanted.map(w => w.uid) } }, { projection: { uid: 1, contentType: 1 }, session }).toArray(),
-  ];
-  const owners = new Map(groups.map(g => [g.uid, g.contentType]));
-  return Object.fromEntries(docs.map(d => {
-    const owner = owners.get(d.groupUid);
-    return [blockGroupVersionKey({ uid: d.groupUid, version: d.version }), { blocks: d.blocks, ...(owner && { contentType: owner }) }];
-  }));
-}
-
-// Everything checkContentTypeSchema needs from the project for the schema of content type
-// `contentType`: block groups first, then the reusable blocks their options use too.
-export async function loadSchemaSources(repos: ProjectRepos, schema: unknown, contentType: string, session?: ClientSession): Promise<SchemaSources> {
-  const groups = await loadBlockGroupVersions(repos, schema, session);
-  return { groups, reusable: await loadReusableVersions(repos, withBlockGroups(schema, groups), session), contentType };
-}
-
 // 400 with the builder-friendly issue list ({ path, message }) when invalid. A blocks
 // field that uses the team's sections gets them (`sections`, from teamSectionBlocks),
-// whatever block types the request sent; one that uses a block group gets that version's
-// options, and a block type that uses a reusable block that version's fields (`sources`,
-// from loadSchemaSources).
-export function checkContentTypeSchema(schema: unknown, titleField: string, globalFields: GlobalFieldMap, contentTypes: string[], sections: BlockDef[], sources: SchemaSources): FieldDef[] {
-  const resolved = withReusableBlocks(withBlockGroups(withLibrarySections(schema, sections), sources.groups), sources.reusable);
-  const result = validateSchema(resolved, { globalFields, contentTypes });
-  const issues = result.schema
-    ? [...blockGroupIssues(result.schema, sources.groups, sources.contentType), ...reusableBlockIssues(result.schema, sources.reusable), ...validateTitleField(result.schema, titleField)]
-    : result.issues;
+// whatever block types the request sent; a block type that uses a reusable block gets
+// that version's fields (`reusable`, from loadReusableVersions).
+export function checkContentTypeSchema(schema: unknown, titleField: string, globalFields: GlobalFieldMap, contentTypes: string[], sections: BlockDef[], reusable: ReusableBlockVersions): FieldDef[] {
+  const result = validateSchema(withReusableBlocks(withLibrarySections(schema, sections), reusable), { globalFields, contentTypes });
+  const issues = result.schema ? [...reusableBlockIssues(result.schema, reusable), ...validateTitleField(result.schema, titleField)] : result.issues;
   if (!result.schema || issues.length) throw badRequest('Invalid schema', { code: 'invalid_schema', issues });
   return result.schema;
 }

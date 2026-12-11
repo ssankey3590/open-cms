@@ -3,7 +3,7 @@
 // two check, move values and record exactly the same.
 import type { ClientSession, ObjectId } from 'mongodb';
 import {
-  blockGroupUpgrades, blockGroupVersionKey, checkMoves, moveChanges, resolveSchema, reusableBlockMoves, reusableBlockUpgrades, searchSignature, uniqueSignature, versionKey, withMovesMade,
+  checkMoves, moveChanges, resolveSchema, reusableBlockMoves, reusableBlockUpgrades, searchSignature, uniqueSignature, versionKey, withMovesMade,
   type FieldDef, type FieldMove, type FormLayout, type GlobalFieldMap, type SchemaChange,
 } from '@opencms/shared';
 import type { ProjectRepos } from '../db/projectScope';
@@ -37,18 +37,14 @@ export interface ContentTypeSavePlan {
 export const staleContentType = () => stale('This content type was changed by someone else. Reload and try again.');
 
 // The moves a save makes and what it changes. Its fields move as `moves` says (the
-// builder's), and so do those of reusable blocks and block groups it moves to a later
-// version, as the versions in between moved them. Compared as if the moves had been made in the old
+// builder's), and so do those of reusable blocks it moves to a later version, as the
+// versions in between moved them. Compared as if the moves had been made in the old
 // schema: a moved field isn't "removed". 400 invalid_moves when they can't be made.
 export async function planContentTypeSave(
   repos: ProjectRepos, current: ContentTypeDoc, next: ContentTypeChanges, moves: FieldMove[], globalFields: GlobalFieldMap, session?: ClientSession,
 ): Promise<ContentTypeSavePlan> {
   const [before, after] = [resolveSchema(current.schema, globalFields), resolveSchema(next.schema, globalFields)];
-  const all = [
-    ...moves,
-    ...await reusableBlockMovesOf(repos, current.schema, next.schema, before, session),
-    ...await blockGroupMovesOf(repos, current.schema, next.schema, before, session),
-  ];
+  const all = [...moves, ...await reusableBlockMovesOf(repos, current.schema, next.schema, before, session)];
   const problems = checkMoves(all, before, after, { before: current.schema, after: next.schema });
   if (problems.length) throw badRequest(`Some moves can't be made: ${problems.join('; ')}`, { code: 'invalid_moves', problems });
   const changes = [...diffContentType(withMovesMade(current.schema, all), next.schema, globalFields), ...moveChanges(all, before, after)];
@@ -64,18 +60,6 @@ async function reusableBlockMovesOf(repos: ProjectRepos, from: FieldDef[], to: F
   ).toArray();
   const moves = new Map(versions.map(v => [versionKey({ uid: v.blockUid, version: v.version }), v.moves]));
   return reusableBlockMoves(upgrades, (uid, version) => moves.get(versionKey({ uid, version })) ?? [], before);
-}
-
-// The same for block groups: their versions' moves start at an option's uid, made under each blocks field moved past them.
-async function blockGroupMovesOf(repos: ProjectRepos, from: FieldDef[], to: FieldDef[], before: FieldDef[], session?: ClientSession): Promise<FieldMove[]> {
-  const upgrades = blockGroupUpgrades(from, to).filter(u => u.to > u.from);
-  if (upgrades.length === 0) return [];
-  const versions = await repos.blockGroupVersions.find(
-    { $or: upgrades.map(u => ({ groupUid: u.uid, version: { $gt: u.from, $lte: u.to } })) },
-    { projection: { groupUid: 1, version: 1, moves: 1 }, session },
-  ).toArray();
-  const moves = new Map(versions.map(v => [blockGroupVersionKey({ uid: v.groupUid, version: v.version }), v.moves]));
-  return reusableBlockMoves(upgrades, (uid, version) => moves.get(blockGroupVersionKey({ uid, version })) ?? [], before);
 }
 
 // How much a breaking change could affect, for the confirmation.

@@ -47,13 +47,6 @@ export function ContentModelTab({ projectId, access }: { projectId: string; acce
         empty="No reusable blocks yet. A reusable block is a block type (an image with a caption, a quote…) defined once, which the modular blocks fields of many content types can offer."
         canCreate={can('reusable_blocks.manage')}
       />
-      <SchemaList
-        projectId={projectId}
-        endpoint="block-groups"
-        title="Block groups"
-        empty="No block groups yet. A block group is a set of block options (text, image, table…) saved once, which many modular blocks fields offer: the steps of one content type, or content types across the project. Save one from a blocks field in the content type builder, or create one here."
-        canCreate={can('reusable_blocks.manage')}
-      />
       <TemplateList projectId={projectId} canCreate={can('templates.manage')} />
       {(can('content_types.manage') || can('global_fields.manage')) && <Blueprints projectId={projectId} can={can} />}
     </Stack>
@@ -204,16 +197,13 @@ function Blueprints({ projectId, can }: { projectId: string; can: (p: string) =>
 
 function SchemaList({ projectId, endpoint, title, empty, canCreate }: {
   projectId: string;
-  endpoint: 'content-types' | 'global-fields' | 'reusable-blocks' | 'block-groups';
+  endpoint: 'content-types' | 'global-fields' | 'reusable-blocks';
   title: string;
   empty: string;
   canCreate: boolean;
 }) {
   const navigate = useNavigate();
-  // Block groups count options (block types), and may belong to one content type.
-  const list = useApi<(SchemaSummary & { blockCount?: number; contentType?: string | null })[]>(`/projects/${projectId}/${endpoint}`);
-  const types = useApi<SchemaSummary[]>(endpoint === 'block-groups' ? `/projects/${projectId}/content-types` : null);
-  const typeTitle = (uid: string) => types.data?.find(ct => ct.uid === uid)?.title ?? uid;
+  const list = useApi<SchemaSummary[]>(`/projects/${projectId}/${endpoint}`);
   const [name, setName] = useState('');
   const [error, setError] = useState('');
 
@@ -239,11 +229,10 @@ function SchemaList({ projectId, endpoint, title, empty, canCreate }: {
             <Box>
               <Link component={RouterLink} to={`/projects/${projectId}/${endpoint}/${s.uid}`} underline="hover" sx={{ fontWeight: 500 }}>{s.title}</Link>
               <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>{s.uid}</Typography>
-              {s.contentType !== undefined && <Chip size="small" variant="outlined" label={s.contentType ? `Only ${typeTitle(s.contentType)}` : 'Every content type'} sx={{ ml: 1 }} />}
               {s.description && <Typography variant="body2" color="text.secondary">{s.description}</Typography>}
             </Box>
             <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>
-              {s.blockCount !== undefined ? `${s.blockCount} option${s.blockCount === 1 ? '' : 's'}` : `${s.fieldCount} field${s.fieldCount === 1 ? '' : 's'}`}
+              {s.fieldCount} field{s.fieldCount === 1 ? '' : 's'}
               {s.entryCount !== undefined && ` · ${s.entryCount} entr${s.entryCount === 1 ? 'y' : 'ies'}`} · v{s.version}
             </Typography>
           </ListItem>
@@ -251,7 +240,7 @@ function SchemaList({ projectId, endpoint, title, empty, canCreate }: {
       </List>
       {canCreate && (
         <Stack component="form" onSubmit={e => void handleCreate(e)} direction="row" spacing={2} sx={formBelow}>
-          <TextField label={`New ${{ 'content-types': 'content type', 'global-fields': 'global field', 'reusable-blocks': 'reusable block', 'block-groups': 'block group' }[endpoint]}`} value={name} onChange={e => setName(e.target.value)} placeholder="Name" required />
+          <TextField label={`New ${{ 'content-types': 'content type', 'global-fields': 'global field', 'reusable-blocks': 'reusable block' }[endpoint]}`} value={name} onChange={e => setName(e.target.value)} placeholder="Name" required />
           <Button type="submit" variant="contained" disabled={!name.trim()}>Create</Button>
           <ErrorText>{error}</ErrorText>
         </Stack>

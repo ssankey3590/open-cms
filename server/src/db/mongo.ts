@@ -3,7 +3,7 @@ import type {
   AssetDoc, AssetFolderDoc,
   DiagramRenderDoc,
   AuditDoc, ContentTypeDoc, EntryCommentDoc, EntryPresenceDoc, ContentTypeVersionDoc, DeliveryTokenDoc, DocumentTemplateDoc, EntryDoc, EntryVersionDoc, EnvironmentDoc, ExportDoc,
-  GlobalFieldDoc, JobDoc, ReusableBlockDoc, BlockGroupDoc, BlockGroupVersionDoc, ReusableBlockVersionDoc, LoginFailureDoc, MigrationDoc, NotificationDoc, OrgSettingsDoc, PublishedEntryDoc, PersonalTokenDoc, ScheduledActionDoc, ReleaseDoc, SessionDoc, TeamBlueprintDoc, TeamSectionDoc, WebhookDeliveryDoc, WebhookDoc, ProjectDoc, ProjectMemberDoc, TeamDoc, TeamMemberDoc, UserDoc,
+  GlobalFieldDoc, JobDoc, ReusableBlockDoc, ReusableBlockVersionDoc, LoginFailureDoc, MigrationDoc, NotificationDoc, OrgSettingsDoc, PublishedEntryDoc, PersonalTokenDoc, ScheduledActionDoc, ReleaseDoc, SessionDoc, TeamBlueprintDoc, TeamSectionDoc, WebhookDeliveryDoc, WebhookDoc, ProjectDoc, ProjectMemberDoc, TeamDoc, TeamMemberDoc, UserDoc,
 } from './schema';
 
 let client: MongoClient | null = null;
@@ -42,8 +42,6 @@ export function collections(d: Db = getDb()) {
     globalFields: d.collection<GlobalFieldDoc>('global_fields'),
     reusableBlocks: d.collection<ReusableBlockDoc>('reusable_blocks'),
     reusableBlockVersions: d.collection<ReusableBlockVersionDoc>('reusable_block_versions'),
-    blockGroups: d.collection<BlockGroupDoc>('block_groups'),
-    blockGroupVersions: d.collection<BlockGroupVersionDoc>('block_group_versions'),
     contentTypeVersions: d.collection<ContentTypeVersionDoc>('content_type_versions'),
     entries: d.collection<EntryDoc>('entries'),
     entryVersions: d.collection<EntryVersionDoc>('entry_versions'),

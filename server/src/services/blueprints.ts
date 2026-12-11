@@ -14,7 +14,7 @@ import { recordAudit, target } from './audit';
 import { checkTemplate } from './documents';
 import { userNames } from './entries';
 import { teamSectionBlocks } from './sections';
-import { checkContentTypeSchema, checkFormLayout, checkGlobalFieldSchema, loadContentTypeUids, loadGlobalFieldMap, NO_SOURCES, snapshotContentType } from './schemas';
+import { checkContentTypeSchema, checkFormLayout, checkGlobalFieldSchema, loadContentTypeUids, loadGlobalFieldMap, snapshotContentType } from './schemas';
 
 export const BUILT_IN = [BOSS_BLUEPRINT];
 
@@ -93,7 +93,7 @@ export async function installBlueprint(project: ProjectDoc, id: string, actorId:
   const now = new Date();
   if (isType) {
     // Reusable blocks are one project's: a copy holds them as ordinary block types.
-    const schema = checkContentTypeSchema(withoutBlockSources(bp.schema), bp.titleField!, globalFields, knownTypes, await teamSectionBlocks(project.teamId), NO_SOURCES);
+    const schema = checkContentTypeSchema(withoutBlockSources(bp.schema), bp.titleField!, globalFields, knownTypes, await teamSectionBlocks(project.teamId), {});
     const formLayout = checkFormLayout(bp.formLayout ?? { steps: [] }, schema);
     templates = bp.templates.map(({ name, ...def }) => ({ name, ...checkTemplate(def, resolveSchema(schema, globalFields)) }));
     ct = { uid: bp.uid, title: bp.title, description: bp.description, titleField: bp.titleField!, schema, formLayout, version: 1, createdBy: actorId, updatedBy: actorId, createdAt: now, updatedAt: now };

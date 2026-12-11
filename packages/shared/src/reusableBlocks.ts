@@ -95,9 +95,7 @@ export function reusableBlockIssues(schema: FieldDef[], versions: ReusableBlockV
 
 // Where a schema uses reusable blocks: the chain of uids to each block type (through
 // groups, the blocks field, the block type) and its name there ("Body › Media").
-// `inGroup`: the block type is one of a block group's options (blockGroups.ts), so its
-// version follows the group's, not the content type's own updates.
-export interface ReusableBlockUse { uid: string; version: number; chain: string[]; label: string; inGroup?: boolean }
+export interface ReusableBlockUse { uid: string; version: number; chain: string[]; label: string }
 
 export function reusableBlockUses(schema: FieldDef[]): ReusableBlockUse[] {
   const out: ReusableBlockUse[] = [];
@@ -105,12 +103,7 @@ export function reusableBlockUses(schema: FieldDef[]): ReusableBlockUse[] {
     if (f.type === 'group') walk(f.fields, [...chain, f.uid], [...names, f.displayName]);
     if (f.type !== 'blocks') return;
     for (const b of f.blocks) {
-      if (b.source) {
-        out.push({
-          uid: b.source.uid, version: b.source.version, chain: [...chain, f.uid, b.uid], label: [...names, f.displayName, b.displayName].join(' › '),
-          ...(b.fromGroup && { inGroup: true }),
-        });
-      }
+      if (b.source) out.push({ uid: b.source.uid, version: b.source.version, chain: [...chain, f.uid, b.uid], label: [...names, f.displayName, b.displayName].join(' › ') });
     }
   });
   walk(schema, [], []);
@@ -185,21 +178,12 @@ export function reusableBlockType(def: { uid: string; title: string; description
   };
 }
 
-// The schema with its reusable blocks and block groups (blockGroups.ts) as ordinary block
-// types (with their fields), for a copy that goes to another project (the team library),
-// where they don't exist.
+// The schema with its reusable blocks as ordinary block types (with their fields), for a
+// copy that goes to another project (the team library), where they don't exist.
 export function withoutBlockSources(schema: FieldDef[]): FieldDef[] {
-  const withoutGroups = (fields: FieldDef[]): FieldDef[] => fields.map(f => {
-    if (f.type === 'group') return { ...f, fields: withoutGroups(f.fields) };
-    if (f.type !== 'blocks' || !f.group) return f;
-    const out = { ...f };
-    delete out.group;
-    return out;
-  });
-  return mapBlockTypes(withoutGroups(schema), b => {
+  return mapBlockTypes(schema, b => {
     const out = { ...b };
     delete out.source;
-    delete out.fromGroup;
     return out;
   });
 }
