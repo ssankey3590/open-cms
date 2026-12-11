@@ -48,6 +48,8 @@ Feature: Claude Desktop's connector
       | opencms_copy_field      |
       | opencms_markdown_field  |
       | opencms_unique_field    |
+      | opencms_auto_id_field   |
+      | opencms_recount_ids     |
       | opencms_set_caption     |
       | opencms_import_table    |
       | opencms_export_table    |
@@ -294,6 +296,69 @@ Feature: Claude Desktop's connector
       """
       { "error": "\"contacts\" isn't a top-level single-line text or number field of content type \"press_release\"", "status": 400 }
       """
+
+  Scenario: Numbering a list's items with Auto IDs with a tool
+    Given "Olive Owner" has created a "Press release" entry with:
+      """
+      { "title": "Launch", "contacts": [{ "name": "Ada" }, { "name": "Grace" }] }
+      """
+    When Claude Desktop calls the tool "opencms_auto_id_field" with:
+      """
+      { "project": "Harbor Site", "content_type": "press_release", "field": "contacts", "format": "PR-###", "parent": true }
+      """
+    Then the tool call succeeds
+    When "Olive Owner" sends GET "/api/projects/{project}/content-types/press_release"
+    Then the response contains:
+      """
+      { "schema": [{ "uid": "title" }, { "uid": "contacts", "fields": [
+        { "uid": "id", "type": "auto_id", "options": { "format": "PR-###", "start": 1, "recount": "manual" } },
+        { "uid": "parent", "type": "parent_id" },
+        { "uid": "name" },
+        { "uid": "email" }
+      ] }] }
+      """
+    And the list "contacts" of the entry "Launch" holds:
+      | id     | parent | name  |
+      | PR-001 |        | Ada   |
+      | PR-002 |        | Grace |
+    When Claude Desktop calls the tool "opencms_auto_id_field" with:
+      """
+      { "project": "Harbor Site", "content_type": "press_release", "field": "title", "format": "PR-#" }
+      """
+    Then the tool call fails with:
+      """
+      { "error": "\"title\" isn't a list of groups of content type \"press_release\"", "status": 400 }
+      """
+
+  Scenario: Recounting a list's IDs with a tool
+    Given the project has a content type "Plan" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "tasks", "displayName": "Tasks", "type": "group", "multiple": true, "fields": [
+          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "format": "CAD-#" } },
+          { "uid": "name", "displayName": "Name", "type": "text" }
+        ] }
+      ]
+      """
+    And "Olive Owner" has created a "Plan" entry with:
+      """
+      { "title": "Harbor", "tasks": [{ "id": "CAD-5", "name": "a" }, { "id": "CAD-2", "name": "b" }] }
+      """
+    When Claude Desktop calls the tool "opencms_recount_ids" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor}", "field": "tasks", "mode": "order" }
+      """
+    Then the tool call succeeds
+    And the list "tasks" of the entry "Harbor" holds:
+      | id    | name |
+      | CAD-1 | a    |
+      | CAD-2 | b    |
+    When Claude Desktop calls the tool "opencms_recount_ids" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Harbor}", "field": "tasks", "mode": "sideways" }
+      """
+    Then the tool call fails saying "mode must be gaps or order"
 
   Scenario: Making a global field and changing it with tools
     When Claude Desktop calls the tool "opencms_global_fields" with:

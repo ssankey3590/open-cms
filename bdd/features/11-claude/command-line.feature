@@ -366,6 +366,72 @@ Feature: Claude's command line
     When Claude runs `opencms.py unique-field "Harbor Site" press_release title`
     Then the command fails with status 409 and code "duplicate_values"
 
+  Scenario: Numbering a list's items with Auto IDs, with parents and children
+    Given "Olive Owner" has created a "Press release" entry with:
+      """
+      { "title": "Launch", "contacts": [{ "name": "Ada" }, { "name": "Grace" }] }
+      """
+    When Claude runs `opencms.py auto-id-field "Harbor Site" press_release contacts --format 'PR-###' --parent --children`
+    Then the command succeeds
+    When "Olive Owner" sends GET "/api/projects/{project}/content-types/press_release"
+    Then the response contains:
+      """
+      { "schema": [{ "uid": "title" }, { "uid": "summary" }, { "uid": "contacts", "fields": [
+        { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "format": "PR-###", "start": 1, "recount": "manual" } },
+        { "uid": "parent", "displayName": "Parent ID", "type": "parent_id" },
+        { "uid": "children", "displayName": "Child IDs", "type": "child_ids" },
+        { "uid": "name" },
+        { "uid": "email" }
+      ] }] }
+      """
+    And the list "contacts" of the entry "Launch" holds:
+      | id     | name  |
+      | PR-001 | Ada   |
+      | PR-002 | Grace |
+    When Claude runs `opencms.py auto-id-field "Harbor Site" press_release contacts --format 'PR-#' --start 10 --recount automatic`
+    Then the command fails with status 409 and code "breaking_changes"
+
+  Scenario: An Auto ID needs a list of groups and a format with one run of #
+    When Claude runs `opencms.py auto-id-field "Harbor Site" press_release title --format 'PR-#'`
+    Then the command fails with status 400
+    And the command's error contains:
+      """
+      { "error": "\"title\" isn't a list of groups of content type \"press_release\"" }
+      """
+    When Claude runs `opencms.py auto-id-field "Harbor Site" press_release contacts --format 'PR'`
+    Then the command fails with status 400 and code "invalid_schema"
+
+  Scenario: Recounting a list's IDs, closing the gaps or by list order
+    Given the project has a content type "Plan" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "tasks", "displayName": "Tasks", "type": "group", "multiple": true, "fields": [
+          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "format": "CAD-#" } },
+          { "uid": "name", "displayName": "Name", "type": "text" }
+        ] }
+      ]
+      """
+    And "Olive Owner" has created a "Plan" entry with:
+      """
+      { "title": "Harbor", "tasks": [{ "id": "CAD-5", "name": "a" }, { "id": "CAD-2", "name": "b" }] }
+      """
+    When Claude runs `opencms.py recount-ids "Harbor Site" {entry:Harbor} tasks`
+    Then the command succeeds
+    And the list "tasks" of the entry "Harbor" holds:
+      | id    | name |
+      | CAD-2 | a    |
+      | CAD-1 | b    |
+    When Claude runs `opencms.py recount-ids "Harbor Site" {entry:Harbor} tasks --mode order`
+    Then the command succeeds
+    And the list "tasks" of the entry "Harbor" holds:
+      | id    | name |
+      | CAD-1 | a    |
+      | CAD-2 | b    |
+    And the latest version in the history of the entry "Harbor" is "ids_recounted"
+    When Claude runs `opencms.py recount-ids "Harbor Site" {entry:Harbor} title`
+    Then the command fails with status 400
+
   Scenario: Reading a spreadsheet into a table field, and exporting it again
     Given the project has a content type "Budget plan" with fields:
       | uid    | name   | type  | required |

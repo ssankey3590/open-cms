@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  FIELD_TYPE_INFO,
   blockTitleProblem,
   referencedGlobalFields,
   resolveSchema,
@@ -154,5 +155,87 @@ describe('resolveSchema and helpers', () => {
     expect(toUid('Project Title')).toBe('project_title');
     expect(toUid('  2nd Phase! ')).toBe('f_2nd_phase');
     expect(toUid('!!!')).toBe('field');
+  });
+});
+
+describe('validateSchema: Auto ID, Parent ID and Child IDs', () => {
+  const autoId = (options: object = { format: 'CAD-#' }, extra: object = {}) => ({ uid: 'id', displayName: 'ID', type: 'auto_id', options, ...extra });
+  const parent = (extra: object = {}) => ({ uid: 'parent', displayName: 'Parent', type: 'parent_id', ...extra });
+  const children = (extra: object = {}) => ({ uid: 'children', displayName: 'Children', type: 'child_ids', ...extra });
+  const name = { uid: 'name', displayName: 'Name', type: 'text' };
+  const tasks = (fields: object[], extra: object = {}) => ({ uid: 'tasks', displayName: 'Tasks', type: 'group', multiple: true, fields, ...extra });
+  const info = FIELD_TYPE_INFO as Record<string, { label: string } | undefined>;
+
+  it('names the three field types', () => {
+    expect(info.auto_id?.label).toBe('Auto ID');
+    expect(info.parent_id?.label).toBe('Parent ID');
+    expect(info.child_ids?.label).toBe('Child IDs');
+  });
+
+  it('accepts a list of groups with one of each and the Auto ID’s settings', () => {
+    expect(issuesOf([title, tasks([autoId(), parent(), children(), name])])).toEqual([]);
+    expect(issuesOf([title, tasks([autoId({ format: 'CAD-###', start: 0, recount: 'on_remove' }), name])])).toEqual([]);
+    expect(issuesOf([title, tasks([autoId({ format: 'T-#', recount: 'manual' }), name])])).toEqual([]);
+  });
+
+  it('puts an Auto ID directly in a list of groups, one per list', () => {
+    const where = 'An Auto ID goes directly in a list of groups';
+    expect(issuesOf([title, autoId()])).toEqual([{ path: [1, 'type'], message: where }]);
+    expect(issuesOf([title, { uid: 'g', displayName: 'G', type: 'group', fields: [autoId()] }])).toEqual([{ path: [1, 'fields', 0, 'type'], message: where }]);
+    expect(issuesOf([title, tasks([autoId(), { ...autoId(), uid: 'id2' }])])).toEqual([{ path: [1, 'fields', 1, 'type'], message: 'A list can have one Auto ID' }]);
+  });
+
+  it('keeps the list out of other lists, modular blocks, global fields, sections and reusable blocks', () => {
+    const nested = 'A list with Auto IDs can’t be inside another list, modular blocks, a global field, a section or a reusable block';
+    expect(issuesOf([title, { uid: 'outer', displayName: 'Outer', type: 'group', multiple: true, fields: [tasks([autoId()])] }]))
+      .toEqual([{ path: [1, 'fields', 0, 'fields', 0, 'type'], message: nested }]);
+    expect(issuesOf([title, { uid: 'b', displayName: 'B', type: 'blocks', blocks: [{ uid: 'x', displayName: 'X', type: 'group', fields: [tasks([autoId()])] }] }]))
+      .toEqual([{ path: [1, 'blocks', 0, 'fields', 0, 'fields', 0, 'type'], message: nested }]);
+    expect(issuesOf([tasks([autoId()])], { isGlobalField: true })).toEqual([{ path: [0, 'fields', 0, 'type'], message: nested }]);
+    expect(issuesOf([tasks([autoId()])], { isSection: true })).toEqual([{ path: [0, 'fields', 0, 'type'], message: nested }]);
+    expect(issuesOf([tasks([autoId()])], { isBlock: true })).toEqual([{ path: [0, 'fields', 0, 'type'], message: nested }]);
+  });
+
+  it('doesn’t let a list with Auto IDs be translatable', () => {
+    expect(issuesOf([title, tasks([autoId(), name], { localized: true })])).toEqual([{ path: [1, 'localized'], message: 'A list with Auto IDs can’t be translatable' }]);
+  });
+
+  it('needs an Auto ID in the list for a Parent ID or Child IDs, one of each', () => {
+    const first = 'Add an Auto ID to this list first';
+    expect(issuesOf([title, tasks([parent(), children(), name])])).toEqual([
+      { path: [1, 'fields', 0, 'type'], message: first },
+      { path: [1, 'fields', 1, 'type'], message: first },
+    ]);
+    expect(issuesOf([title, tasks([autoId(), parent(), parent({ uid: 'parent2' }), children(), children({ uid: 'children2' })])])).toEqual([
+      { path: [1, 'fields', 2, 'type'], message: 'A list can have one Parent ID' },
+      { path: [1, 'fields', 4, 'type'], message: 'A list can have one Child IDs field' },
+    ]);
+  });
+
+  it('doesn’t let them be multiple, required, unique or translatable', () => {
+    const cases = [
+      { label: 'Auto ID', index: 0, list: (flag: object) => tasks([autoId(undefined, flag), name]) },
+      { label: 'Parent ID', index: 1, list: (flag: object) => tasks([autoId(), parent(flag), name]) },
+      { label: 'Child IDs', index: 1, list: (flag: object) => tasks([autoId(), children(flag), name]) },
+    ];
+    for (const { label, index, list } of cases) {
+      const at = (flag: string) => issuesOf([title, list({ [flag]: true })]);
+      expect(at('multiple')).toContainEqual({ path: [1, 'fields', index, 'multiple'], message: `${label} fields hold one value` });
+      expect(at('required')).toContainEqual({ path: [1, 'fields', index, 'required'], message: `${label} fields can’t be required` });
+      expect(at('unique')).toContainEqual({ path: [1, 'fields', index, 'unique'], message: `${label} fields can’t be unique` });
+      expect(at('localized')).toContainEqual({ path: [1, 'fields', index, 'localized'], message: `${label} fields can’t be translatable` });
+    }
+  });
+
+  it('checks the ID format, start number and recount setting', () => {
+    const format = (f: string) => issuesOf([title, tasks([autoId({ format: f })])]);
+    expect(format('CAD')).toEqual([{ path: [1, 'fields', 0, 'options', 'format'], message: 'Put one run of # where the number goes' }]);
+    expect(format('CAD-#!')).toEqual([{ path: [1, 'fields', 0, 'options', 'format'], message: 'Use only letters, digits, spaces and - _ . / : around the number' }]);
+    expect(format('C'.repeat(30) + '#')).toEqual([{ path: [1, 'fields', 0, 'options', 'format'], message: 'At most 30 characters' }]);
+    for (const options of [{ format: 'CAD-#', start: -1 }, { format: 'CAD-#', start: 1.5 }, { format: 'CAD-#', recount: 'sometimes' }, {}]) {
+      const found = issuesOf([title, tasks([autoId(options)])]);
+      expect(found.length, JSON.stringify(options)).toBeGreaterThan(0);
+      expect(found[0]!.path.slice(0, 4)).toEqual([1, 'fields', 0, 'options']);
+    }
   });
 });

@@ -159,3 +159,42 @@ describe('buildEntryValidator (partial, for drafts)', () => {
     });
   });
 });
+
+describe('Auto ID, Parent ID and Child IDs values', () => {
+  const tasks: FieldDef[] = [{
+    uid: 'tasks', displayName: 'Tasks', type: 'group', multiple: true, fields: [
+      { uid: 'id', displayName: 'ID', type: 'auto_id', options: { format: 'CAD-###' } },
+      { uid: 'parent', displayName: 'Parent', type: 'parent_id' },
+      { uid: 'children', displayName: 'Children', type: 'child_ids' },
+      { uid: 'name', displayName: 'Name', type: 'text' },
+    ],
+  } as unknown as FieldDef];
+  const errors = (values: object, partial = false) => {
+    const r = buildEntryValidator(tasks, {}, { partial }).safeParse(values);
+    return r.success ? {} : entryErrors(r.error);
+  };
+
+  it('starts a new item with no ID, no parent and no children yet', () => {
+    expect(initialItem(tasks[0]!)).toEqual({ id: null, parent: null, children: [], name: '' });
+  });
+
+  it('accepts IDs in the format, a parent ID or none, and a list of child IDs', () => {
+    const items = [
+      { id: 'CAD-001', parent: null, children: ['CAD-002'], name: 'Dig' },
+      { id: 'CAD-002', parent: 'CAD-001', children: [], name: 'Pour' },
+      { id: null, parent: null, children: [], name: 'Not numbered yet' },
+    ];
+    expect(errors({ tasks: items })).toEqual({});
+    expect(errors({ tasks: items }, true)).toEqual({});
+    expect(buildEntryValidator(tasks).parse({ tasks: items })).toEqual({ tasks: items });
+  });
+
+  it('refuses an ID that isn’t written in the format', () => {
+    expect(errors({ tasks: [{ id: 'CAD-1', parent: null, children: [], name: 'a' }] }, true)).toEqual({ 'tasks.0.id': 'Doesn’t match the ID format CAD-###' });
+  });
+
+  it('refuses values of the wrong type', () => {
+    const found = errors({ tasks: [{ id: 7, parent: ['CAD-001'], children: 'CAD-002', name: 'a' }] }, true);
+    expect(Object.keys(found).sort()).toEqual(['tasks.0.children', 'tasks.0.id', 'tasks.0.parent']);
+  });
+});
