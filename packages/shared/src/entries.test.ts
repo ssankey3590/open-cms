@@ -159,3 +159,45 @@ describe('buildEntryValidator (partial, for drafts)', () => {
     });
   });
 });
+
+describe('Auto ID, Parent ID and Child IDs values', () => {
+  const tasks: FieldDef[] = [{
+    uid: 'tasks', displayName: 'Tasks', type: 'group', multiple: true, fields: [
+      { uid: 'id', displayName: 'ID', type: 'auto_id', options: { prefix: 'CAD-', digits: 3 } },
+      { uid: 'parent', displayName: 'Parent', type: 'parent_id' },
+      { uid: 'children', displayName: 'Children', type: 'child_ids' },
+      { uid: 'name', displayName: 'Name', type: 'text' },
+    ],
+  } as unknown as FieldDef];
+  const errors = (values: object, partial = false) => {
+    const r = buildEntryValidator(tasks, {}, { partial }).safeParse(values);
+    return r.success ? {} : entryErrors(r.error);
+  };
+
+  it('starts a new item with no ID, no parent and no children yet', () => {
+    expect(initialItem(tasks[0]!)).toEqual({ id: null, parent: null, children: [], name: '' });
+  });
+
+  it('accepts IDs with the prefix and digits, a parent ID or none, and a list of child IDs', () => {
+    const items = [
+      { id: 'CAD-001', parent: null, children: ['CAD-002'], name: 'Dig' },
+      { id: 'CAD-002', parent: 'CAD-001', children: [], name: 'Pour' },
+      { id: null, parent: null, children: [], name: 'Not numbered yet' },
+    ];
+    expect(errors({ tasks: items })).toEqual({});
+    expect(errors({ tasks: items }, true)).toEqual({});
+    expect(buildEntryValidator(tasks).parse({ tasks: items })).toEqual({ tasks: items });
+  });
+
+  it('refuses an ID with another prefix or without the digits: entries can’t change the prefix', () => {
+    expect(errors({ tasks: [
+      { id: 'CAD-1', parent: null, children: [], name: 'a' },
+      { id: 'X-002', parent: null, children: [], name: 'b' },
+    ] }, true)).toEqual({ 'tasks.0.id': 'Should look like CAD-001', 'tasks.1.id': 'Should look like CAD-001' });
+  });
+
+  it('refuses values of the wrong type', () => {
+    const found = errors({ tasks: [{ id: 7, parent: ['CAD-001'], children: 'CAD-002', name: 'a' }] }, true);
+    expect(Object.keys(found).sort()).toEqual(['tasks.0.children', 'tasks.0.id', 'tasks.0.parent']);
+  });
+});

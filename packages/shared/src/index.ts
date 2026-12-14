@@ -1,6 +1,7 @@
 export * from './permissions';
 export * from './org';
 export * from './fields';
+export * from './autoIds';
 export * from './textPattern';
 export * from './entries';
 export * from './schemaDiff';
@@ -10,6 +11,7 @@ export * from './formLayout';
 export * from './sections';
 export * from './reusableBlocks';
 export * from './blockGroups';
+export * from './blockSections';
 export * from './workflow';
 export * from './workflowStages';
 export * from './trash';

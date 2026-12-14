@@ -22,9 +22,11 @@ export function readClip(text: string | null): CopiedField | null {
   try {
     const value = JSON.parse(text) as { format?: unknown; field?: unknown; blockType?: unknown };
     if (value?.format !== FORMAT || !value.field || typeof value.field !== 'object') return null;
-    // A block type is a group with a titleField, which a group itself can't have.
-    const { titleField, ...field } = value.field as { titleField?: unknown };
-    if (titleField !== undefined && (typeof titleField !== 'string' || (field as { type?: unknown }).type !== 'group')) return null;
+    // A block type is a group with a titleField and startsSection, which a group itself can't have.
+    const { titleField, startsSection, ...field } = value.field as { titleField?: unknown; startsSection?: unknown };
+    const isGroup = (field as { type?: unknown }).type === 'group';
+    if (titleField !== undefined && (typeof titleField !== 'string' || !isGroup)) return null;
+    if (startsSection !== undefined && (typeof startsSection !== 'boolean' || !isGroup)) return null;
     if (!fieldDefSchema.safeParse(field).success) return null;
     return { field: value.field as FieldDef, blockType: value.blockType === true };
   } catch {

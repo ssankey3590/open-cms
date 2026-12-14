@@ -10,6 +10,7 @@ import type { ProjectRepos } from '../db/projectScope';
 import type { ContentTypeDoc, ContentTypeVersionDoc } from '../db/schema';
 import { badRequest, stale } from '../http/errors';
 import { recordAudit, target } from './audit';
+import { rewriteIdsOfEntries } from './autoIds';
 import { moveEntryValues } from './fieldMoves';
 import { diffContentType, snapshotContentType } from './schemas';
 import { rebuildSearch } from './search';
@@ -103,12 +104,16 @@ export async function saveContentType(
 
   await snapshotContentType(repos, { uid, version, ...next }, globalFields, reason, actorId, session);
   const entriesMoved = await moveEntryValues(repos, uid, version, moves, before, after, actorId, session);
+  // Lists that gained an Auto ID number their items; new ID settings rewrite the IDs.
+  const entriesNumbered = await rewriteIdsOfEntries(repos, uid, version, before, after, actorId, session);
   // The keys entries' unique values reserve (409 duplicate_values while entries share one).
   if (moves.length || uniqueSignature(before) !== uniqueSignature(after)) await recomputeUniqueKeys(repos, uid, after, session);
   // What the search looks in (text fields added, removed, renamed or moved).
   if (moves.length || searchSignature(before) !== searchSignature(after)) await rebuildSearch(repos, uid, after, session);
   await recordAudit({
     projectId: repos.projectId, actorId, action: 'content_type.updated', target: target('content_type', uid),
-    details: { version, changes: changes.map(c => `${c.path}: ${c.message}`), ...(moves.length && { moves, entriesMoved }), ...details },
+    details: {
+      version, changes: changes.map(c => `${c.path}: ${c.message}`), ...(moves.length && { moves, entriesMoved }), ...(entriesNumbered && { entriesNumbered }), ...details,
+    },
   }, session);
 }

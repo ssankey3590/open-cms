@@ -16,7 +16,9 @@ import {
   type EntryValues,
   type EntryView,
   type FieldDef,
+  type IdCounters,
   type OutputFormat,
+  type RecountOrder,
   type ScheduleAction,
   type CustomStage,
   type WorkflowStage,
@@ -58,7 +60,9 @@ import { placeAfter } from '../../utils/reorder';
 import { dragRowSx, useDragReorder } from '../../utils/useDragReorder';
 import { AssetContext, useAssetSource } from '../../components/form/assetContext';
 import { DiagramContext, useDiagramSource } from '../../components/form/diagramContext';
+import { IdContext, type IdSource } from '../../components/form/idContext';
 import { ReferenceContext, useReferenceSource } from '../../components/form/referenceContext';
+import { RecountIdsDialog } from './RecountIdsDialog';
 import { DocumentEditor } from './DocumentEditor';
 import { DocumentPanel } from './DocumentPanel';
 import { pickTemplate, useTemplateChoice } from './documentPreview';
@@ -82,19 +86,25 @@ const NAV_WIDTH = 240;   // the steps drawer's
 export function EntryEditorPage() {
   const { projectId, entryId } = useParams<{ projectId: string; entryId: string }>();
   const entry = useApi<Entry>(`/projects/${projectId}/entries/${entryId}`);
+  // Whether "Add to release…" shows: the caller's project permissions. Loaded before the editor
+  // shows, so the button doesn't come in late and push the others along under the pointer.
+  const access = useApi<ProjectAccess>(`/projects/${projectId}/me`);
   const back = { label: 'Entries', to: `/projects/${projectId}?tab=entries` };
   // Set by a reload that should show the last page (one just added with a new section).
   const [openLastPage, setOpenLastPage] = useState(false);
   const reload = (lastPage = false) => { setOpenLastPage(lastPage); entry.reload(); };
 
   // Full width: the steps stay on the left beside the form or the document (and its panel).
-  if (entry.loading && !entry.data) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
+  if ((entry.loading && !entry.data) || (access.loading && !access.data)) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
   if (!entry.data) return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{entry.error || 'Entry not found'}</ErrorText></AppShell>;
 
   return (
     <AppShell breadcrumbs={[back]} fullWidth>
       {/* Re-mounted after a reload, so the form starts from the server's version. */}
-      <Editor key={`${entry.data.id}:${entry.data.version}`} projectId={projectId!} saved={entry.data} onReload={reload} openLastPage={openLastPage} />
+      <Editor
+        key={`${entry.data.id}:${entry.data.version}`} projectId={projectId!} saved={entry.data} onReload={reload} openLastPage={openLastPage}
+        canManageReleases={!!access.data?.permissions.includes('releases.manage')}
+      />
     </AppShell>
   );
 }
@@ -104,19 +114,18 @@ const errorsOf = (validator: ReturnType<typeof buildEntryValidator>, values: Ent
   return r.success ? {} : entryErrors(r.error);
 };
 
-function Editor({ projectId, saved, onReload, openLastPage }: {
+function Editor({ projectId, saved, onReload, openLastPage, canManageReleases }: {
   projectId: string;
   saved: Entry;
   onReload: (lastPage?: boolean) => void;
   openLastPage: boolean;
+  canManageReleases: boolean;
 }) {
   const navigate = useNavigate();
   const { user, savePreferences } = useAuth();
   const base = `/projects/${projectId}/entries/${saved.id}`;
   const schema = saved.contentType.schema;
   const scheduled = useApi<ScheduledList>(`/projects/${projectId}/scheduled?entry=${saved.id}`);
-  // Whether "Add to release…" shows: the caller's project permissions.
-  const access = useApi<ProjectAccess>(`/projects/${projectId}/me`);
   const upcoming = scheduled.data?.upcoming ?? [];
   // A flexible document's pages (a blocks field using the team's sections) are navigated
   // one by one after the steps, so that field leaves its step (and a step it empties).
@@ -203,6 +212,9 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
   // Read by the save callback, which outlives renders.
   const versionRef = useRef(saved.version);
   const restoredFromRef = useRef<number | undefined>(undefined);
+  // The highest number each list with Auto IDs has given out, per the saved entry and
+  // this form session (a removed unsaved item doesn't free its number again).
+  const idMarks = useRef<IdCounters>({ ...saved.idCounters });
 
   const saverRef = useRef<Autosaver<EntryValues> | null>(null);
   useEffect(() => {
@@ -219,6 +231,9 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
         const res = await api<Entry>(base, 'PUT', { fields: v, version: versionRef.current, ...(restoredFrom && { restoredFrom }) });
         versionRef.current = res.version;
         restoredFromRef.current = undefined;
+        // The server may have numbered items the form hasn't (the document view): never
+        // fall behind the numbers it has given out.
+        for (const [key, n] of Object.entries(res.idCounters)) idMarks.current[key] = Math.max(idMarks.current[key] ?? -Infinity, n);
         setMeta(res);
       },
     });
@@ -241,6 +256,15 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
   // choose to edit anyway (never in the middle of your own edits).
   const presence = usePresence(projectId, saved.id);
   const canEdit = meta.actions.canEdit && status !== 'conflict' && !presence.warning?.blocking;
+  // A list with Auto IDs asks for its counter (the form numbers new items itself) and, when
+  // the entry can be edited, offers its Recount IDs button.
+  const [recounting, setRecounting] = useState<{ key: string; name: string } | null>(null);
+  const idSource: IdSource = {
+    counterFor: key => idMarks.current[key],
+    noteCounter: (key, counter) => { idMarks.current[key] = Math.max(idMarks.current[key] ?? -Infinity, counter); },
+    // Read by the form's ID lists; absent when the entry can't be edited.
+    onRecount: canEdit ? (key: string, name: string) => setRecounting({ key, name }) : undefined,
+  };
   const fullErrors = useMemo(() => errorsOf(fullValidator, values), [fullValidator, values]);
   // Shown once typing pauses, so a half-typed email isn't flagged mid-word.
   const debouncedValues = useDebounced(values, 600);
@@ -374,6 +398,32 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
     else void saver().flush();
   }
 
+  // Numbers a list's items again on request (POST /recount-ids): the entry is saved
+  // first, and the recounted one is loaded back the way a restored version is — the form
+  // remounts, the autosaver takes the values as saved, the counters start over.
+  async function recountIds(mode: RecountOrder) {
+    const key = recounting?.key;
+    setRecounting(null);
+    setActionError('');
+    if (!key) return;
+    if (!(await saver().flush())) {
+      setActionError('Your latest changes couldn’t be saved, so the IDs weren’t recounted.');
+      return;
+    }
+    try {
+      const res = await api<Entry>(`${base}/recount-ids`, 'POST', { field: key, mode, version: versionRef.current });
+      applyEntry(res);
+      idMarks.current = { ...res.idCounters };
+      const next = { ...initialValues(schema), ...res.fields };
+      setValues(next);
+      setServerErrors({});
+      saver().reset(next);
+      setFormKey(k => k + 1);
+    } catch (err) {
+      setActionError(errorMessage(err));
+    }
+  }
+
   async function remove() {
     if (!confirm(`Move "${meta.title || 'Untitled'}" to the Trash? It leaves every environment now, and can be restored from the Trash for ${TRASH_RETENTION_DAYS} days before it's deleted for good.`)) return;
     try {
@@ -479,6 +529,7 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
   );
 
   return (
+    <IdContext.Provider value={idSource}>
     <ReferenceContext.Provider value={references}>
       <AssetContext.Provider value={assets}><DiagramContext.Provider value={diagrams}>
         <Stack spacing={3}>
@@ -538,7 +589,7 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
               {(meta.actions.canPublish || meta.actions.canUnpublish) && (
                 <Button variant="outlined" disabled={status === 'conflict'} onClick={() => setPublishing(true)}>Publish</Button>
               )}
-              {!!access.data?.permissions.includes('releases.manage') && (
+              {canManageReleases && (
                 <Button variant="outlined" onClick={() => setAddingToRelease(true)}>Add to release…</Button>
               )}
               {meta.actions.canExport && (
@@ -782,9 +833,19 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
           />
 
           <ExportNotice projectId={projectId} made={madeLatest} onClose={() => setMadeExport(null)} />
+
+          {recounting && (
+            <RecountIdsDialog
+              open
+              name={recounting.name}
+              onClose={() => setRecounting(null)}
+              onConfirm={mode => void recountIds(mode)}
+            />
+          )}
         </Stack>
       </DiagramContext.Provider></AssetContext.Provider>
     </ReferenceContext.Provider>
+    </IdContext.Provider>
   );
 }
 
@@ -871,6 +932,8 @@ function describeVersion(v: EntryVersion, stages: readonly CustomStage[]): strin
     case 'restored': return `Restored version ${v.restoredFrom}`;
     case 'workflow': return v.transition ? `${stageLabel(v.transition.from, stages)} → ${stageLabel(v.transition.to, stages)}` : 'Workflow';
     case 'moved': return 'Fields moved in the content type';
+    case 'ids_recounted': return 'IDs recounted';
+    case 'ids_assigned': return 'IDs numbered by a content model change';
     case 'restored_from_trash': return 'Restored from the Trash';
   }
 }

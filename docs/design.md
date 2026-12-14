@@ -207,7 +207,7 @@ repeat counts are capped when the pattern compiles, and backreferences and looka
 at schema validation. A pattern must match the whole value.
 
 - **References** store entry ids; `refTo` lists the content types they may link to.
-- **Modular blocks** are a list of `{ _block: <block type uid>, …fields }`, each item validated against its own block type; no blocks inside blocks. Items of a block type later removed stay in drafts but block review and publishing.
+- **Modular blocks** are a list of `{ _block: <block type uid>, …fields }`, each item validated against its own block type; no blocks inside blocks. Items of a block type later removed stay in drafts but block review and publishing. A block type with `startsSection` ("Start new section" in the builder, on a content type's own options or a block group's) starts a new section at each of its blocks: the entry editor shows a long list one section at a time and mounts only that section's controls (`blockSections` in `shared/blockSections.ts`: sections named by the block's title field, else its type; blocks before the first boundary are "Opening blocks"; a list with no boundary is paged `BLOCK_PAGE_SIZE` (10) at a time, and a longer section is shown in parts of that size, "Intro, part 2 of 3", so the editor never mounts more than 10 blocks of a list; new blocks go after the last block shown). It only changes what the editor shows: values, saves, validation, documents and delivery always cover the whole list, and the section list marks sections holding a problem.
 - **Flexible documents** are content types with a top-level blocks field marked `library`: its block types are the team's **sections**, and writers add pages (one section each) as they write. See *Flexible documents* below.
 - **Reusable blocks** are block types defined once for the project and offered by the blocks fields of many content types, each at a version. See *Reusable blocks* below.
 - **Block groups** are sets of block options saved once and offered by many blocks fields, of one content type or of the whole project, each field at a version plus options of its own. See *Block groups* below.
@@ -512,6 +512,34 @@ race into the same refusal (`services/uniqueValues.ts`).
   `trashedUniqueKeys`. Making a field unique while live entries share a value is refused with
   `409 duplicate_values` listing them; it can't be acknowledged away.
 - Delivery, GraphQL and the generated types don't change: uniqueness is a rule for saves only.
+
+**Auto IDs.** A top-level `group` with `multiple: true` may contain one `auto_id` field, with
+`options: { prefix, digits, start, recount: 'manual' | 'on_remove' }`, and at most one each of
+`parent_id` and `child_ids`. These fields are not required, multiple, unique or translatable; the
+list cannot be localized or nested in another list, blocks, a global field, team section or reusable
+block. A `parent_id` stores the linked item's current ID (or null), and `child_ids` is derived in
+list order. `idCounters` on each entry is keyed by the list's field path and keeps the highest number
+given out, so that, with `recount: 'manual'` (Keep IDs), a removed ID is never reused.
+`recount: 'on_remove'` (Recount automatically) closes gaps
+when an item is removed, and clears Parent IDs that pointed at the removed item (IDs up to the
+counter that no item holds; higher ones are for items numbered in the same save). Adding Auto ID to a populated list assigns IDs in list order.
+
+Every server save path numbers missing IDs and synchronizes parent and child references; the form
+uses the same implementation in `packages/shared/src/autoIds.ts`, so preview and persisted values
+agree. Shared validation rejects malformed prefixes and options, invalid IDs or parent references,
+self-parenting and cycles with field-path errors. Content type saves that add Auto ID or change its
+prefix, digits or start rewrite the IDs and their references in all entries, history snapshots and
+published copies in the content type save's transaction. Prefix or digit changes need confirmation
+and reformat existing IDs; changing the start renumbers in existing order. Those history snapshots
+use reason `ids_assigned`.
+
+`POST /projects/:id/entries/:entryId/recount-ids { field, mode: 'gaps'|'order', version }` explicitly
+renumbers a list (`gaps` closes gaps in current order; `order` numbers by list position), then
+synchronizes parents and children and adds an `ids_recounted` history snapshot. Delivery returns each
+list item with `id`, `parent` and `children`; REST `where` can filter `id` and `parent`, GraphQL
+exposes them as `String` and `[String]`, and TypeScript type generation includes the same properties.
+Spreadsheet export includes ID columns, including Child IDs; import preserves IDs provided by the
+file, numbers items that have none, and treats Child IDs as export-only.
 
 ---
 

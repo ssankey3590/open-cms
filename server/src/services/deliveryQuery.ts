@@ -27,6 +27,7 @@ function kindOf(f: FieldDef): ValueKind | null {
     case 'number': return 'number';
     case 'boolean': return 'boolean';
     case 'text': case 'multiline': case 'select': case 'date': case 'reference': return 'string';   // a reference is its entry id
+    case 'auto_id': case 'parent_id': case 'child_ids': return 'string';   // Child IDs match when one of them does
     default: return null;   // groups and blocks aren't comparable
   }
 }

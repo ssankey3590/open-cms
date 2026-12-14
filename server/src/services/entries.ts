@@ -203,6 +203,7 @@ export async function entryDto(entry: EntryDoc, ctx: ContentTypeContext, access:
     translations: entry.translations ?? {},
     ...projectLocales(project ?? {}),   // locales and defaultLocale
     version: entry.version,
+    idCounters: entry.idCounters ?? {},   // the highest number each list with an Auto ID has given out
     workflowStage: entry.workflowStage,
     stageName: stageLabel(entry.workflowStage, access.stages),
     contentTypeVersion: entry.contentTypeVersion,
