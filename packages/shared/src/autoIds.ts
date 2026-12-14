@@ -137,6 +137,20 @@ function renumber(list: IdList, items: unknown[], numbers: Map<number, number>):
   });
 }
 
+// Clears the Parent IDs that point at a removed item: one of the list's IDs given out
+// before (up to `counter`) that no item holds now. Recount automatically may give that
+// number to another item. Higher IDs are for items numbered in this same save.
+function withoutRemovedParents(list: IdList, items: unknown[], counter?: number): unknown[] {
+  if (!list.parent || counter === undefined) return items;
+  const held = new Set(items.map(item => (isObject(item) ? item[list.field] : undefined)));
+  return items.map(item => {
+    if (!isObject(item)) return item;
+    const parent = item[list.parent!];
+    const n = idNumber(list, parent);
+    return n !== null && n <= counter && !held.has(parent) ? { ...item, [list.parent!]: null } : item;
+  });
+}
+
 // Closes the gaps between the items' numbers (the same number gets the same new one, so a
 // clash is still reported), keeping their order, from the start number.
 function closeGaps(list: IdList, items: unknown[], only: (i: number) => boolean): { numbers: Map<number, number>; last: number } {
@@ -156,6 +170,7 @@ export function assignIds<T>(list: IdList, items: T[], counter?: number): { item
   let out = copy(items);
   let base: number;
   if (list.recount === 'on_remove') {
+    out = withoutRemovedParents(list, out, counter);
     const { numbers, last } = closeGaps(list, out, () => true);
     out = renumber(list, out, numbers);
     base = last;

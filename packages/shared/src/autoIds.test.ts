@@ -131,6 +131,46 @@ describe('assignIds (Recount automatically)', () => {
       { id: 'CAD-3', parent: 'CAD-2', children: [] },
     ]);
   });
+
+  it('clears the Parent IDs of a removed item instead of pointing them at the item that gets its number', () => {
+    // CAD-1 was removed: its number goes to the next item, so its children have no parent now.
+    const r = assignIds(auto, [
+      { id: 'CAD-2', parent: 'CAD-1' },
+      { id: 'CAD-3', parent: 'CAD-2' },
+      { id: 'CAD-4', parent: 'CAD-1' },
+    ], 4);
+    expect(r.items).toEqual([
+      { id: 'CAD-1', parent: null, children: ['CAD-2'] },
+      { id: 'CAD-2', parent: 'CAD-1', children: [] },
+      { id: 'CAD-3', parent: null, children: [] },
+    ]);
+    // CAD-3, the last item, was removed: a new item gets its number, not its children.
+    expect(assignIds(auto, [{ id: 'CAD-1' }, { id: 'CAD-2', parent: 'CAD-3' }, { id: null }], 3).items).toEqual([
+      { id: 'CAD-1', parent: null, children: [] },
+      { id: 'CAD-2', parent: null, children: [] },
+      { id: 'CAD-3', parent: null, children: [] },
+    ]);
+  });
+
+  it('keeps Parent IDs that point at items numbered in the same save', () => {
+    expect(assignIds(auto, [{ name: 'a' }, { parent: 'CAD-1', name: 'b' }]).items).toEqual([
+      { id: 'CAD-1', parent: null, children: ['CAD-2'], name: 'a' },
+      { id: 'CAD-2', parent: 'CAD-1', children: [], name: 'b' },
+    ]);
+    expect(assignIds(auto, [{ id: 'CAD-1' }, { id: null, parent: 'CAD-3' }, { id: null }], 1).items).toEqual([
+      { id: 'CAD-1', parent: null, children: [] },
+      { id: 'CAD-2', parent: 'CAD-3', children: [] },
+      { id: 'CAD-3', parent: null, children: ['CAD-2'] },
+    ]);
+  });
+
+  it('keeps a Parent ID that points at an item whose ID isn’t the list’s (idProblems reports that one)', () => {
+    const r = assignIds(auto, [{ id: 'nope' }, { id: 'CAD-3', parent: 'nope' }], 3);
+    expect(r.items).toEqual([
+      { id: 'nope', parent: null, children: ['CAD-1'] },
+      { id: 'CAD-1', parent: 'nope', children: [] },
+    ]);
+  });
 });
 
 describe('recountIds', () => {

@@ -520,7 +520,8 @@ list cannot be localized or nested in another list, blocks, a global field, team
 block. A `parent_id` stores the linked item's current ID (or null), and `child_ids` is derived in
 list order. `idCounters` on each entry is keyed by the list's field path and tracks the next number
 so that, with `on_remove: 'keep'`, a removed ID is never reused. `on_remove: 'recount'` closes gaps
-when an item is removed. Adding Auto ID to a populated list assigns IDs in list order.
+when an item is removed, and clears Parent IDs that pointed at the removed item (IDs up to the
+counter that no item holds; higher ones are for items numbered in the same save). Adding Auto ID to a populated list assigns IDs in list order.
 
 Every server save path numbers missing IDs and synchronizes parent and child references; the form
 uses the same implementation in `packages/shared/src/autoIds.ts`, so preview and persisted values

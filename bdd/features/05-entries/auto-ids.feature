@@ -173,6 +173,40 @@ Feature: Auto IDs in entries
       | S2 | S1     | Till   |
       | S3 |        | Music  |
 
+  Scenario: Removing an item from a list that recounts automatically clears the Parent IDs that pointed at it
+    Given the project has a content type "Checklist" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "steps", "displayName": "Steps", "type": "group", "multiple": true, "fields": [
+          { "uid": "id", "displayName": "Step", "type": "auto_id", "options": { "prefix": "S", "recount": "on_remove" } },
+          { "uid": "parent", "displayName": "After", "type": "parent_id" },
+          { "uid": "children", "displayName": "Then", "type": "child_ids" },
+          { "uid": "text", "displayName": "Text", "type": "text" }
+        ] }
+      ]
+      """
+    And "Eddie Editor" has created a "Checklist" entry with:
+      """
+      { "title": "Opening", "steps": [{ "text": "Unlock" }, { "parent": "S1", "text": "Lights" }, { "parent": "S2", "text": "Till" }, { "parent": "S1", "text": "Music" }] }
+      """
+    Then the list "steps" of the entry "Opening" holds:
+      | id | parent | children | text   |
+      | S1 |        | S2, S4   | Unlock |
+      | S2 | S1     | S3       | Lights |
+      | S3 | S2     |          | Till   |
+      | S4 | S1     |          | Music  |
+    When "Eddie Editor" saves the entry "Opening" with:
+      """
+      { "title": "Opening", "steps": [{ "id": "S2", "parent": "S1", "text": "Lights" }, { "id": "S3", "parent": "S2", "text": "Till" }, { "id": "S4", "parent": "S1", "text": "Music" }] }
+      """
+    Then the request succeeds
+    And the list "steps" of the entry "Opening" holds:
+      | id | parent | children | text   |
+      | S1 |        | S2       | Lights |
+      | S2 | S1     |          | Till   |
+      | S3 |        |          | Music  |
+
   Scenario: Websites get the IDs and can find entries by them
     Given "Olive Owner" has created a "Plan" entry with:
       """

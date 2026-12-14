@@ -15,7 +15,8 @@ these IDs. Use them when items need stable identifiers, or when one item needs t
      default is 1.
    - **Start at**: the first number for each entry's list. The default is 1.
    - **When an item is removed**: **Keep IDs** (the default) never gives a removed item's number
-     out again, or **Recount automatically** closes the gaps after an item is removed.
+     out again, or **Recount automatically** closes the gaps after an item is removed. Items
+     whose parent was removed are left without a parent.
 
 The IDs are numbered separately in each entry. Adding Auto ID to a group list that already has
 items assigns IDs in their current list order.
