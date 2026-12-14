@@ -514,12 +514,13 @@ race into the same refusal (`services/uniqueValues.ts`).
 - Delivery, GraphQL and the generated types don't change: uniqueness is a rule for saves only.
 
 **Auto IDs.** A top-level `group` with `multiple: true` may contain one `auto_id` field, with
-`options: { prefix, digits, start, on_remove: 'keep' | 'recount' }`, and at most one each of
+`options: { prefix, digits, start, recount: 'manual' | 'on_remove' }`, and at most one each of
 `parent_id` and `child_ids`. These fields are not required, multiple, unique or translatable; the
 list cannot be localized or nested in another list, blocks, a global field, team section or reusable
 block. A `parent_id` stores the linked item's current ID (or null), and `child_ids` is derived in
-list order. `idCounters` on each entry is keyed by the list's field path and tracks the next number
-so that, with `on_remove: 'keep'`, a removed ID is never reused. `on_remove: 'recount'` closes gaps
+list order. `idCounters` on each entry is keyed by the list's field path and keeps the highest number
+given out, so that, with `recount: 'manual'` (Keep IDs), a removed ID is never reused.
+`recount: 'on_remove'` (Recount automatically) closes gaps
 when an item is removed, and clears Parent IDs that pointed at the removed item (IDs up to the
 counter that no item holds; higher ones are for items numbered in the same save). Adding Auto ID to a populated list assigns IDs in list order.
 
