@@ -1183,6 +1183,64 @@ describe.skipIf(!hasPython)('Claude skills', () => {
     expect(opencms('delete-project', P, '--confirm', 'release-six').code).toBe(0);
   });
 
+  it('number a list’s items with Auto IDs, link them to a parent and number them again', async () => {
+    // A project of its own, deleted at the end with everything in it.
+    const team = (opencms('teams').out as { id: string; name: string }[]).find(t => t.name === 'Demo Team')!.id;
+    expect(opencms('create-project', team, 'Release Seven').code).toBe(0);
+    const P = 'Release Seven';
+    const json = (v: unknown) => JSON.stringify(v);
+    expect(opencms('create-content-type', P, json({ title: 'Plan', titleField: 'title', schema: [
+      { uid: 'title', displayName: 'Title', type: 'text', required: true },
+      { uid: 'tasks', displayName: 'Tasks', type: 'group', multiple: true, fields: [{ uid: 'name', displayName: 'Name', type: 'text' }] },
+    ] })).out).toMatchObject({ uid: 'plan' });
+
+    // An ID and a Parent ID field: the items are numbered CAD-001, CAD-002… when they're saved.
+    const field = opencms('auto-id-field', P, 'plan', 'tasks', '--prefix', 'CAD-', '--digits', '3', '--parent');
+    expect(field.code, field.stderr).toBe(0);
+    expect(field.out.schema[1].fields).toMatchObject([
+      { uid: 'id', type: 'auto_id', options: { prefix: 'CAD-', digits: 3, start: 1, recount: 'manual' } }, { uid: 'parent', type: 'parent_id' }, { uid: 'name' }]);
+    const created = opencms('create-entry', P, 'plan', json({ title: 'Launch', tasks: [{ name: 'Design' }, { name: 'Build' }, { name: 'Test' }] }));
+    expect(created.code, created.stderr).toBe(0);
+    const id = created.out.id as string;
+    const tasks = created.out.fields.tasks as Record<string, unknown>[];
+    expect(tasks.map(t => t.id)).toEqual(['CAD-001', 'CAD-002', 'CAD-003']);
+
+    // Design removed and Test put under Build: CAD-001 isn't given out again until the list is recounted.
+    expect(opencms('update-entry', P, id, json({ tasks: [tasks[1], { ...tasks[2], parent: 'CAD-002' }] })).out.fields.tasks)
+      .toMatchObject([{ id: 'CAD-002', name: 'Build' }, { id: 'CAD-003', name: 'Test', parent: 'CAD-002' }]);
+    const recounted = opencms('recount-ids', P, id, 'tasks');
+    expect(recounted.code, recounted.stderr).toBe(0);
+    expect(recounted.out).toMatchObject({ entry: id, field: 'tasks', mode: 'gaps', ids: ['CAD-001', 'CAD-002'] });
+    expect(opencms('entry', P, id).out.fields.tasks).toMatchObject([{ id: 'CAD-001', name: 'Build' }, { id: 'CAD-002', name: 'Test', parent: 'CAD-001' }]);
+
+    // A new prefix rewrites the IDs the entry holds: refused until confirmed.
+    expect(opencms('auto-id-field', P, 'plan', 'tasks', '--prefix', 'T-', '--digits', '3'))
+      .toMatchObject({ code: 1, err: { status: 409, details: { code: 'breaking_changes' } } });
+
+    // The same through the MCP server, adding a Child IDs field.
+    const mcp = (...calls: [string, object][]) => {
+      const messages = [
+        { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+        ...calls.map(([name, args], n) => ({ jsonrpc: '2.0', id: n + 2, method: 'tools/call', params: { name, arguments: args } })),
+      ];
+      const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+      const parse = (s: string) => { try { return JSON.parse(s); } catch { return s; } };
+      return r.stdout.trim().split('\n').map(l => JSON.parse(l)).slice(1).map(reply => ({ failed: !!reply.result.isError, out: parse(reply.result.content[0].text) }));
+    };
+    const out = mcp(
+      ['opencms_auto_id_field', { project: P, content_type: 'plan', field: 'tasks', prefix: 'T-', digits: 2, parent: true, children: true, acknowledge_breaking_changes: true }],
+      ['opencms_recount_ids', { project: P, entry_id: id, field: 'tasks', mode: 'order' }],
+      ['opencms_get_entry', { project: P, entry_id: id }],
+    );
+    expect(out[0]).toMatchObject({ failed: false, out: { uid: 'plan' } });
+    expect(out[0]!.out.schema[1].fields).toMatchObject([
+      { uid: 'id', options: { prefix: 'T-', digits: 2 } }, { uid: 'children', type: 'child_ids' }, { uid: 'parent', type: 'parent_id' }, { uid: 'name' }]);
+    expect(out[1]).toMatchObject({ failed: false, out: { entry: id, mode: 'order', ids: ['T-01', 'T-02'] } });
+    expect(out[2]!.out.fields.tasks).toMatchObject([{ id: 'T-01', name: 'Build', children: ['T-02'] }, { id: 'T-02', name: 'Test', parent: 'T-01' }]);
+
+    expect(opencms('delete-project', P, '--confirm', 'release-seven').code).toBe(0);
+  });
+
   it('set up delivery and look after the project, team and organization', async () => {
     // In the project made by the steps above; the token is the seeded org admin's.
     const P = 'Tool Project';
