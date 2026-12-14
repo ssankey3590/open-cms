@@ -44,7 +44,7 @@ Every field has `uid`, `displayName` and `type`; optional on all: `helpText` (�
 | `parent_id` | none | another item's ID, or `null` | goes in a list with an Auto ID; see Auto IDs |
 | `child_ids` | none | `["CAD-2", "CAD-3"]` | worked out by the server; see Auto IDs |
 | `group` | `fields: [ … ]` (≥ 1), `printAs?: "table"` | `{ "subfield": value, … }` | `required` only with `multiple`; `printAs`: see below |
-| `blocks` | `blocks: [{ "uid", "displayName", "type": "group", "fields": [ … ], "titleField"? }]` (1–20), or `library: true` | `[{ "_block": "quote", "text": "…" }, …]` | always a list; no blocks inside blocks; `library`: see Flexible documents |
+| `blocks` | `blocks: [{ "uid", "displayName", "type": "group", "fields": [ … ], "titleField"?, "startsSection"? }]` (1–20), or `library: true` | `[{ "_block": "quote", "text": "…" }, …]` | always a list; no blocks inside blocks; `startsSection: true`: each block of that type starts a new section in the entry editor (editor display only); `library`: see Flexible documents |
 | `global_field` | `globalFieldUid: "address"`, `printAs?: "table"` | like a group | the global field must exist |
 
 With `multiple: true` the value is a list: `["a", "b"]`, or a list of objects for groups.

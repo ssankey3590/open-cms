@@ -140,7 +140,9 @@ export interface BlockSource { uid: string; version: number }
 // `source`: a reusable block's; its fields and titleField are then that version's,
 // which the server puts in on every save (withReusableBlocks). `fromGroup`: one of the
 // options of the block group its blocks field uses (blockGroups.ts), not the field's own.
-export type BlockDef = Omit<GroupField, 'required' | 'multiple' | 'printAs'> & { titleField?: string; source?: BlockSource; fromGroup?: boolean };
+// `startsSection`: each block of this type starts a new section of the list, which the
+// entry editor shows one at a time (blockSections.ts); nothing else reads it.
+export type BlockDef = Omit<GroupField, 'required' | 'multiple' | 'printAs'> & { titleField?: string; startsSection?: boolean; source?: BlockSource; fromGroup?: boolean };
 
 // Where a blocks field's options come from when it uses one of the project's block groups
 // (blockGroups.ts): the group and the version of it the content type was given.
@@ -314,6 +316,7 @@ export const fieldDefSchema: z.ZodMiniType<FieldDef> = z.lazy(() =>
       blocks: z.array(z.strictObject({
         uid: uidSchema, displayName: base.displayName, helpText: base.helpText, type: z.literal('group'), fields: z.array(fieldDefSchema),
         titleField: z.optional(uidSchema),
+        startsSection: z.optional(z.boolean()),
         source: z.optional(z.strictObject({ uid: uidSchema, version: z.int().check(z.positive()) })),
         fromGroup: z.optional(z.boolean()),
       })).check(z.maxLength(SCHEMA_LIMITS.maxBlockTypes)),

@@ -108,6 +108,23 @@ export function FieldSettings({ field, siblings, placement, uidLocked, isTitleFi
 
       <PlaceAfter {...placement} disabled={disabled} />
 
+      {isBlockType && (
+        <Stack spacing={0.5}>
+          <CheckboxField
+            label="Start new section"
+            checked={(field as BlockDef).startsSection === true}
+            disabled={disabled}
+            onChange={e => {
+              const next = { ...field } as BlockDef;
+              if (e.target.checked) next.startsSection = true;
+              else delete next.startsSection;
+              onChange(next as FieldDef);
+            }}
+          />
+          <Muted>Each block of this type starts a new section in the entry editor, which shows one section at a time so long lists stay quick to edit.</Muted>
+        </Stack>
+      )}
+
       {!isBlockType && <Stack direction="row" spacing={3} useFlexGap sx={{ flexWrap: 'wrap' }}>
         <CheckboxField
           label={field.type === 'blocks' ? 'Required (at least one block)' : 'Required'}
