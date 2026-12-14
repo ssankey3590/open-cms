@@ -2,10 +2,8 @@
 // `multiple` fields, nested fieldsets for groups. Values follow the shape that
 // @opencms/shared's initialValues() and buildEntryValidator() use; errors are keyed
 // by dotted path ('contacts.0.email', see entryErrors()).
-import { BLOCK_KEY, idListOf, initialBlock, initialItem, initialValues, isMarkdownField, markdownBlocks, type EntryValues, type FieldDef } from '@opencms/shared';
-import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
-import { BLOCK_KEY, blockSections, initialBlock, initialItem, initialValues, isMarkdownField, markdownBlocks, sectionOf, sectionsWithProblems, type EntryValues, type FieldDef } from '@opencms/shared';
-import { lazy, Suspense, useMemo, useRef, useState, useTransition, type ReactNode } from 'react';
+import { BLOCK_KEY, idListOf, blockSections, initialBlock, initialItem, initialValues, isMarkdownField, markdownBlocks, sectionOf, sectionsWithProblems, type EntryValues, type FieldDef } from '@opencms/shared';
+import { lazy, Suspense, useMemo, useRef, useTransition, useState, type ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
