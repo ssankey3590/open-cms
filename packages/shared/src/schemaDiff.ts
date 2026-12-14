@@ -1,6 +1,7 @@
 // Compares two versions of a schema so the builder can warn before a save that
 // could hide existing data or make existing entries invalid. Fields are matched by
 // uid within each level: a renamed uid is a removal plus an addition.
+import { formatId } from './autoIds';
 import type { FieldDef } from './fields';
 
 export interface SchemaChange {
@@ -103,6 +104,15 @@ function tightened(old: FieldDef, f: FieldDef): string[] {
     if (nc && (!oc || oc.join('\u0000') !== nc.join('\u0000'))) {
       out.push(`Columns are now ${nc.join(', ')}. Existing tables are fitted to them (by column name) when edited, and must match before review or publishing.`);
     }
+  }
+  if (old.type === 'auto_id' && f.type === 'auto_id') {
+    // Saving rewrites every entry's IDs (and the Parent and Child IDs pointing at them).
+    const [o, n] = [old.options ?? {}, f.options ?? {}];
+    const next = { prefix: n.prefix ?? '', digits: n.digits ?? 1 };
+    if ((o.prefix ?? '') !== next.prefix || (o.digits ?? 1) !== next.digits) {
+      out.push(`Now writes IDs like ${formatId(next, n.start ?? 1)}: existing IDs will be rewritten`);
+    }
+    if ((o.start ?? 1) !== (n.start ?? 1)) out.push(`Now starts at ${n.start ?? 1}: existing IDs will be numbered again`);
   }
   if (old.type === 'global_field' && f.type === 'global_field' && old.globalFieldUid !== f.globalFieldUid) {
     out.push(`Now uses global field "${f.globalFieldUid}" instead of "${old.globalFieldUid}"`);

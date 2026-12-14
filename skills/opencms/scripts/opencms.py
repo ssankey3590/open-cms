@@ -19,6 +19,8 @@ Configuration, first match wins:
   python3 opencms.py export-diagram <project> <entry id> process_flow --out ./out/
   python3 opencms.py import-diagram <project> <entry id> body flow.drawio        # a rich text field: adds it at the end
   python3 opencms.py set-caption <project> <entry id> hero "The new pier at dawn"
+  python3 opencms.py auto-id-field <project> tasks --prefix "CAD-" --digits 3 --parent   # items numbered CAD-001, CAD-002…
+  python3 opencms.py recount-ids <project> <entry id> tasks --mode order
 
 Every command prints JSON. On an error it prints {"error", "status", "details"}
 to stderr and exits 1; details carry validation issues to fix. When OpenCMS asks
@@ -1144,6 +1146,39 @@ class OpenCMS:
             f.pop("unique", None)
         return self.update_content_type(pid, content_type, {"schema": schema})
 
+    def auto_id_field(self, pid: str, content_type: str, field: str, prefix: str, digits: int = 1, start: int = 1,
+                      recount: str = "manual", parent: bool = False, children: bool = False, acknowledge: bool = False) -> dict:
+        """Numbers the items of a list of groups (a top-level group with multiple items) automatically: each item gets
+        an ID made of the prefix and its number, padded with zeros to `digits` ("CAD-007"), from `start` on. The list
+        gets an Auto ID field named "ID" (uid id), its options replaced if it has one already; parent=True also adds a
+        Parent ID field (another item's ID, or none) and children=True a Child IDs field (worked out from the others,
+        never sent). recount: "manual" keeps the IDs items have (default), "automatic" closes the gaps when an item is
+        removed. Changing the prefix, digits or start of a list that has items rewrites their IDs: refused (409
+        breaking_changes) until acknowledge=True. The prefix may hold letters, digits, spaces and - _ . / : only, at
+        most 30 characters (400 invalid_schema)."""
+        cur = self.content_type(pid, content_type)
+        schema = copy.deepcopy(cur["schema"])
+        f = next((x for x in schema if x.get("uid") == field), None)
+        if f is None or f.get("type") != "group" or not f.get("multiple"):
+            raise OpenCMSError(400, f'"{field}" isn\'t a list of groups of content type "{content_type}"')
+        fields = f["fields"]
+        options = {"prefix": prefix, "digits": digits, "start": start, "recount": "on_remove" if recount == "automatic" else "manual"}
+        auto = next((x for x in fields if x.get("type") == "auto_id"), None)
+        if auto:
+            auto["options"] = options
+        else:
+            taken = [x.get("uid") for x in fields]
+            auto = {"uid": "id" if "id" not in taken else unique_uid("auto_id", taken), "displayName": "ID", "type": "auto_id", "options": options}
+            fields.insert(0, auto)
+        at = fields.index(auto) + 1
+        for wanted, uid, name, kind in ((parent, "parent", "Parent ID", "parent_id"), (children, "children", "Child IDs", "child_ids")):
+            if not wanted or any(x.get("type") == kind for x in fields):
+                continue
+            fields.insert(at, {"uid": uid if not any(x.get("uid") == uid for x in fields) else unique_uid(kind, [x.get("uid") for x in fields]),
+                               "displayName": name, "type": kind})
+            at += 1
+        return self.update_content_type(pid, content_type, {"schema": schema}, acknowledge)
+
     def print_as_table(self, pid: str, content_type: str, field: str, table: bool = True) -> dict:
         """Shows a group field (uid, or group.uid inside a group) as a table in generated Word and PDF
         documents (table=False: as headings and values again). The entry form doesn't change."""
@@ -1176,6 +1211,23 @@ class OpenCMS:
         cur = self.entry(pid, eid)
         values = {**cur["fields"], **fields} if merge else fields
         return self.put(f"/projects/{pid}/entries/{eid}", {"fields": values, "version": cur["version"]})
+
+    def recount_ids(self, pid: str, eid: str, field: str, mode: str = "gaps") -> dict:
+        """Numbers a list of groups with an Auto ID again (an edit of the entry, as the list's "Recount IDs" does):
+        mode "gaps" closes the gaps between the items' numbers, keeping their order (CAD-2, CAD-5 → CAD-1, CAD-2);
+        "order" numbers them by their place in the list (CAD-1, CAD-2, CAD-3…). Parent IDs follow their items, Child
+        IDs are worked out again. Needs the right to edit the entry (403), and the entry's version (409
+        stale_version). Returns {entry, version, field, mode, ids}."""
+        if mode not in ("gaps", "order"):
+            raise OpenCMSError(400, "mode must be gaps or order")
+        cur = self.entry(pid, eid)
+        id_uid = auto_id_uid(cur["contentType"]["schema"], field)
+        if id_uid is None:
+            raise OpenCMSError(400, f'"{field}" isn\'t a list of groups with an Auto ID in content type "{cur["contentType"]["uid"]}"')
+        saved = self.post(f"/projects/{pid}/entries/{eid}/recount-ids", {"field": field, "mode": mode, "version": cur["version"]})
+        items = get_path(saved["fields"], field) or []
+        return {"entry": eid, "version": saved["version"], "field": field, "mode": mode,
+                "ids": [x.get(id_uid) for x in items if isinstance(x, dict)]}
 
     def delete_entry(self, pid: str, eid: str, forever: bool = False) -> dict:
         """Moves an entry to the Trash (entries.delete.own / .any): it leaves every environment at once and links to it show
@@ -2194,6 +2246,12 @@ def paste_problem(schema: list, field: dict, chain: list[str], kind: str) -> str
             return "the block types of this field are the team's sections"
         if field.get("type") != "group":
             return "only a group or a block type can be pasted as a block type"
+    if field.get("type") in ("auto_id", "parent_id", "child_ids"):
+        if not target or target.get("type") != "group" or not target.get("multiple"):
+            return "an Auto ID, Parent ID or Child IDs field goes directly in a list of groups"
+        if any(x.get("type") == field["type"] for x in target.get("fields") or []):
+            return {"auto_id": "a list of groups has one Auto ID", "parent_id": "a list of groups has one Parent ID",
+                    "child_ids": "a list of groups has one Child IDs field"}[field["type"]]
     has = lambda t: _contains(field, lambda x: x.get("type") == t)  # noqa: E731
     what = {"section": "a section", "reusable-block": "a reusable block"}.get(kind, "a global field")
     if kind != "content-type" and has("blocks"):
@@ -2269,6 +2327,16 @@ def find_field(schema: list, path: str) -> dict | None:
             return None
         fields = f.get("fields") or []
     return f
+
+
+def auto_id_uid(schema: list, path: str) -> str | None:
+    """The uid of the Auto ID field of the list of groups at `path` (a group with multiple items), or None when
+    there's no such list there or it has no Auto ID."""
+    f = find_field(schema, path)
+    if not f or f.get("type") != "group" or not f.get("multiple"):
+        return None
+    auto = next((x for x in f.get("fields") or [] if x.get("type") == "auto_id"), None)
+    return auto["uid"] if auto else None
 
 
 def get_path(values: dict, path: str):
@@ -2362,6 +2430,16 @@ def main(argv: list[str] | None = None) -> int:
     cmd("unique-field", "make a top-level text or number field unique: no two entries may share a value", pid,
         (("content_type",), {}), (("field",), {"help": "the field's uid"}),
         (("--off",), {"action": "store_true", "help": "values may repeat again"}))
+    cmd("auto-id-field", "number a list's items automatically (CAD-7), optionally with a Parent ID and Child IDs field", pid,
+        (("content_type",), {}), (("field",), {"help": "the list's uid: a top-level group with multiple items"}),
+        (("--prefix",), {"required": True, "help": "before the number, e.g. \"CAD-\" (letters, digits, spaces and - _ . / : only, at most 30)"}),
+        (("--digits",), {"type": int, "default": 1, "help": "how many digits the number has, padded with zeros (default 1)"}),
+        (("--start",), {"type": int, "default": 1, "help": "the number the list starts at (default 1)"}),
+        (("--recount",), {"choices": ["manual", "automatic"], "default": "manual",
+                          "help": "manual: keep the IDs items have (default); automatic: close the gaps when an item is removed"}),
+        (("--parent",), {"action": "store_true", "help": "also add a Parent ID field (another item's ID, or none)"}),
+        (("--children",), {"action": "store_true", "help": "also add a Child IDs field (worked out from the parents)"}),
+        (("--acknowledge",), {"action": "store_true", "help": "confirm a change that rewrites the IDs items already have"}))
     cmd("print-as-table", "show a group field as a table in Word and PDF documents (the form stays the same)", pid,
         (("content_type",), {}), (("field",), {"help": "the group's uid (group.uid inside a group)"}),
         (("--off",), {"action": "store_true", "help": "back to headings and values"}))
@@ -2521,6 +2599,10 @@ def main(argv: list[str] | None = None) -> int:
     cmd("create-entry", "a new draft entry", pid, (("content_type",), {}), (("fields",), {"help": "JSON object of field values, @file or -"}))
     cmd("update-entry", "save field values (merged into the current ones unless --replace)", pid, (("entry",), {}),
         (("fields",), {"help": "JSON, @file or -"}), (("--replace",), {"action": "store_true"}))
+    cmd("recount-ids", "number a list's items with Auto IDs again: close the gaps, or number them in list order", pid,
+        (("entry",), {}), (("field",), {"help": "the list's uid"}),
+        (("--mode",), {"choices": ["gaps", "order"], "default": "gaps",
+                       "help": "gaps: close the gaps between the numbers, keeping their order (default); order: number them by their place in the list"}))
     cmd("translate-entry", "save a translation's field values", pid, (("entry",), {}), (("locale",), {}), (("fields",), {"help": "JSON, @file or -"}))
     cmd("remove-translation", "remove an entry's translation into one language", pid, (("entry",), {}), (("locale",), {}))
     cmd("delete-entry", "move an entry to the Trash (it leaves every environment; restorable for 30 days)", pid, (("entry",), {}),
@@ -2692,6 +2774,9 @@ def main(argv: list[str] | None = None) -> int:
                 result = g.copy_field(project(), args.source, args.field, args.to, to_pid, args.into, args.after, args.acknowledge)
             elif c == "markdown-field": result = g.markdown_field(project(), args.schema, args.field, not args.off)
             elif c == "unique-field": result = g.unique_field(project(), args.content_type, args.field, not args.off)
+            elif c == "auto-id-field":
+                result = g.auto_id_field(project(), args.content_type, args.field, args.prefix, args.digits, args.start, args.recount,
+                                         args.parent, args.children, args.acknowledge)
             elif c == "print-as-table": result = g.print_as_table(project(), args.content_type, args.field, not args.off)
             elif c == "global-fields": result = g.global_fields(project())
             elif c == "create-global-field": result = g.create_global_field(project(), read_json(args.definition))
@@ -2812,6 +2897,7 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "entry": result = g.entry(project(), args.entry)
             elif c == "create-entry": result = g.create_entry(project(), args.content_type, read_json(args.fields))
             elif c == "update-entry": result = g.update_entry(project(), args.entry, read_json(args.fields), merge=not args.replace)
+            elif c == "recount-ids": result = g.recount_ids(project(), args.entry, args.field, args.mode)
             elif c == "translate-entry": result = g.translate_entry(project(), args.entry, args.locale, read_json(args.fields))
             elif c == "remove-translation": result = g.remove_translation(project(), args.entry, args.locale)
             elif c == "delete-entry": result = g.delete_entry(project(), args.entry, args.forever)

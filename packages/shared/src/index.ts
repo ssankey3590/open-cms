@@ -1,6 +1,7 @@
 export * from './permissions';
 export * from './org';
 export * from './fields';
+export * from './autoIds';
 export * from './textPattern';
 export * from './entries';
 export * from './schemaDiff';

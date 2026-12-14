@@ -60,8 +60,9 @@ the address they come from) any call answers 429 `rate_limited` with `Retry-Afte
 | `GET P/sections` | the team's sections as the block types a `library` blocks field gets |
 | `POST P/entries/:id/content-type {title, uid?, description?, copyEntry? (default true)}` | a fixed content type shaped like a flexible entry (one group and form step per page), and a draft copy of the entry; → `{contentType, entry: {id, title} \| null, skippedPages}` |
 
-409s: `breaking_changes` (resend with `acknowledgeBreakingChanges: true` once the user agrees),
-a stale `version`, `has_entries`, `referenced`. A section change that would make a flexible content
+409s: `breaking_changes` (resend with `acknowledgeBreakingChanges: true` once the user agrees;
+changing an Auto ID's prefix, digits or start is one, and rewrites the IDs entries hold), a stale
+`version`, `has_entries`, `referenced`. A section change that would make a flexible content
 type invalid (e.g. over the field limit) is a 400 `invalid_sections`.
 
 ## Entries
@@ -70,7 +71,8 @@ type invalid (e.g. over the field limit) is a 400 `invalid_sections`.
 |---|---|
 | `GET P/entries?contentType=&stage=&q=&mine=&limit=&offset=` | `{items, total}` (`limit` 1–1000, default 25); `q` finds text in titles and text fields (text, multiline, rich text, tables, also in groups, pages and translations); an item found in a field has `match: {field, text}` |
 | `POST P/entries {contentType, fields}` | a draft |
-| `GET P/entries/:id` | the entry: `fields`, `version`, `workflowStage`, `actions`, `contentType` (schema) |
+| `GET P/entries/:id` | the entry: `fields`, `version`, `workflowStage`, `actions`, `contentType` (schema), `idCounters` (the highest number each list with Auto IDs has given out, by the list's path: `{tasks: 2}`) |
+| `POST P/entries/:id/recount-ids {field, mode: "gaps" \| "order", version}` | numbers a list's items with Auto IDs again, as the list's **Recount IDs** does: `gaps` closes the gaps between their numbers keeping their order, `order` numbers them by their place in the list (Parent IDs follow their items, Child IDs are worked out again; history reason `ids_recounted`) → the entry. 400 when `field` isn't a list of groups with an Auto ID, 403 without the right to edit the entry, 409 `stale_version` |
 | `PUT P/entries/:id {fields, version}` · `DELETE` | save / move to the Trash (leaves every environment; 204) |
 | `GET P/trash` | `{items: [{id, title, contentType, workflowStage, deletedBy, deletedAt, purgeAt, canRestore, canDeleteForever}], total, retentionDays, canEmpty}`, newest first (entries are purged at `purgeAt`, 30 days after deletion) |
 | `POST P/entries/:id/restore` | back from the Trash as a draft, with its history (not republished): the entry. Needs the right to delete it; 404 if it isn't in the Trash |

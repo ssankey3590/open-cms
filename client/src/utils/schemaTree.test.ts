@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BlocksField, FieldDef } from '@opencms/shared';
 import {
-  allUidChains, appendField, canMoveTo, dropMovesUnder, inBlockGroup, inReusableBlock, isGroupOption, originOf, pasteField, pasteProblem, placeChoices, recordMove, renameInMoves, followsDisplayName, getField, issueTarget, moveField, moveFieldTo, placeField, removeField, uidChain, uidFromName, uniqueUid, updateField,
+  allUidChains, appendField, canMoveTo, dropMovesUnder, inBlockGroup, inOuterList, inReusableBlock, isGroupOption, originOf, pasteField, pasteProblem, placeChoices, recordMove, renameInMoves, followsDisplayName, getField, issueTarget, moveField, moveFieldTo, placeField, removeField, uidChain, uidFromName, uniqueUid, updateField,
 } from './schemaTree';
 
 const text = (uid: string): FieldDef => ({ uid, displayName: uid, type: 'text' });
@@ -349,5 +349,53 @@ describe('block groups in the tree', () => {
     const copy = getField(pastedField.schema, pastedField.path) as BlocksField;
     expect(copy.group).toBeUndefined();
     expect(copy.blocks.every(b => b.fromGroup === undefined)).toBe(true);
+  });
+});
+
+describe('Auto ID fields in the tree', () => {
+  const auto: FieldDef = { uid: 'id', displayName: 'ID', type: 'auto_id', options: { prefix: 'CAD', digits: 1 } };
+  const parent: FieldDef = { uid: 'parent', displayName: 'Parent ID', type: 'parent_id' };
+  const children: FieldDef = { uid: 'children', displayName: 'Child IDs', type: 'child_ids' };
+  const tasks: FieldDef = { uid: 'tasks', displayName: 'Tasks', type: 'group', multiple: true, fields: [text('name'), auto] };
+  const empty: FieldDef = { uid: 'items', displayName: 'Items', type: 'group', multiple: true, fields: [text('name')] };
+  const inner: FieldDef = { uid: 'inner', displayName: 'Inner', type: 'group', multiple: true, fields: [text('name')] };
+  const outer: FieldDef = { uid: 'outer', displayName: 'Outer', type: 'group', multiple: true, fields: [inner] };
+  const blocks: BlocksField = {
+    uid: 'sections', displayName: 'Sections', type: 'blocks',
+    blocks: [{ uid: 'step', displayName: 'Step', type: 'group', fields: [{ ...inner, uid: 'page' }] }],
+  };
+
+  it('tells a list that sits inside another list or a block type from one that doesn’t', () => {
+    expect(inOuterList([tasks, empty], [0])).toBe(false);
+    expect(inOuterList([outer], [0, 0])).toBe(true);
+    expect(inOuterList([{ uid: 'meta', displayName: 'Meta', type: 'group', fields: [inner] }], [0, 0])).toBe(false);
+    expect(inOuterList([blocks], [0, 0, 0])).toBe(true);
+  });
+
+  it('pastes the ID fields only directly into a content type’s list of groups', () => {
+    expect(pasteProblem([empty], auto, [0], 'content-type')).toBeNull();
+    expect(pasteProblem([empty], auto, [0], 'section')).toBe('Auto ID fields belong to a content type');
+    expect(pasteProblem([empty], auto, [], 'content-type')).toBe('Auto ID fields go directly in a list of groups');
+    expect(pasteProblem([{ ...empty, multiple: undefined }], auto, [0], 'content-type')).toBe('Auto ID fields go directly in a list of groups');
+    expect(pasteProblem([outer], auto, [0, 0], 'content-type')).toBe('Auto ID fields go directly in a list of groups');
+    expect(pasteProblem([blocks], auto, [0, 0, 0], 'content-type')).toBe('Auto ID fields go directly in a list of groups');
+  });
+
+  it('pastes one of each per list, Parent ID and Child IDs only with an Auto ID', () => {
+    expect(pasteProblem([tasks], auto, [0], 'content-type')).toBe('A list can have one Auto ID');
+    expect(pasteProblem([tasks, parent], parent, [0], 'content-type')).toBeNull();
+    expect(pasteProblem([empty], parent, [0], 'content-type')).toBe('Add an Auto ID to this list first');
+    expect(pasteProblem([tasks], parent, [0], 'content-type')).toBeNull();
+    expect(pasteProblem([tasks, { ...tasks, uid: 'other' }], children, [0], 'content-type')).toBeNull();
+    const twice = pasteField([tasks], parent, [0], 'content-type');
+    expect(pasteProblem(twice.schema, parent, [0], 'content-type')).toBe('A list can have one Parent ID');
+    expect(pasteProblem(twice.schema, children, [0], 'content-type')).toBeNull();
+  });
+
+  it('pastes an Auto ID with its settings, and a uid of its own when "id" is taken', () => {
+    const pasted = pasteField([empty], auto, [0], 'content-type');
+    expect(getField(pasted.schema, pasted.path)).toEqual(auto);
+    const again = pasteField(pasted.schema, auto, [0], 'content-type');
+    expect(getField(again.schema, again.path)).toMatchObject({ uid: 'id_copy', displayName: 'ID (copy)', type: 'auto_id' });
   });
 });

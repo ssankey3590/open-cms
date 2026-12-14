@@ -2,7 +2,7 @@
 // [2, 0] is the first field inside the group at top-level index 2. A modular blocks
 // field's children are its block types (shaped like groups), so [3, 1, 0] is the first
 // field of the second block type of the blocks field at index 3.
-import { FIELD_TYPE_INFO, toUid, type FieldDef, type FieldMove } from '@opencms/shared';
+import { FIELD_TYPE_INFO, ID_FIELD_TYPES, toUid, type FieldDef, type FieldMove } from '@opencms/shared';
 import { placeAfter } from './reorder';
 
 export type FieldPath = number[];
@@ -144,6 +144,16 @@ export function moveFieldTo(schema: FieldDef[], from: FieldPath, parentPath: Fie
   return { schema: editLevel(without, target, fields => [...fields.slice(0, at), moved, ...fields.slice(at)]), path: [...target, at] };
 }
 
+// Whether the list under parentPath sits inside another list (a group with multiple
+// items) or a blocks field, at any depth above it: an Auto ID field only goes in a list
+// that is itself at the top of a content type (validateSchema's `where.outer`).
+export function inOuterList(schema: FieldDef[], parentPath: FieldPath): boolean {
+  return parentPath.slice(0, -1).some((_, depth) => {
+    const f = getField(schema, parentPath.slice(0, depth + 1));
+    return !!f && (f.type === 'blocks' || (f.type === 'group' && !!f.multiple));
+  });
+}
+
 // Where "Place after" can put the field at `path`: after one of its siblings (or first),
 // and into a group among them, first or after one of its fields (`inside`). value: one
 // key per choice; current: the key of where it is now.
@@ -209,6 +219,19 @@ export function pasteProblem(schema: FieldDef[], field: FieldDef, parentPath: Fi
   if (field.type === 'blocks' && field.library) {
     if (parentPath.length) return 'Only a top-level field can use the team’s sections';
     if (schema.some(f => f.type === 'blocks' && f.library)) return 'Only one field can use the team’s sections';
+  }
+  // The ID fields paste where they could be added: only directly into a list of groups of
+  // a content type, an Auto ID once per list, Parent ID and Child IDs only with one there.
+  if (ID_FIELD_TYPES.includes(field.type)) {
+    if (kind !== 'content-type') return 'Auto ID fields belong to a content type';
+    if (!target || target.type !== 'group' || !target.multiple || inBlockType(schema, parentPath) || inOuterList(schema, parentPath))
+      return 'Auto ID fields go directly in a list of groups';
+    if (field.type === 'auto_id') {
+      if (target.fields.some(f => f.type === 'auto_id')) return 'A list can have one Auto ID';
+    } else {
+      if (!target.fields.some(f => f.type === 'auto_id')) return 'Add an Auto ID to this list first';
+      if (target.fields.some(f => f.type === field.type)) return field.type === 'parent_id' ? 'A list can have one Parent ID' : 'A list can have one Child IDs field';
+    }
   }
   return null;
 }

@@ -2,7 +2,7 @@
 // `multiple` fields, nested fieldsets for groups. Values follow the shape that
 // @opencms/shared's initialValues() and buildEntryValidator() use; errors are keyed
 // by dotted path ('contacts.0.email', see entryErrors()).
-import { BLOCK_KEY, initialBlock, initialItem, initialValues, isMarkdownField, markdownBlocks, type EntryValues, type FieldDef } from '@opencms/shared';
+import { BLOCK_KEY, idListOf, initialBlock, initialItem, initialValues, isMarkdownField, markdownBlocks, type EntryValues, type FieldDef } from '@opencms/shared';
 import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -23,6 +23,8 @@ import { placeAfter } from '../../utils/reorder';
 import { dragRowSx, useDragReorder } from '../../utils/useDragReorder';
 import { AssetInput } from './AssetInput';
 import { DiagramInput } from './DiagramInput';
+import { AutoIdInput, ChildIdsInput, IdListFooter, ParentIdInput } from './IdFields';
+import { IdItemContext, useAssignIds } from './idContext';
 import { ReferenceInput } from './ReferenceInput';
 import { RichTextView } from './RichTextView';
 import { TableInput } from './TableInput';
@@ -99,6 +101,12 @@ function FieldControl(props: ControlProps) {
         <AssetInput field={field} value={props.value} onChange={props.onChange} disabled={props.disabled} />
       ) : field.type === 'reference' ? (
         <ReferenceInput field={field} value={props.value} onChange={props.onChange} disabled={props.disabled} id={inputId(path)} invalid={!!error} />
+      ) : field.type === 'auto_id' ? (
+        <AutoIdInput field={field} value={props.value} onChange={props.onChange} disabled={props.disabled} id={inputId(path)} />
+      ) : field.type === 'parent_id' ? (
+        <ParentIdInput field={field} value={props.value} onChange={props.onChange} disabled={props.disabled} id={inputId(path)} invalid={!!error} />
+      ) : field.type === 'child_ids' ? (
+        <ChildIdsInput field={field} value={props.value} onChange={props.onChange} disabled={props.disabled} id={inputId(path)} />
       ) : field.multiple ? (
         field.type === 'select' ? <MultiSelect {...props} /> : <ListControl {...props} />
       ) : field.type === 'group' ? (
@@ -257,6 +265,12 @@ function ListControl({ field, path, value, onChange, errors, disabled }: Control
   };
   const drag = useDragReorder(([i], after) => place(i!, after), !disabled);
   const single: FieldDef = { ...field, multiple: false, required: false, helpText: undefined };
+  // A list of groups with an Auto ID (shared/autoIds.ts): its items are numbered here
+  // as soon as they change, and its items' ID fields read the list around them.
+  const idList = field.type === 'group' ? idListOf(field) : null;
+  const labelUid = idList && field.type === 'group' ? field.fields.find(c => c.type === 'text' && !c.multiple)?.uid ?? null : null;
+  const objects = items.map(asObject);
+  useAssignIds(idList, path, items, onChange);
 
   return (
     <Stack spacing={1} role="group" aria-label={field.displayName}>
@@ -274,9 +288,11 @@ function ListControl({ field, path, value, onChange, errors, disabled }: Control
             )}
             <Stack spacing={0.5} sx={{ flex: 1, minWidth: 0 }}>
               {field.type === 'group' ? (
-                <Box sx={groupBox}>
-                  <FormRenderer fields={field.fields} values={asObject(item)} onChange={v => set(i, v)} errors={errors} disabled={disabled} pathPrefix={itemPath} />
-                </Box>
+                <IdItemContext.Provider value={idList ? { list: idList, items: objects, index: i, labelUid } : null}>
+                  <Box sx={groupBox}>
+                    <FormRenderer fields={field.fields} values={asObject(item)} onChange={v => set(i, v)} errors={errors} disabled={disabled} pathPrefix={itemPath} />
+                  </Box>
+                </IdItemContext.Provider>
               ) : (
                 <ScalarInput field={single} path={itemPath} value={item} onChange={v => set(i, v)} errors={errors} disabled={disabled} id={inputId(itemPath)} invalid={!!itemError} label={`${field.displayName} ${i + 1}`} />
               )}
@@ -300,6 +316,7 @@ function ListControl({ field, path, value, onChange, errors, disabled }: Control
           </Button>
         </Box>
       )}
+      {idList && <IdListFooter path={path} name={field.displayName} list={idList} />}
     </Stack>
   );
 }

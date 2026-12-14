@@ -16,7 +16,9 @@ import {
   type EntryValues,
   type EntryView,
   type FieldDef,
+  type IdCounters,
   type OutputFormat,
+  type RecountOrder,
   type ScheduleAction,
   type CustomStage,
   type WorkflowStage,
@@ -58,7 +60,9 @@ import { placeAfter } from '../../utils/reorder';
 import { dragRowSx, useDragReorder } from '../../utils/useDragReorder';
 import { AssetContext, useAssetSource } from '../../components/form/assetContext';
 import { DiagramContext, useDiagramSource } from '../../components/form/diagramContext';
+import { IdContext, type IdSource } from '../../components/form/idContext';
 import { ReferenceContext, useReferenceSource } from '../../components/form/referenceContext';
+import { RecountIdsDialog } from './RecountIdsDialog';
 import { DocumentEditor } from './DocumentEditor';
 import { DocumentPanel } from './DocumentPanel';
 import { pickTemplate, useTemplateChoice } from './documentPreview';
@@ -203,6 +207,9 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
   // Read by the save callback, which outlives renders.
   const versionRef = useRef(saved.version);
   const restoredFromRef = useRef<number | undefined>(undefined);
+  // The highest number each list with Auto IDs has given out, per the saved entry and
+  // this form session (a removed unsaved item doesn't free its number again).
+  const idMarks = useRef<IdCounters>({ ...saved.idCounters });
 
   const saverRef = useRef<Autosaver<EntryValues> | null>(null);
   useEffect(() => {
@@ -219,6 +226,9 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
         const res = await api<Entry>(base, 'PUT', { fields: v, version: versionRef.current, ...(restoredFrom && { restoredFrom }) });
         versionRef.current = res.version;
         restoredFromRef.current = undefined;
+        // The server may have numbered items the form hasn't (the document view): never
+        // fall behind the numbers it has given out.
+        for (const [key, n] of Object.entries(res.idCounters)) idMarks.current[key] = Math.max(idMarks.current[key] ?? -Infinity, n);
         setMeta(res);
       },
     });
@@ -241,6 +251,15 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
   // choose to edit anyway (never in the middle of your own edits).
   const presence = usePresence(projectId, saved.id);
   const canEdit = meta.actions.canEdit && status !== 'conflict' && !presence.warning?.blocking;
+  // A list with Auto IDs asks for its counter (the form numbers new items itself) and, when
+  // the entry can be edited, offers its Recount IDs button.
+  const [recounting, setRecounting] = useState<{ key: string; name: string } | null>(null);
+  const idSource: IdSource = {
+    counterFor: key => idMarks.current[key],
+    noteCounter: (key, counter) => { idMarks.current[key] = Math.max(idMarks.current[key] ?? -Infinity, counter); },
+    // Read by the form's ID lists; absent when the entry can't be edited.
+    onRecount: canEdit ? (key: string, name: string) => setRecounting({ key, name }) : undefined,
+  };
   const fullErrors = useMemo(() => errorsOf(fullValidator, values), [fullValidator, values]);
   // Shown once typing pauses, so a half-typed email isn't flagged mid-word.
   const debouncedValues = useDebounced(values, 600);
@@ -374,6 +393,32 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
     else void saver().flush();
   }
 
+  // Numbers a list's items again on request (POST /recount-ids): the entry is saved
+  // first, and the recounted one is loaded back the way a restored version is — the form
+  // remounts, the autosaver takes the values as saved, the counters start over.
+  async function recountIds(mode: RecountOrder) {
+    const key = recounting?.key;
+    setRecounting(null);
+    setActionError('');
+    if (!key) return;
+    if (!(await saver().flush())) {
+      setActionError('Your latest changes couldn’t be saved, so the IDs weren’t recounted.');
+      return;
+    }
+    try {
+      const res = await api<Entry>(`${base}/recount-ids`, 'POST', { field: key, mode, version: versionRef.current });
+      applyEntry(res);
+      idMarks.current = { ...res.idCounters };
+      const next = { ...initialValues(schema), ...res.fields };
+      setValues(next);
+      setServerErrors({});
+      saver().reset(next);
+      setFormKey(k => k + 1);
+    } catch (err) {
+      setActionError(errorMessage(err));
+    }
+  }
+
   async function remove() {
     if (!confirm(`Move "${meta.title || 'Untitled'}" to the Trash? It leaves every environment now, and can be restored from the Trash for ${TRASH_RETENTION_DAYS} days before it's deleted for good.`)) return;
     try {
@@ -479,6 +524,7 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
   );
 
   return (
+    <IdContext.Provider value={idSource}>
     <ReferenceContext.Provider value={references}>
       <AssetContext.Provider value={assets}><DiagramContext.Provider value={diagrams}>
         <Stack spacing={3}>
@@ -782,9 +828,19 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
           />
 
           <ExportNotice projectId={projectId} made={madeLatest} onClose={() => setMadeExport(null)} />
+
+          {recounting && (
+            <RecountIdsDialog
+              open
+              name={recounting.name}
+              onClose={() => setRecounting(null)}
+              onConfirm={mode => void recountIds(mode)}
+            />
+          )}
         </Stack>
       </DiagramContext.Provider></AssetContext.Provider>
     </ReferenceContext.Provider>
+    </IdContext.Provider>
   );
 }
 
@@ -871,6 +927,8 @@ function describeVersion(v: EntryVersion, stages: readonly CustomStage[]): strin
     case 'restored': return `Restored version ${v.restoredFrom}`;
     case 'workflow': return v.transition ? `${stageLabel(v.transition.from, stages)} → ${stageLabel(v.transition.to, stages)}` : 'Workflow';
     case 'moved': return 'Fields moved in the content type';
+    case 'ids_recounted': return 'IDs recounted';
+    case 'ids_assigned': return 'IDs numbered by a content model change';
     case 'restored_from_trash': return 'Restored from the Trash';
   }
 }

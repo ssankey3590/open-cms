@@ -156,6 +156,11 @@ export function generateTypes(input: TypegenInput): string {
         return 'Table';
       case 'diagram':
         return 'Diagram';
+      case 'auto_id':
+      case 'parent_id':
+        return 'string';
+      case 'child_ids':
+        return 'string[]';
       case 'group':
         return objectType(f.fields, indent);
       case 'global_field':

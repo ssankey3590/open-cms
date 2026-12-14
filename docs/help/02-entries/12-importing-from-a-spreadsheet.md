@@ -45,6 +45,10 @@ an item, so line 2 of "Contacts › Name" and line 2 of "Contacts › Email" mak
 contact. An empty cell empties the field. Files and images, tables and diagrams can't be
 imported.
 
+For a list with [Auto IDs](../05-content-model/07-auto-ids.md), an ID in the file is kept (so you
+can import existing IDs such as `CAD-12`); items without an ID are numbered automatically. Child
+IDs are included when exporting, but are export only and aren't imported.
+
 ## When rows have problems
 
 The preview names each problem and its column: a number that isn't one, a choice that doesn't

@@ -2,7 +2,7 @@
 // Zod at the route edge, so these types describe what is already in the database.
 import type { ObjectId } from 'mongodb';
 import type {
-  AssetKind, BlockDef, CustomRole, CustomStage, NotificationSettings, NotificationType, DocxTag, FieldDef, FieldMove, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, TeamRole, TemplateBlock,
+  AssetKind, BlockDef, CustomRole, CustomStage, IdCounters, NotificationSettings, NotificationType, DocxTag, FieldDef, FieldMove, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, TeamRole, TemplateBlock,
   TemplateTheme, Translations, UserPreferences, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
@@ -220,6 +220,9 @@ export interface EntryDoc {
   // The texts of its text fields and translations, a part per value (shared/search.ts): what
   // the entries list's search looks in besides the title. Absent when there are none.
   search?: SearchPart[];
+  // The highest number each list with an Auto ID has given out, by the list's path (shared/autoIds.ts),
+  // so Keep IDs never gives a removed item's number out again.
+  idCounters?: IdCounters;
 }
 
 // History. Autosaves by the same person in quick succession are merged into one
@@ -234,8 +237,9 @@ export interface EntryVersionDoc {
   fields: Record<string, unknown>;
   translations?: Translations;
   workflowStage: WorkflowStage;
-  // moved: a content type save moved fields, and their values; restored_from_trash: back from the Trash, as a draft
-  reason: 'created' | 'updated' | 'restored' | 'workflow' | 'moved' | 'restored_from_trash';
+  // moved: a content type save moved fields, and their values; restored_from_trash: back from the Trash, as a draft;
+  // ids_assigned: a content type save numbered (or rewrote) its lists' Auto IDs; ids_recounted: Recount IDs on request
+  reason: 'created' | 'updated' | 'restored' | 'workflow' | 'moved' | 'restored_from_trash' | 'ids_assigned' | 'ids_recounted';
   restoredFrom?: number;
   transition?: { from: WorkflowStage; to: WorkflowStage };
   comment?: string;
