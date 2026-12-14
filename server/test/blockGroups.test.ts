@@ -53,6 +53,24 @@ describe('block groups', () => {
     }]);
   });
 
+  it('keeps which block types start a section, in the group and in the content type’s own options', async () => {
+    const { as } = await setup();
+    const heading = { ...block('heading', 'Heading', [text('text', 'Text')]), titleField: 'text', startsSection: true };
+    await as().put('/block-groups/content_blocks', { title: 'Content blocks', blocks: [heading, textBlock, tableBlock], version: 1 }).expect(200);
+    expect((await as().get('/block-groups/content_blocks').expect(200)).body.blocks[0].startsSection).toBe(true);
+    await as().post('/block-groups/content_blocks/apply', { contentTypes: ['report'] }).expect(200);
+    const ct = (await as().get('/content-types/report').expect(200)).body;
+    expect(blocksOf(ct, 1).map(b => [b.uid, b.startsSection ?? false])).toEqual([['heading', true], ['text', false], ['table', false]]);
+
+    // The content type's own option, set and cleared in the builder.
+    const schema = structuredClone(ct.schema) as FieldDef[];
+    (schema[2] as BlocksField).blocks.find(b => b.uid === 'quote')!.startsSection = true;
+    const saved = (await as().put('/content-types/report', { title: 'Report', titleField: 'title', schema, version: ct.version }).expect(200)).body;
+    expect(blocksOf(saved, 2).find(b => b.uid === 'quote')?.startsSection).toBe(true);
+    (schema[2] as BlocksField).blocks.find(b => b.uid === 'quote')!.startsSection = 'yes' as unknown as boolean;
+    await as().put('/content-types/report', { title: 'Report', titleField: 'title', schema, version: saved.version }).expect(400);
+  });
+
   it('saves a new version and changes no content type until the fields chosen are updated', async () => {
     const { as } = await setup();
     await as().put('/block-groups/content_blocks', { title: 'Content blocks', blocks: [textBlock, tableBlock, diagramBlock], version: 1 }).expect(200);

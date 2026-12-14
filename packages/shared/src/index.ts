@@ -10,6 +10,7 @@ export * from './formLayout';
 export * from './sections';
 export * from './reusableBlocks';
 export * from './blockGroups';
+export * from './blockSections';
 export * from './workflow';
 export * from './workflowStages';
 export * from './trash';

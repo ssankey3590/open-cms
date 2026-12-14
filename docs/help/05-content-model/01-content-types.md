@@ -16,7 +16,11 @@ fields, form and document templates.
   Delivery API and templates.
 - **Fields**: the field list. Choose a type and select **+ Add field**; select a field to change
   its settings. To reorder, drag a field, use the arrows, or pick the field it should follow in
-  its **Place after** setting. Groups and modular blocks hold fields of their own.
+  its **Place after** setting. Groups and modular blocks hold fields of their own. Tick **Start
+  new section** on a block type (a heading, say) to have the entry editor show a long list of
+  blocks in sections that begin at each block of that type (see
+  [Creating and editing entries](../02-entries/01-creating-and-editing.md)). For a block group's
+  options, set it in the block group.
 - **Moving a field into a group**: drag it onto a field of the group (it goes before or after
   that field), or pick the group's place in **Place after**, which lists each group's fields
   under it ("Contacts › Name"), and "at the start" for its first place. Drag a field out of a

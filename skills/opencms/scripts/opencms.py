@@ -2241,8 +2241,8 @@ def pasted_field(siblings: list, field: dict, nested: bool, kind: str, into_bloc
     if f.get("type") == "blocks" and f.pop("group", None):
         for b in f["blocks"]:
             b.pop("fromGroup", None)
-    kept = {k: f.pop(k) for k in ("titleField", "required", "multiple", "printAs", "localized", "unique") if k in f}
-    for k in (("titleField",) if into_blocks else ("required", "multiple", "printAs")):
+    kept = {k: f.pop(k) for k in ("titleField", "startsSection", "required", "multiple", "printAs", "localized", "unique") if k in f}
+    for k in (("titleField", "startsSection") if into_blocks else ("required", "multiple", "printAs")):
         if k in kept:
             f[k] = kept[k]
     if "localized" in kept and not into_blocks and not nested and kind not in ("section", "reusable-block"):

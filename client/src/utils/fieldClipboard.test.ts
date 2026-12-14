@@ -9,6 +9,8 @@ describe('field clipboard', () => {
     expect(readClip(clipText({ field: group, blockType: false }))).toEqual({ field: group, blockType: false });
     const hero = { ...group, titleField: 'name' } as FieldDef;
     expect(readClip(clipText({ field: hero, blockType: true }))).toEqual({ field: hero, blockType: true });
+    const heading = { ...group, startsSection: true } as FieldDef;
+    expect(readClip(clipText({ field: heading, blockType: true }))).toEqual({ field: heading, blockType: true });
   });
 
   it('ignores anything else', () => {

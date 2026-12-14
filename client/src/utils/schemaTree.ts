@@ -225,7 +225,7 @@ export function pasteField(schema: FieldDef[], field: FieldDef, parentPath: Fiel
   // only a content type's top-level fields can be unique. A reusable block pasted is a
   // block type (or group) of its own: it no longer follows the reusable block, nor a block
   // group's option its group; a blocks field keeps its options as its own, without the group.
-  const { titleField, required, multiple, printAs, localized, unique, ...rest } = structuredClone(field) as FieldDef & { titleField?: string; printAs?: string; unique?: boolean; source?: unknown; fromGroup?: boolean };
+  const { titleField, startsSection, required, multiple, printAs, localized, unique, ...rest } = structuredClone(field) as FieldDef & { titleField?: string; startsSection?: boolean; printAs?: string; unique?: boolean; source?: unknown; fromGroup?: boolean };
   delete rest.source;
   delete rest.fromGroup;
   if (rest.type === 'blocks' && rest.group) {
@@ -239,7 +239,7 @@ export function pasteField(schema: FieldDef[], field: FieldDef, parentPath: Fiel
   const copy = {
     ...rest,
     ...(intoBlocks
-      ? titleField !== undefined && { titleField }
+      ? { ...(titleField !== undefined && { titleField }), ...(startsSection !== undefined && { startsSection }) }
       : { ...(required !== undefined && { required }), ...(multiple !== undefined && { multiple }), ...(printAs !== undefined && { printAs }) }),
     ...(localized !== undefined && !intoBlocks && !parentPath.length && kind !== 'section' && kind !== 'reusable-block' && { localized }),
     ...(unique !== undefined && !parentPath.length && kind === 'content-type' && { unique }),

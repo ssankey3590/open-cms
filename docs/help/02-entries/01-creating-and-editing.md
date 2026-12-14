@@ -20,6 +20,11 @@
 - Lists (several values, groups of fields, or sections made of blocks) have buttons to add,
   reorder and remove items. Items can also be dragged to a new place: values and groups by the
   grip on their left, blocks by their header.
+- Long lists of blocks are shown one section at a time, so editing stays quick. Block types
+  marked **Start new section** begin a new section, named by the block's title; without them,
+  the list is shown ten blocks at a time. Move between sections with **Previous** and **Next**,
+  or pick one from the **Section** list, where sections with problems to fix are marked. New
+  blocks are added at the end of the section shown. Every block is still saved and checked.
 - Text fields that hold Markdown have a **Preview Markdown** box below them: tick it to see the
   text formatted as you type (see
   [Markdown](../05-content-model/02-fields/01-basic-fields.md#markdown)).

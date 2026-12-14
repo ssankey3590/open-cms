@@ -41,7 +41,7 @@ Every field has `uid`, `displayName` and `type`; optional on all: `helpText` (�
 | `table` | `options: { columns?: ["Item", "Price"], maxRows? (≤ 1000) }` | `{ "header": ["Item", "Price"], "rows": [["Tea", "2.50"]] }` or `null` | can't be `multiple`; see below |
 | `diagram` | none | `{ "xml": "<mxfile>…</mxfile>", "caption"?: "…" }` or `null` | a draw.io diagram; can't be `multiple`; see below |
 | `group` | `fields: [ … ]` (≥ 1), `printAs?: "table"` | `{ "subfield": value, … }` | `required` only with `multiple`; `printAs`: see below |
-| `blocks` | `blocks: [{ "uid", "displayName", "type": "group", "fields": [ … ], "titleField"? }]` (1–20), or `library: true` | `[{ "_block": "quote", "text": "…" }, …]` | always a list; no blocks inside blocks; `library`: see Flexible documents |
+| `blocks` | `blocks: [{ "uid", "displayName", "type": "group", "fields": [ … ], "titleField"?, "startsSection"? }]` (1–20), or `library: true` | `[{ "_block": "quote", "text": "…" }, …]` | always a list; no blocks inside blocks; `startsSection: true`: each block of that type starts a new section in the entry editor (editor display only); `library`: see Flexible documents |
 | `global_field` | `globalFieldUid: "address"`, `printAs?: "table"` | like a group | the global field must exist |
 
 With `multiple: true` the value is a list: `["a", "b"]`, or a list of objects for groups.

@@ -2,8 +2,8 @@
 // `multiple` fields, nested fieldsets for groups. Values follow the shape that
 // @opencms/shared's initialValues() and buildEntryValidator() use; errors are keyed
 // by dotted path ('contacts.0.email', see entryErrors()).
-import { BLOCK_KEY, initialBlock, initialItem, initialValues, isMarkdownField, markdownBlocks, type EntryValues, type FieldDef } from '@opencms/shared';
-import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
+import { BLOCK_KEY, blockSections, initialBlock, initialItem, initialValues, isMarkdownField, markdownBlocks, sectionOf, sectionsWithProblems, type EntryValues, type FieldDef } from '@opencms/shared';
+import { lazy, Suspense, useMemo, useRef, useState, useTransition, type ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -22,6 +22,7 @@ import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import { placeAfter } from '../../utils/reorder';
 import { dragRowSx, useDragReorder } from '../../utils/useDragReorder';
 import { AssetInput } from './AssetInput';
+import { BlockSectionsNav } from './BlockSectionsNav';
 import { DiagramInput } from './DiagramInput';
 import { ReferenceInput } from './ReferenceInput';
 import { RichTextView } from './RichTextView';
@@ -305,22 +306,57 @@ function ListControl({ field, path, value, onChange, errors, disabled }: Control
 }
 
 // A modular blocks field: a list of blocks, each with the fields of its block type.
-// Blocks are dragged by their header, or moved with its arrows.
+// Blocks are dragged by their header, or moved with its arrows. A long list is split
+// into sections (blockSections: at block types that start one, else fixed-size pages)
+// and only the current section's blocks are mounted; the others' values stay in the
+// list as they are, so saves and validation still cover every block.
 function BlocksControl({ field, path, value, onChange, errors, disabled }: ControlProps) {
   const items = asArray(value).map(asObject);
   const [rowKeys, setKeys] = useItemKeys(items.length);
+  const [section, setSection] = useState(0);
+  const [pending, startTransition] = useTransition();
+  const top = useRef<HTMLDivElement>(null);
+  const sections = useMemo(() => (field.type === 'blocks' ? blockSections(field, asArray(value)) : []), [field, value]);
+  const paged = sections.length > 1;
+  const current = Math.min(section, Math.max(0, sections.length - 1));
+  const shown = paged ? sections[current]! : { start: 0, end: items.length };
+  const problems = useMemo(() => (paged ? sectionsWithProblems(sections, path, errors) : []), [paged, sections, path, errors]);
+  // Mounting a section's controls can take a moment: keep the page responsive meanwhile.
+  const go = (n: number, scroll = false) => {
+    startTransition(() => setSection(n));
+    if (scroll) top.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  };
+  // After a change, show the section holding the block it touched.
+  const follow = (next: EntryValues[], index: number) => {
+    if (field.type === 'blocks') go(sectionOf(blockSections(field, next), index));
+  };
   const change = (next: EntryValues[], nextKeys: string[]) => { setKeys(nextKeys); onChange(next); };
   const place = (i: number, after: number) => {
     const placed = placeAfter(items, i, after);
-    if (placed.index !== i) change(placed.list, placeAfter(rowKeys, i, after).list);
+    if (placed.index === i) return;
+    change(placed.list, placeAfter(rowKeys, i, after).list);
+    if (paged) follow(placed.list, placed.index);
   };
   const drag = useDragReorder(([i], after) => place(i!, after), !disabled);
   if (field.type !== 'blocks') return null;
   const set = (i: number, v: EntryValues) => onChange(items.map((x, j) => (j === i ? { ...v, [BLOCK_KEY]: x[BLOCK_KEY] } : x)));
+  // New blocks go at the end of the section shown (the end of the list when not paged).
+  const add = (blockUid: string) => {
+    const at = paged ? shown.end : items.length;
+    const next = [...items.slice(0, at), initialBlock(field, blockUid), ...items.slice(at)];
+    change(next, [...rowKeys.slice(0, at), newItemKey(), ...rowKeys.slice(at)]);
+    follow(next, at);
+  };
+  const nav = (compact: boolean) => (
+    <BlockSectionsNav label={field.displayName} sections={sections} current={current} problems={problems} pending={pending}
+      onGo={n => go(n, compact)} compact={compact} />
+  );
 
   return (
-    <Stack spacing={1.5} role="group" aria-label={field.displayName}>
-      {items.map((item, i) => {
+    <Stack ref={top} spacing={1.5} role="group" aria-label={field.displayName} sx={{ scrollMarginTop: 80 }}>
+      {paged && nav(false)}
+      {items.slice(shown.start, shown.end).map((item, n) => {
+        const i = shown.start + n;
         const def = field.blocks.find(b => b.uid === item[BLOCK_KEY]);
         const name = def?.displayName ?? `Unknown block "${String(item[BLOCK_KEY])}"`;
         const itemError = errors[`${path}.${i}`];
@@ -351,11 +387,15 @@ function BlocksControl({ field, path, value, onChange, errors, disabled }: Contr
           </Box>
         );
       })}
+      {paged && nav(true)}
       {!disabled && (
-        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
-          {field.blocks.map(b => (
-            <Button key={b.uid} variant="outlined" onClick={() => change([...items, initialBlock(field, b.uid)], [...rowKeys, newItemKey()])}>+ {b.displayName}</Button>
-          ))}
+        <Stack spacing={0.5}>
+          <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+            {field.blocks.map(b => (
+              <Button key={b.uid} variant="outlined" onClick={() => add(b.uid)}>+ {b.displayName}</Button>
+            ))}
+          </Stack>
+          {paged && <Typography variant="caption" color="text.secondary">New blocks are added at the end of this section.</Typography>}
         </Stack>
       )}
     </Stack>

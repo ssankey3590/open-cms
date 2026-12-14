@@ -229,6 +229,12 @@ describe('copy and paste', () => {
     expect(pasteProblem(schema, schema[0]!, [0], 'content-type')).toMatch(/only be pasted into a group/);
   });
 
+  it('keeps "Start new section" only on block types', () => {
+    const heading = { uid: 'heading', displayName: 'Heading', type: 'group', startsSection: true, fields: [text('text')] } as FieldDef;
+    expect(getField(pasteField(schema, heading, [2], 'content-type').schema, [2, 1])).toMatchObject({ uid: 'heading', startsSection: true });
+    expect(getField(pasteField(schema, heading, [], 'content-type').schema, [3])).toEqual({ uid: 'heading', displayName: 'Heading', type: 'group', fields: [text('text')] });
+  });
+
   it('keeps unique only at the top level of a content type', () => {
     const sku: FieldDef = { uid: 'sku', displayName: 'SKU', type: 'text', unique: true };
     expect(getField(pasteField(schema, sku, [], 'content-type').schema, [3])).toEqual(sku);
