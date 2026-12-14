@@ -391,6 +391,23 @@ Feature: Claude's command line
     When Claude runs `opencms.py auto-id-field "Harbor Site" press_release contacts --prefix 'PR-' --start 10 --recount automatic`
     Then the command fails with status 409 and code "breaking_changes"
 
+  Scenario: Child IDs added to a list that has a Parent ID go right after it
+    When Claude runs `opencms.py auto-id-field "Harbor Site" press_release contacts --prefix 'PR-' --parent`
+    Then the command succeeds
+    When Claude runs `opencms.py auto-id-field "Harbor Site" press_release contacts --prefix 'PR-' --children`
+    Then the command succeeds
+    When "Olive Owner" sends GET "/api/projects/{project}/content-types/press_release"
+    Then the response contains:
+      """
+      { "schema": [{ "uid": "title" }, { "uid": "summary" }, { "uid": "contacts", "fields": [
+        { "uid": "id", "type": "auto_id" },
+        { "uid": "parent", "type": "parent_id" },
+        { "uid": "children", "type": "child_ids" },
+        { "uid": "name" },
+        { "uid": "email" }
+      ] }] }
+      """
+
   Scenario: An Auto ID needs a list of groups and a prefix of plain characters
     When Claude runs `opencms.py auto-id-field "Harbor Site" press_release title --prefix 'PR-'`
     Then the command fails with status 400

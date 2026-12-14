@@ -36,7 +36,8 @@ export function BlockSectionsNav({ label, sections, current, problems, pending, 
         ) : (
           <TextField select size="small" label="Section" value={current} onChange={e => onGo(Number(e.target.value))}
             sx={{ minWidth: 220, maxWidth: 420, flex: 1 }}
-            slotProps={{ htmlInput: { 'aria-label': `Section of ${label}` } }}>
+            // Named after the field like previous / next: the visible label's aria-labelledby would win over it.
+            slotProps={{ select: { SelectDisplayProps: { 'aria-label': `Section of ${label}`, 'aria-labelledby': undefined } } }}>
             {sections.map((s, n) => (
               <MenuItem key={`${n}:${s.start}`} value={n}>
                 {n + 1}. {s.label} ({blockCount(s)}){problems.includes(n) ? ' — has problems' : ''}

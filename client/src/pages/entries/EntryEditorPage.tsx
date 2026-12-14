@@ -86,19 +86,25 @@ const NAV_WIDTH = 240;   // the steps drawer's
 export function EntryEditorPage() {
   const { projectId, entryId } = useParams<{ projectId: string; entryId: string }>();
   const entry = useApi<Entry>(`/projects/${projectId}/entries/${entryId}`);
+  // Whether "Add to release…" shows: the caller's project permissions. Loaded before the editor
+  // shows, so the button doesn't come in late and push the others along under the pointer.
+  const access = useApi<ProjectAccess>(`/projects/${projectId}/me`);
   const back = { label: 'Entries', to: `/projects/${projectId}?tab=entries` };
   // Set by a reload that should show the last page (one just added with a new section).
   const [openLastPage, setOpenLastPage] = useState(false);
   const reload = (lastPage = false) => { setOpenLastPage(lastPage); entry.reload(); };
 
   // Full width: the steps stay on the left beside the form or the document (and its panel).
-  if (entry.loading && !entry.data) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
+  if ((entry.loading && !entry.data) || (access.loading && !access.data)) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
   if (!entry.data) return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{entry.error || 'Entry not found'}</ErrorText></AppShell>;
 
   return (
     <AppShell breadcrumbs={[back]} fullWidth>
       {/* Re-mounted after a reload, so the form starts from the server's version. */}
-      <Editor key={`${entry.data.id}:${entry.data.version}`} projectId={projectId!} saved={entry.data} onReload={reload} openLastPage={openLastPage} />
+      <Editor
+        key={`${entry.data.id}:${entry.data.version}`} projectId={projectId!} saved={entry.data} onReload={reload} openLastPage={openLastPage}
+        canManageReleases={!!access.data?.permissions.includes('releases.manage')}
+      />
     </AppShell>
   );
 }
@@ -108,19 +114,18 @@ const errorsOf = (validator: ReturnType<typeof buildEntryValidator>, values: Ent
   return r.success ? {} : entryErrors(r.error);
 };
 
-function Editor({ projectId, saved, onReload, openLastPage }: {
+function Editor({ projectId, saved, onReload, openLastPage, canManageReleases }: {
   projectId: string;
   saved: Entry;
   onReload: (lastPage?: boolean) => void;
   openLastPage: boolean;
+  canManageReleases: boolean;
 }) {
   const navigate = useNavigate();
   const { user, savePreferences } = useAuth();
   const base = `/projects/${projectId}/entries/${saved.id}`;
   const schema = saved.contentType.schema;
   const scheduled = useApi<ScheduledList>(`/projects/${projectId}/scheduled?entry=${saved.id}`);
-  // Whether "Add to release…" shows: the caller's project permissions.
-  const access = useApi<ProjectAccess>(`/projects/${projectId}/me`);
   const upcoming = scheduled.data?.upcoming ?? [];
   // A flexible document's pages (a blocks field using the team's sections) are navigated
   // one by one after the steps, so that field leaves its step (and a step it empties).
@@ -584,7 +589,7 @@ function Editor({ projectId, saved, onReload, openLastPage }: {
               {(meta.actions.canPublish || meta.actions.canUnpublish) && (
                 <Button variant="outlined" disabled={status === 'conflict'} onClick={() => setPublishing(true)}>Publish</Button>
               )}
-              {!!access.data?.permissions.includes('releases.manage') && (
+              {canManageReleases && (
                 <Button variant="outlined" onClick={() => setAddingToRelease(true)}>Add to release…</Button>
               )}
               {meta.actions.canExport && (

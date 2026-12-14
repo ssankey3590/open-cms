@@ -1234,7 +1234,7 @@ describe.skipIf(!hasPython)('Claude skills', () => {
     );
     expect(out[0]).toMatchObject({ failed: false, out: { uid: 'plan' } });
     expect(out[0]!.out.schema[1].fields).toMatchObject([
-      { uid: 'id', options: { prefix: 'T-', digits: 2 } }, { uid: 'children', type: 'child_ids' }, { uid: 'parent', type: 'parent_id' }, { uid: 'name' }]);
+      { uid: 'id', options: { prefix: 'T-', digits: 2 } }, { uid: 'parent', type: 'parent_id' }, { uid: 'children', type: 'child_ids' }, { uid: 'name' }]);
     expect(out[1]).toMatchObject({ failed: false, out: { entry: id, mode: 'order', ids: ['T-01', 'T-02'] } });
     expect(out[2]!.out.fields.tasks).toMatchObject([{ id: 'T-01', name: 'Build', children: ['T-02'] }, { id: 'T-02', name: 'Test', parent: 'T-01' }]);
 

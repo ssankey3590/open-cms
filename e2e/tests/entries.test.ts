@@ -156,6 +156,17 @@ describe('entries', () => {
     await ui.closeHistory();
   });
 
+  it('shows the editor’s buttons all at once, so none moves under the pointer', async () => {
+    // Add to release… depends on the project's permissions: shown later, it pushed History
+    // along, and a click meant for History could open the Export menu instead.
+    await page.reload();
+    const shown = await page.waitForFunction(() => {
+      const names = [...document.querySelectorAll('main button')].map(b => b.textContent?.trim());
+      return names.includes('History') && names;
+    });
+    expect(await shown.jsonValue()).toContain('Add to release…');
+  });
+
   it('shows entry activity in the audit log', async () => {
     await ui.clickLink('Entries');
     await ui.clickTab('Audit log');

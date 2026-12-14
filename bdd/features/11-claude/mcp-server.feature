@@ -323,6 +323,22 @@ Feature: Claude Desktop's connector
       | PR-002 |        | Grace |
     When Claude Desktop calls the tool "opencms_auto_id_field" with:
       """
+      { "project": "Harbor Site", "content_type": "press_release", "field": "contacts", "prefix": "PR-", "digits": 3, "children": true }
+      """
+    Then the tool call succeeds
+    When "Olive Owner" sends GET "/api/projects/{project}/content-types/press_release"
+    Then the response contains:
+      """
+      { "schema": [{ "uid": "title" }, { "uid": "contacts", "fields": [
+        { "uid": "id", "type": "auto_id" },
+        { "uid": "parent", "type": "parent_id" },
+        { "uid": "children", "type": "child_ids" },
+        { "uid": "name" },
+        { "uid": "email" }
+      ] }] }
+      """
+    When Claude Desktop calls the tool "opencms_auto_id_field" with:
+      """
       { "project": "Harbor Site", "content_type": "press_release", "field": "title", "prefix": "PR-" }
       """
     Then the tool call fails with:

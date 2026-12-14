@@ -78,7 +78,7 @@ describe('block sections', () => {
     await ui.expectText('Section 2 of 2');
     await showsValues(['Daily use', 'Open it each morning']);
 
-    await ui.select(page, 'Section', '0');
+    await ui.select(page, 'Section of Body', '0');
     await ui.expectText('Section 1 of 2');
     await showsValues(['Getting started', 'Install the app']);
   });

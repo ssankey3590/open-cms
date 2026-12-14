@@ -210,7 +210,7 @@ a section (400 `invalid_schema`). Set them up with
 [--recount automatic] [--parent] [--children]`
 
 whose `<list>` is a top-level group with multiple items: it puts the Auto ID first in the list
-(replacing its settings if it has one), then Parent ID and Child IDs. Changing the prefix, digits or start of a list whose items have IDs rewrites them: 409
+(replacing its settings if it has one), then Parent ID and Child IDs, in that order even when one is added later. Changing the prefix, digits or start of a list whose items have IDs rewrites them: 409
 `breaking_changes` until `--acknowledge`. The values are under "Auto IDs in entries".
 
 ## Flexible documents

@@ -1151,9 +1151,9 @@ class OpenCMS:
         """Numbers the items of a list of groups (a top-level group with multiple items) automatically: each item gets
         an ID made of the prefix and its number, padded with zeros to `digits` ("CAD-007"), from `start` on. The list
         gets an Auto ID field named "ID" (uid id), its options replaced if it has one already; parent=True also adds a
-        Parent ID field (another item's ID, or none) and children=True a Child IDs field (worked out from the others,
-        never sent). recount: "manual" keeps the IDs items have (default), "automatic" closes the gaps when an item is
-        removed. Changing the prefix, digits or start of a list that has items rewrites their IDs: refused (409
+        Parent ID field (another item's ID, or none) after it and children=True a Child IDs field (worked out from the
+        others, never sent) after the Parent ID. recount: "manual" keeps the IDs items have (default), "automatic"
+        closes the gaps when an item is removed. Changing the prefix, digits or start of a list that has items rewrites their IDs: refused (409
         breaking_changes) until acknowledge=True. The prefix may hold letters, digits, spaces and - _ . / : only, at
         most 30 characters (400 invalid_schema)."""
         cur = self.content_type(pid, content_type)
@@ -1170,13 +1170,13 @@ class OpenCMS:
             taken = [x.get("uid") for x in fields]
             auto = {"uid": "id" if "id" not in taken else unique_uid("auto_id", taken), "displayName": "ID", "type": "auto_id", "options": options}
             fields.insert(0, auto)
-        at = fields.index(auto) + 1
+        # A new Parent ID goes right after the ID; new Child IDs right after the Parent ID, or the ID if there's none.
         for wanted, uid, name, kind in ((parent, "parent", "Parent ID", "parent_id"), (children, "children", "Child IDs", "child_ids")):
             if not wanted or any(x.get("type") == kind for x in fields):
                 continue
-            fields.insert(at, {"uid": uid if not any(x.get("uid") == uid for x in fields) else unique_uid(kind, [x.get("uid") for x in fields]),
-                               "displayName": name, "type": kind})
-            at += 1
+            after = next((x for x in fields if x.get("type") == "parent_id"), auto) if kind == "child_ids" else auto
+            fields.insert(fields.index(after) + 1, {"uid": uid if not any(x.get("uid") == uid for x in fields) else unique_uid(kind, [x.get("uid") for x in fields]),
+                                                    "displayName": name, "type": kind})
         return self.update_content_type(pid, content_type, {"schema": schema}, acknowledge)
 
     def print_as_table(self, pid: str, content_type: str, field: str, table: bool = True) -> dict:
