@@ -43,6 +43,14 @@ Given('{string} has created a(n) {string} entry titled {string} with {int} {stri
   this.entries.set(res.body.title, res.body.id);
 });
 
+// | block (type uid) | count | text (the title of a header block; other blocks get a filled-in body) |
+Given('{string} has created a(n) {string} entry titled {string} with these blocks in {string}:', async function (this: OpenCMSWorld, actor: string, contentType: string, title: string, field: string, table: DataTable) {
+  const blocks = table.hashes().flatMap(row => Array.from({ length: Number(row.count) }, (_, i) =>
+    (row.text ? { _block: row.block, text: row.text } : { _block: row.block, body: `Paragraph ${i + 1}` })));
+  const res = await this.must(actor, 'POST', this.projectPath('/entries'), { contentType: toUid(contentType), fields: { title, [field]: blocks } });
+  this.entries.set(res.body.title, res.body.id);
+});
+
 // What the entry editor works out for the field: its sections, and the problems a full check finds.
 When('the editor shows the field {string} of the entry {string}', async function (this: OpenCMSWorld, field: string, title: string) {
   const entry = (await this.must(await this.ownerOf(), 'GET', this.projectPath(`/entries/${this.entryId(title)}`))).body;

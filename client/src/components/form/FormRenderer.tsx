@@ -340,7 +340,8 @@ function BlocksControl({ field, path, value, onChange, errors, disabled }: Contr
   const drag = useDragReorder(([i], after) => place(i!, after), !disabled);
   if (field.type !== 'blocks') return null;
   const set = (i: number, v: EntryValues) => onChange(items.map((x, j) => (j === i ? { ...v, [BLOCK_KEY]: x[BLOCK_KEY] } : x)));
-  // New blocks go at the end of the section shown (the end of the list when not paged).
+  // New blocks go after the last block shown (the end of the list when not paged); the
+  // editor then shows the section holding it, the next part when this one is full.
   const add = (blockUid: string) => {
     const at = paged ? shown.end : items.length;
     const next = [...items.slice(0, at), initialBlock(field, blockUid), ...items.slice(at)];
@@ -395,7 +396,7 @@ function BlocksControl({ field, path, value, onChange, errors, disabled }: Contr
               <Button key={b.uid} variant="outlined" onClick={() => add(b.uid)}>+ {b.displayName}</Button>
             ))}
           </Stack>
-          {paged && <Typography variant="caption" color="text.secondary">New blocks are added at the end of this section.</Typography>}
+          {paged && <Typography variant="caption" color="text.secondary">New blocks are added after the last block shown.</Typography>}
         </Stack>
       )}
     </Stack>

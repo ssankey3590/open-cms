@@ -40,6 +40,23 @@ describe('blockSections', () => {
     expect(blockSections(field, [block('para'), block('h2')])).toEqual([{ start: 0, end: 2, label: 'Blocks 1–2' }]);
   });
 
+  it('shows a section longer than BLOCK_PAGE_SIZE in numbered parts of that size', () => {
+    const paras = (n: number) => Array.from({ length: n }, () => block('para'));
+    const items = [...paras(12), block('h1', { text: 'Results' }), ...paras(20), block('h1', { text: 'End' }), ...paras(9)];
+    const sections = blockSections(field, items);
+    expect(sections).toEqual([
+      { start: 0, end: 10, label: 'Opening blocks, part 1 of 2' },
+      { start: 10, end: 12, label: 'Opening blocks, part 2 of 2' },
+      { start: 12, end: 22, label: 'Results, part 1 of 3' },
+      { start: 22, end: 32, label: 'Results, part 2 of 3' },
+      { start: 32, end: 33, label: 'Results, part 3 of 3' },
+      { start: 33, end: 43, label: 'End' },
+    ]);
+    expect(Math.max(...sections.map(s => s.end - s.start))).toBe(BLOCK_PAGE_SIZE);
+    expect(sectionOf(sections, 25)).toBe(3);
+    expect(sectionsWithProblems(sections, 'body', { 'body.11.body': 'Required', 'body.40.body': 'Required' })).toEqual([1, 5]);
+  });
+
   it('copes with no blocks and with blocks of removed types', () => {
     expect(blockSections(field, [])).toEqual([]);
     expect(blockSections(field, [block('gone'), block('h1'), 'junk'])).toEqual([

@@ -3,8 +3,9 @@ Feature: Sections in long modular blocks lists
   shows a long list one section at a time and only loads the blocks of the section shown.
   Block types marked "Start new section" (in the content type, or in a block group) start a
   new section at each of their blocks, named by the block's title; without them, the list is
-  shown ten blocks at a time. Sections only change what the editor shows: every block is
-  kept, saved and checked as before.
+  shown ten blocks at a time. A section longer than ten blocks is shown in parts of ten, so
+  the editor never loads more than ten blocks at once. Sections only change what the editor
+  shows: every block is kept, saved and checked as before.
 
   Background:
     Given a project "Website" with members:
@@ -56,6 +57,25 @@ Feature: Sections in long modular blocks lists
       | Blocks 1–10   | 1–10   | no       |
       | Blocks 11–20  | 11–20  | no       |
       | Blocks 21–23  | 21–23  | no       |
+
+  Scenario: A section longer than ten blocks is shown in parts of ten
+    Given the project has a content type "Article" whose fields "intro" use the block group "Article blocks"
+    And "Ethan Editor" has created an "Article" entry titled "Handbook" with these blocks in "intro":
+      | block | count | text            |
+      | para  | 12    |                 |
+      | h1    | 1     | Getting started |
+      | para  | 20    |                 |
+      | h1    | 1     | Wrap-up         |
+      | para  | 1     |                 |
+    When the editor shows the field "intro" of the entry "Handbook"
+    Then the field is shown in sections:
+      | section                      | blocks | problems |
+      | Opening blocks, part 1 of 2  | 1–10   | no       |
+      | Opening blocks, part 2 of 2  | 11–12  | no       |
+      | Getting started, part 1 of 3 | 13–22  | no       |
+      | Getting started, part 2 of 3 | 23–32  | no       |
+      | Getting started, part 3 of 3 | 33–33  | no       |
+      | Wrap-up                      | 34–35  | no       |
 
   Scenario: Sections change nothing about what is saved or checked
     Given the project has a content type "Article" whose fields "intro" use the block group "Article blocks"
