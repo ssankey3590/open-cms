@@ -17,6 +17,7 @@ import { Card, ErrorText, Loading } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import type { AdminUser } from '../types/api';
 import { api, errorMessage } from '../utils/api';
+import { useSubmitting } from '../utils/useSubmitting';
 import { useApi } from '../utils/useApi';
 import { ResetPasswordDialog } from './ResetPasswordDialog';
 
@@ -138,17 +139,20 @@ function CreateUser({ onCreated }: { onCreated: () => void }) {
   const [error, setError] = useState('');
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm(f => ({ ...f, [k]: e.target.value }));
   const pwOk = isStrongPassword(form.password);
+  const [busy, submit] = useSubmitting();
 
   async function handleSubmit(e: SubmitEvent) {
     e.preventDefault();
-    setError('');
-    try {
-      await api('/users', 'POST', form);
-      setForm({ name: '', email: '', password: '', orgRole: 'member' });
-      onCreated();
-    } catch (err) {
-      setError(errorMessage(err));
-    }
+    await submit(async () => {
+      setError('');
+      try {
+        await api('/users', 'POST', form);
+        setForm({ name: '', email: '', password: '', orgRole: 'member' });
+        onCreated();
+      } catch (err) {
+        setError(errorMessage(err));
+      }
+    });
   }
 
   return (
@@ -162,7 +166,7 @@ function CreateUser({ onCreated }: { onCreated: () => void }) {
         </TextField>
         <Stack direction="row" spacing={2} sx={{ gridColumn: { sm: 'span 2' }, alignItems: 'center', justifyContent: 'space-between' }}>
           <Typography variant="caption" color={form.password && !pwOk ? 'warning.main' : 'text.secondary'}>{PASSWORD_RULES}</Typography>
-          <Button type="submit" variant="contained" disabled={!pwOk}>Create user</Button>
+          <Button type="submit" variant="contained" disabled={busy || !pwOk}>Create user</Button>
         </Stack>
         <ErrorText>{error}</ErrorText>
       </Box>

@@ -15,6 +15,7 @@ import { Card, ErrorText, Loading, Muted } from '../../components/ui';
 import { useAuth } from '../../contexts/AuthContext';
 import type { Project, ProjectAccess, ProjectMember, RolesResponse, TeamMember } from '../../types/api';
 import { api, errorMessage } from '../../utils/api';
+import { useSubmitting } from '../../utils/useSubmitting';
 import { useApi } from '../../utils/useApi';
 
 interface Props {
@@ -116,19 +117,22 @@ function AddMember({ project, existing, roles, onAdded }: { project: Project; ex
   const [userId, setUserId] = useState('');
   const [role, setRole] = useState<MemberRole>('contributor');
   const [error, setError] = useState('');
+  const [busy, submit] = useSubmitting();
 
   const candidates = team.data?.filter(m => !existing.has(m.user.id)) ?? [];
 
   async function handleSubmit(e: SubmitEvent) {
     e.preventDefault();
-    setError('');
-    try {
-      await api(`/projects/${project.id}/members`, 'POST', { userId, role });
-      setUserId('');
-      onAdded();
-    } catch (err) {
-      setError(errorMessage(err));
-    }
+    await submit(async () => {
+      setError('');
+      try {
+        await api(`/projects/${project.id}/members`, 'POST', { userId, role });
+        setUserId('');
+        onAdded();
+      } catch (err) {
+        setError(errorMessage(err));
+      }
+    });
   }
 
   return (
@@ -146,7 +150,7 @@ function AddMember({ project, existing, roles, onAdded }: { project: Project; ex
           <TextField select label="Role" value={role} onChange={e => setRole(e.target.value as MemberRole)} sx={{ minWidth: 160 }}>
             {roles.map(r => <MenuItem key={r.role} value={r.role}>{r.name}</MenuItem>)}
           </TextField>
-          <Button type="submit" variant="contained" disabled={!userId}>Add</Button>
+          <Button type="submit" variant="contained" disabled={busy || !userId}>Add</Button>
         </Stack>
       )}
       <ErrorText>{error || team.error}</ErrorText>

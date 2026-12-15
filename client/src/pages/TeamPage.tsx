@@ -21,6 +21,7 @@ import { Card, CheckboxField, Dialog, ErrorText, Loading, Muted, Tabs } from '..
 import { visuallyHidden } from '../theme';
 import type { BreakingChangesDetails, InvalidLibraryFileDetails, LibraryImportPreview, LibraryItem, Project, Team, TeamMember, TeamSection, User } from '../types/api';
 import { ApiError, api, errorCode, errorMessage, uploadFile } from '../utils/api';
+import { useSubmitting } from '../utils/useSubmitting';
 import { useApi } from '../utils/useApi';
 import { DeleteTeamDialog } from './DeleteTeamDialog';
 
@@ -201,13 +202,16 @@ function TeamMembers({ teamId, myRole }: { teamId: string; myRole: TeamRole | un
 function AddTeamMember({ memberIds, onAdd }: { memberIds: Set<string>; onAdd: (user: User) => Promise<void> }) {
   const directory = useApi<User[]>('/users/directory');
   const [picked, setPicked] = useState<User | null>(null);
+  const [busy, submit] = useSubmitting();
   const options = (directory.data ?? []).filter(u => !memberIds.has(u.id));
 
   async function handleAdd(e: SubmitEvent) {
     e.preventDefault();
     if (!picked) return;
-    await onAdd(picked);
-    setPicked(null);
+    await submit(async () => {
+      await onAdd(picked);
+      setPicked(null);
+    });
   }
 
   return (
@@ -223,7 +227,7 @@ function AddTeamMember({ memberIds, onAdd }: { memberIds: Set<string>; onAdd: (u
         sx={{ minWidth: 320 }}
         renderInput={params => <TextField {...params} label="Add a member" placeholder="Search by name or email" />}
       />
-      <Button type="submit" variant="contained" disabled={!picked}>Add member</Button>
+      <Button type="submit" variant="contained" disabled={busy || !picked}>Add member</Button>
       <ErrorText>{directory.error}</ErrorText>
     </Stack>
   );
