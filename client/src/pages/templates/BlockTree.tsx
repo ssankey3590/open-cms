@@ -13,7 +13,7 @@ import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { blockKey, blockSummary, type BlockPath } from '../../utils/blockTree';
+import { blockKey, blockOnlyLabel, blockSummary, type BlockPath } from '../../utils/blockTree';
 import { dragRowSx, useDragReorder } from '../../utils/useDragReorder';
 
 interface Props {
@@ -45,6 +45,7 @@ function Level(props: Props & { drag: Drag; blocks: TemplateBlock[]; parent: Blo
           const isSelected = selected !== null && blockKey(selected) === blockKey(path);
           const issues = props.issueCounts.get(blockKey(path)) ?? 0;
           const summary = blockSummary(b);
+          const only = blockOnlyLabel(b);
           return (
             <li key={i}>
               <Stack
@@ -69,7 +70,7 @@ function Level(props: Props & { drag: Drag; blocks: TemplateBlock[]; parent: Blo
                   sx={{ flex: 1, minWidth: 0, justifyContent: 'flex-start', textAlign: 'left', borderRadius: 1, py: 0.5 }}
                 >
                   <Typography variant="body2" noWrap component="span" sx={{ minWidth: 0 }}>{summary}</Typography>
-                  {b.only && <Chip size="small" color="primary" variant="outlined" label={b.only === 'pdf' ? 'PDF only' : 'Word only'} sx={{ ml: 1 }} />}
+                  {only && <Chip size="small" color="primary" variant="outlined" label={only} sx={{ ml: 1 }} />}
                   {issues > 0 && <Chip size="small" color="warning" label={`${issues} issue${issues > 1 ? 's' : ''}`} sx={{ ml: 1 }} />}
                 </ButtonBase>
                 {canEdit && (

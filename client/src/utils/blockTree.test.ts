@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TemplateBlock } from '@opencms/shared';
-import { appendBlock, blockSummary, getBlock, issueBlock, moveBlock, placeBlock, removeBlock, siblingBlocks, updateBlock } from './blockTree';
+import { appendBlock, blockOnlyLabel, blockSummary, getBlock, issueBlock, moveBlock, placeBlock, removeBlock, siblingBlocks, updateBlock } from './blockTree';
 
 const text = (t: string): TemplateBlock => ({ type: 'text', text: t });
 const tree: TemplateBlock[] = [
@@ -53,5 +53,12 @@ describe('blockTree', () => {
     expect(issueBlock([1, 'children', 1, 'children', 0])).toEqual([1, 1, 0]);
     expect(issueBlock([1, 'columns', 0, 'text'])).toEqual([1]);
     expect(issueBlock([])).toEqual([]);
+  });
+
+  it('tags blocks made for one kind of file with that format', () => {
+    expect(blockOnlyLabel(text('a'))).toBeNull();
+    expect(blockOnlyLabel({ ...text('a'), only: 'pdf' })).toBe('PDF only');
+    expect(blockOnlyLabel({ ...text('a'), only: 'docx' })).toBe('Word only');
+    expect(blockOnlyLabel({ ...text('a'), only: 'md' })).toBe('Markdown only');
   });
 });
