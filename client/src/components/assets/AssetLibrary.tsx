@@ -2,6 +2,7 @@ import { useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { ASSET_TYPES, acceptedAssetTypes, type AssetKind } from '@opencms/shared';
 import type { Asset, AssetFolder, AssetFolderList, AssetList } from '../../types/api';
 import { errorMessage, formatBytes, uploadFile } from '../../utils/api';
+import { pageOffset, pageRange } from '../../utils/paging';
 import { useApi } from '../../utils/useApi';
 import { useDebounced } from '../../utils/useDebounced';
 import Box from '@mui/material/Box';
@@ -84,6 +85,8 @@ export function AssetLibrary({ projectId, kind, canUpload, onPick, pickUploaded 
   };
 
   const total = list.data?.total ?? 0;
+  // Files deleted from the last page: go back to the last page that has files.
+  if (list.data && pageOffset(offset, PAGE_SIZE, total) !== offset) setOffset(pageOffset(offset, PAGE_SIZE, total));
   return (
     <Stack
       spacing={2}
@@ -143,7 +146,7 @@ export function AssetLibrary({ projectId, kind, canUpload, onPick, pickUploaded 
 
       {total > PAGE_SIZE && (
         <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
-          <Typography variant="body2" color="text.secondary">{offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}</Typography>
+          <Typography variant="body2" color="text.secondary">{pageRange(offset, PAGE_SIZE, total)}</Typography>
           <Stack direction="row" spacing={1}>
             <Button variant="outlined" disabled={offset === 0} onClick={() => setOffset(o => Math.max(0, o - PAGE_SIZE))}>Previous</Button>
             <Button variant="outlined" disabled={offset + PAGE_SIZE >= total} onClick={() => setOffset(o => o + PAGE_SIZE)}>Next</Button>

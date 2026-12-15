@@ -21,6 +21,7 @@ import { Card, CheckboxField, Dialog, ErrorText, Loading, Muted } from '../../co
 import { useAuth } from '../../contexts/AuthContext';
 import type { Entry, EntryList, ProjectAccess, SchemaSummary, WorkflowPage } from '../../types/api';
 import { api, errorMessage } from '../../utils/api';
+import { pageOffset, pageRange } from '../../utils/paging';
 import { useApi } from '../../utils/useApi';
 import { useDebounced } from '../../utils/useDebounced';
 import { AddToReleaseDialog } from '../entries/AddToReleaseDialog';
@@ -143,6 +144,8 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
   const canImport = (['entries.create', 'entries.update.own', 'entries.update.any'] as Permission[]).some(p => access.permissions.includes(p))
     && (contentTypes.data?.length ?? 0) > 0;
   const total = entries.data?.total ?? 0;
+  // Rows deleted from the last page: go back to the last page that has rows.
+  if (entries.data && pageOffset(offset, limit, total) !== offset) setOffset(pageOffset(offset, limit, total));
 
   const items = entries.data?.items ?? [];
   const pickedHere = items.filter(e => picked.has(e.id)).length;
@@ -309,7 +312,7 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
 
       {total > 0 && (
         <Stack direction="row" spacing={2} useFlexGap sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', mt: 2 }}>
-          <Typography variant="body2" color="text.secondary">{offset + 1}–{Math.min(offset + limit, total)} of {total}</Typography>
+          <Typography variant="body2" color="text.secondary">{pageRange(offset, limit, total)}</Typography>
           <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
             <TextField
               select

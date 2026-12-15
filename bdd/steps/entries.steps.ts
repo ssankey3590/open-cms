@@ -36,6 +36,7 @@ import { stageKey, stageOrder } from './workflow.steps';
 import { documentViewPage } from '../../client/src/utils/documentView';
 import { spreadsheetRequest, type ExportSelection } from '../../client/src/utils/entryExport';
 import { stepOfPath, stepPaths, type StepFields } from '../../client/src/utils/entrySteps';
+import { pageOffset, pageRange } from '../../client/src/utils/paging';
 import { passTime } from '../support/clock';
 import { assert, expectSubset } from '../support/expect';
 import { app, withCsrfToken, type OpenCMSWorld } from '../support/world';
@@ -1198,4 +1199,34 @@ Then('the history of the entry {string} holds versions {int} to {int}', async fu
   const res = await this.must(await this.ownerOf(), 'GET', entryPath(this, title, '/versions'));
   const versions = (res.body as { version: number }[]).map(v => v.version).sort((a, b) => a - b);
   assert.deepStrictEqual(versions, Array.from({ length: to - from + 1 }, (_, i) => from + i));
+});
+
+// ── Pages of the entries list and the file library (client/src/utils/paging.ts) ──────
+
+interface ListPage { limit: number; offset: number; total: number }
+const listPage = (world: OpenCMSWorld) => world.vars.get('list page') as ListPage;
+
+Given(/^the (?:entries list|file library) shows (\d+) rows a page$/, function (this: OpenCMSWorld, limit: string) {
+  this.vars.set('list page', { limit: Number(limit), offset: 0, total: 0 });
+});
+
+Given('it shows page {int} of {int} rows', function (this: OpenCMSWorld, page: number, total: number) {
+  const list = listPage(this);
+  Object.assign(list, { offset: (page - 1) * list.limit, total });
+});
+
+When(/^(\d+) of them (?:is|are) deleted$/, function (this: OpenCMSWorld, count: string) {
+  const list = listPage(this);
+  list.total -= Number(count);
+  list.offset = pageOffset(list.offset, list.limit, list.total);
+});
+
+Then('the list shows {string}', function (this: OpenCMSWorld, range: string) {
+  const { offset, limit, total } = listPage(this);
+  assert.equal(pageRange(offset, limit, total), range);
+});
+
+Then('the list is empty', function (this: OpenCMSWorld) {
+  const { offset, total } = listPage(this);
+  assert.deepEqual({ offset, total }, { offset: 0, total: 0 });
 });
