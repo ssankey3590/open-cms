@@ -33,6 +33,7 @@ import { Autosaver, type SaveStatus } from '../../client/src/utils/autosaver';
 import { beat } from './presence.steps';
 import { stageKey, stageOrder } from './workflow.steps';
 import { documentViewPage } from '../../client/src/utils/documentView';
+import { spreadsheetRequest, type ExportSelection } from '../../client/src/utils/entryExport';
 import { stepOfPath, stepPaths, type StepFields } from '../../client/src/utils/entrySteps';
 import { passTime } from '../support/clock';
 import { assert, expectSubset } from '../support/expect';
@@ -533,6 +534,17 @@ When('{string} exports the {string} entries to a spreadsheet', async function (t
   await exportEntries(this, actor, { contentType: toUid(contentType) });
 });
 
+// What the entries list's "Export all…" sends (client/src/utils/entryExport.ts), with the
+// list filtered by a stage as the list names it.
+When('{string} filters the entries list by the stage {string} and exports all the {string} entries', async function (this: OpenCMSWorld, actor: string, stageName: string, contentType: string) {
+  const { workflow } = (await this.must(actor, 'GET', this.projectPath('/workflow'))).body as { workflow: { stage: WorkflowStage; name: string }[] };
+  const stage = workflow.find(s => s.name === stageName);
+  assert.ok(stage, `No stage "${stageName}" in the list's Stage filter`);
+  const uid = toUid(contentType);
+  const selection: ExportSelection = { kind: 'all', contentTypes: [{ uid, title: contentType }], contentType: uid, filters: { stage: stage.stage, stageName: stage.name } };
+  await exportEntries(this, actor, spreadsheetRequest(selection, uid, { columns: ['title'], format: 'xlsx' }));
+});
+
 // Options as the API takes them: entryIds, columns, format, locale, stage, mine, q.
 When('{string} exports the {string} entries to a spreadsheet with:', async function (this: OpenCMSWorld, actor: string, contentType: string, options: string) {
   await exportEntries(this, actor, { contentType: toUid(contentType), ...this.json<object>(options) });
@@ -570,8 +582,8 @@ Then('the file is a(n) {string} named {string}', function (this: OpenCMSWorld, k
 });
 
 Then('the spreadsheet holds {int} entries', function (this: OpenCMSWorld, count: number) {
-  assert.equal(this.lastResponse().headers['x-entry-count'], String(count));
   assert.equal(spreadsheetRows(this).length, count + 1);
+  assert.equal(this.lastResponse().headers['x-entry-count'], String(count));
 });
 
 When('{string} asks which columns {string} entries can be exported with', async function (this: OpenCMSWorld, actor: string, contentType: string) {

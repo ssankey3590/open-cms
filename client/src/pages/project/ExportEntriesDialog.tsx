@@ -8,7 +8,6 @@ import {
   type SpreadsheetColumn,
   type SpreadsheetColumnNode,
   type SpreadsheetFormat,
-  type WorkflowStage,
 } from '@opencms/shared';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -25,6 +24,7 @@ import Typography from '@mui/material/Typography';
 import { Dialog, ErrorText, Loading, Muted } from '../../components/ui';
 import { apiFile, errorMessage } from '../../utils/api';
 import { saveFile } from '../../utils/download';
+import { spreadsheetRequest, type EntryFilters, type ExportSelection } from '../../utils/entryExport';
 import { useApi } from '../../utils/useApi';
 import type { EntryList } from '../../types/api';
 
@@ -45,22 +45,6 @@ function filterText(f: EntryFilters): string {
 
 const KIND: Partial<Record<SpreadsheetColumnNode['type'], string>> = { group: 'group', blocks: 'modular blocks', block: 'block type' };
 const isDetail = (key: string) => key.startsWith('$');
-
-type ContentTypeRef = { uid: string; title: string };
-
-// The entries list's filters, for exporting every entry that matches them.
-export interface EntryFilters {
-  stage?: WorkflowStage;
-  stageName?: string;   // a project's own stage's
-  mine?: boolean;
-  q?: string;
-}
-
-// What to export: the entries picked in the entries list (all of one content type), or
-// every entry of a content type that matches the list's filters ("Export all…").
-export type ExportSelection =
-  | { kind: 'picked'; contentType: ContentTypeRef; entryIds: string[] }
-  | { kind: 'all'; contentTypes: ContentTypeRef[]; contentType: string; filters: EntryFilters };
 
 // Exports entries as a spreadsheet, with the columns chosen here: every field's at first,
 // the entry's own details (id, stage …) only when ticked. The server writes the file.
@@ -121,13 +105,11 @@ export function ExportEntriesDialog({ projectId, selection, locales, defaultLoca
     setBusy(true);
     setError('');
     try {
-      const file = await apiFile(`/projects/${projectId}/entries/spreadsheet`, {
-        contentType: contentType.uid,
-        ...(selection.kind === 'picked' ? { entryIds: selection.entryIds } : filters),
+      const file = await apiFile(`/projects/${projectId}/entries/spreadsheet`, spreadsheetRequest(selection, contentType.uid, {
         columns,
         format,
-        ...(locale !== defaultLocale && { locale }),
-      }, `${contentType.title}.${format}`);
+        locale: locale !== defaultLocale ? locale : undefined,
+      }), `${contentType.title}.${format}`);
       saveFile(file.data, file.filename, SPREADSHEET_TYPES[format]);
       onClose();
     } catch (err) {

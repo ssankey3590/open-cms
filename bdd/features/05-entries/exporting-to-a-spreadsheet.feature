@@ -122,6 +122,10 @@ Feature: Exporting entries to a spreadsheet
       | "stage": "approved"               | 0     |
       | "mine": true                      | 0     |
 
+  Scenario: "Export all…" with the list filtered by stage
+    When "Sam Subscriber" filters the entries list by the stage "Draft" and exports all the "Product" entries
+    Then the spreadsheet holds 2 entries
+
   Scenario: Picked entries or filters, not both
     When "Sam Subscriber" exports the "Product" entries to a spreadsheet with:
       """
