@@ -37,6 +37,7 @@ import { documentViewPage } from '../../client/src/utils/documentView';
 import { spreadsheetRequest, type ExportSelection } from '../../client/src/utils/entryExport';
 import { stepOfPath, stepPaths, type StepFields } from '../../client/src/utils/entrySteps';
 import { pageOffset, pageRange } from '../../client/src/utils/paging';
+import { emptyTrashQuestion, selectAllLabel } from '../../client/src/utils/trash';
 import { passTime } from '../support/clock';
 import { assert, expectSubset } from '../support/expect';
 import { app, withCsrfToken, type OpenCMSWorld } from '../support/world';
@@ -201,6 +202,23 @@ Then('the entry\'s actions for them are:', function (this: OpenCMSWorld, table: 
     moves: actions.transitions.map(t => t.label).join(', '),
   };
   assert.deepStrictEqual(Object.fromEntries(Object.keys(expected).map(k => [k, actual[k]])), expected);
+});
+
+// ── What the Trash's buttons say (client/src/utils/trash.ts) ────────────────────────
+
+When('the Trash shows {int} of its {int} entries', function (this: OpenCMSWorld, shown: number, total: number) {
+  this.vars.set('trash counts', { shown, total });
+});
+
+const trashCounts = (world: OpenCMSWorld) => world.vars.get('trash counts') as { shown: number; total: number };
+
+Then('Empty trash asks {string}', function (this: OpenCMSWorld, question: string) {
+  assert.equal(emptyTrashQuestion(trashCounts(this).total), question);
+});
+
+Then('the header box reads {string}', function (this: OpenCMSWorld, label: string) {
+  const { shown, total } = trashCounts(this);
+  assert.equal(selectAllLabel(shown, total), label);
 });
 
 // ── Content type changes made while entries exist ───────────────────────────────────

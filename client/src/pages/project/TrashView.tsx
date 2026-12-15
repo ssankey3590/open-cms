@@ -17,7 +17,7 @@ import { Card, ErrorText, Loading, Muted } from '../../components/ui';
 import { visuallyHidden } from '../../theme';
 import type { TrashItem, TrashList } from '../../types/api';
 import { api, errorMessage } from '../../utils/api';
-import { plural } from '../../utils/plural';
+import { emptyTrashQuestion, selectAllLabel } from '../../utils/trash';
 import { useApi } from '../../utils/useApi';
 import { BulkActionDialog } from './BulkActionDialog';
 
@@ -65,7 +65,7 @@ export function TrashView({ projectId, onBack }: { projectId: string; onBack: ()
     void run(() => api(`/projects/${projectId}/trash/${item.id}`, 'DELETE'));
   };
   const empty = () => {
-    if (!confirm(`Delete all ${plural(items.length, 'entry', 'entries')} in the Trash forever, with their history? This can't be undone.`)) return;
+    if (!confirm(emptyTrashQuestion(trash.data?.total ?? items.length))) return;
     setRestored(null);
     void run(() => api(`/projects/${projectId}/trash`, 'DELETE'));
   };
@@ -139,7 +139,7 @@ export function TrashView({ projectId, onBack }: { projectId: string; onBack: ()
                     checked={pickedItems.length === items.length}
                     indeterminate={pickedItems.length > 0 && pickedItems.length < items.length}
                     onChange={e => pick(items, e.target.checked)}
-                    slotProps={{ input: { 'aria-label': 'Select every entry in the Trash' } }}
+                    slotProps={{ input: { 'aria-label': selectAllLabel(items.length, trash.data?.total ?? items.length) } }}
                   />
                 </TableCell>
                 <TableCell>Title</TableCell>
