@@ -87,6 +87,19 @@ Feature: Environments
     When the website requests "/content-types/product/entries"
     Then the request is refused with status 401
 
+  Scenario: The Delivery tab shows the deleted environment's tokens and webhooks gone at once
+    The tab's lists reload as client/src/utils/delivery.ts says; no browser.
+
+    Given a delivery token for the "staging" environment
+    And a webhook receiver is listening
+    And "Olive Owner" has added a webhook "Rebuild" for "entry.published" in "staging, production"
+    And "Olive Owner" has the Delivery tab open
+    Then the Delivery tab lists the delivery token "staging site"
+    And the Delivery tab shows the webhook "Rebuild" for "entry.published · only staging, production"
+    When "Olive Owner" deletes the environment "staging" on the Delivery tab
+    Then the Delivery tab lists no delivery tokens
+    And the Delivery tab shows the webhook "Rebuild" for "entry.published · only production"
+
   Scenario Outline: Only people who manage environments may change them
     When "<person>" adds the environment "qa" named "QA"
     Then the request is refused with status 403
