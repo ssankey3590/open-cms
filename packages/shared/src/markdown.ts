@@ -109,8 +109,10 @@ export function escapeMarkdown(text: string): string {
   return text.replace(/\r\n?/g, '\n').split(/\n(?:[ \t]*\n)+/).map(p => p.split('\n').join(LINE_BREAK)).join('\n\n');
 }
 
-// On one line: line breaks become spaces.
-const oneLine = (text: string) => text.replace(/\s*\n\s*/g, ' ');
+// On one line: each run of whitespace holding a line break becomes one space. A run is
+// matched whole and then checked: /\s*\n\s*/ would backtrack for ages over a long run of
+// spaces with no line break in it.
+const oneLine = (text: string) => text.replace(/\s+/g, run => (run.includes('\n') ? ' ' : run));
 
 // A "|" escaped, so it doesn't end a table cell. A "\" just before a "|" would be read as
 // escaping it too, so the backslashes there are doubled to stay text.

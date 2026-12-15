@@ -154,6 +154,26 @@ describe('renderMarkdown', () => {
     ])).toBe('# Harbor opens soon\n\n## Opening times\n');
   });
 
+  it('keeps spaces away from line breaks as they are when writing a heading on one line', () => {
+    expect(md([
+      { kind: 'heading', level: 1, number: '2', text: 'Harbor  \t\n  opens  soon' },
+      { kind: 'rich', blocks: [{ type: 'heading', level: 2, runs: [{ text: 'Opening \n times' }] }] },
+    ])).toBe('# 2 Harbor opens  soon\n\n## Opening times\n');
+  });
+
+  // Titles and headings come from what people type, and the server writes the exports: a
+  // long run of spaces must not make the one-line pattern backtrack for ages.
+  it('writes titles and headings holding a long run of spaces quickly', () => {
+    const text = 'a' + ' '.repeat(50_000) + 'b';
+    const start = Date.now();
+    md([
+      { kind: 'paragraph', style: 'title', text },
+      { kind: 'heading', level: 1, text },
+      { kind: 'rich', blocks: [{ type: 'heading', level: 2, runs: [{ text }] }] },
+    ]);
+    expect(Date.now() - start).toBeLessThan(250);
+  });
+
   it('writes rich text with its formatting', () => {
     const media = new MarkdownMedia('F');
     expect(md([{
