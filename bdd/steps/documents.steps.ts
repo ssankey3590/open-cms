@@ -687,6 +687,24 @@ Then('the exported Markdown shows:', async function (this: OpenCMSWorld, expecte
   assert.ok(text.includes(expected), `The Markdown doesn't show:\n${expected}\n\nIt reads:\n${text}`);
 });
 
+// A line ending in the marker ends in a Markdown line break (two spaces, which wouldn't show).
+const withLineBreaks = (expected: string, marker: string) => expected.split(`${marker}\n`).join('  \n');
+
+Then('the exported Markdown reads, with {string} marking each line break:', async function (this: OpenCMSWorld, marker: string, expected: string) {
+  assert.equal((await markdownText(this)).trimEnd(), withLineBreaks(expected, marker).trimEnd());
+});
+
+Then('the exported Markdown shows, with {string} marking each line break:', async function (this: OpenCMSWorld, marker: string, expected: string) {
+  const text = await markdownText(this);
+  const wanted = withLineBreaks(expected, marker);
+  assert.ok(text.includes(wanted), `The Markdown doesn't show:\n${wanted}\n\nIt reads:\n${text}`);
+});
+
+Then('the exported Markdown has no backslashes', async function (this: OpenCMSWorld) {
+  const text = await markdownText(this);
+  assert.ok(!text.includes('\\'), `The Markdown has a backslash:\n${text}`);
+});
+
 Then('the exported Markdown doesn\'t show {string}', async function (this: OpenCMSWorld, unexpected: string) {
   const text = await markdownText(this);
   assert.ok(!text.includes(unexpected), `The Markdown shows "${unexpected}":\n${text}`);

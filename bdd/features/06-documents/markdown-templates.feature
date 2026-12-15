@@ -107,7 +107,7 @@ Feature: Markdown templates
     And the job worker runs
     Then the export is named "Roof - Markdown brief.md"
     And the export is a single Markdown file
-    And the exported Markdown reads:
+    And the exported Markdown reads, with "⏎" marking each line break:
       """
       # Roof
 
@@ -115,7 +115,7 @@ Feature: Markdown templates
 
       URGENT is live
 
-      Line one\
+      Line one⏎
       Line two
 
       ## Contacts

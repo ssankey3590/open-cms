@@ -96,11 +96,19 @@ function figure(alt: string, link: string, caption = ''): string {
 
 // ── Escaping ────────────────────────────────────────────────────────────────────────
 
+// A line break inside a paragraph: two spaces before the newline, which Markdown viewers
+// show as a break with no visible mark.
+const LINE_BREAK = '  \n';
+
 // Text is written as it was typed: no escape characters, so "process_name_type.c" or
-// "<b>" read the same in the .md file as in the entry. Line breaks are kept as line breaks.
+// "<b>" read the same in the .md file as in the entry. Blank lines separate paragraphs
+// (written as one blank line), and other line breaks stay line breaks.
 export function escapeMarkdown(text: string): string {
-  return text.split(/\r?\n/).join('\\\n');
+  return text.replace(/\r\n?/g, '\n').split(/\n(?:[ \t]*\n)+/).map(p => p.split('\n').join(LINE_BREAK)).join('\n\n');
 }
+
+// On one line: line breaks become spaces.
+const oneLine = (text: string) => text.replace(/\s*\n\s*/g, ' ');
 
 // A "|" escaped, so it doesn't end a table cell. A "\" just before a "|" would be read as
 // escaping it too, so the backslashes there are doubled to stay text.
@@ -159,7 +167,7 @@ function inline(runs: TextRunIR[]): string {
       if (r.bold) t = wrap(t, '**');
       if (r.href && t.trim()) t = `[${t}](${r.href.replace(/\(/g, '%28').replace(/\)/g, '%29')})`;
       return t;
-    }).join('\\\n');
+    }).join(LINE_BREAK);
     return md;
   }).join('');
 }
@@ -173,7 +181,7 @@ function richBlocks(blocks: RichBlockIR[], media: MarkdownMedia): string[] {
         const t = inline(b.runs);
         return t.trim() ? [t] : [];
       }
-      case 'heading': return [`${'#'.repeat(b.level)} ${inline(b.runs).replace(/\\\n/g, ' ')}`];
+      case 'heading': return [`${'#'.repeat(b.level)} ${oneLine(inline(b.runs))}`];
       case 'list': {
         const items = b.items.map((item, i) => {
           const marker = b.ordered ? `${b.start + i}. ` : '- ';
@@ -200,7 +208,7 @@ export function richTextMarkdown(blocks: RichBlockIR[], media: MarkdownMedia): s
 
 function styled(style: TextStyle, text: string): string {
   switch (style) {
-    case 'title': return `# ${escapeMarkdown(text).replace(/\\\n/g, ' ')}`;
+    case 'title': return `# ${oneLine(escapeMarkdown(text))}`;
     case 'label': return wrap(escapeMarkdown(text), '**');
     case 'subtitle': case 'caption': case 'muted': return wrap(escapeMarkdown(text), '*');
     case 'bullet': return `- ${indent(escapeMarkdown(text), '  ').trimStart()}`;
@@ -209,7 +217,7 @@ function styled(style: TextStyle, text: string): string {
   }
 }
 
-const headingText = (n: { number?: string; text: string }) => escapeMarkdown([n.number, n.text].filter(Boolean).join(' ').replace(/\s*\n\s*/g, ' '));
+const headingText = (n: { number?: string; text: string }) => escapeMarkdown(oneLine([n.number, n.text].filter(Boolean).join(' ')));
 
 function table(header: string[], rows: string[][], labelColumn: boolean): string {
   const row = (cells: string[]) => `| ${cells.join(' | ')} |`;
