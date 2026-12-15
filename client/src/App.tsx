@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { createBrowserRouter, RouterProvider, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthProvider';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { ColorSchemeSync } from './components/ColorSchemeSync';
@@ -20,9 +20,9 @@ import { Loading } from './components/ui';
 // The help site carries all the articles, so it loads only when opened.
 const HelpPage = lazy(() => import('./pages/help/HelpPage'));
 
-function App() {
+function AppRoutes() {
   return (
-    <BrowserRouter>
+    <>
       {/* A page that fails to render shows an error instead of a blank page. */}
       <RouteErrorBoundary>
       <AuthProvider>
@@ -49,8 +49,16 @@ function App() {
         </Routes>
       </AuthProvider>
       </RouteErrorBoundary>
-    </BrowserRouter>
+    </>
   );
+}
+
+// A data router, so pages can ask before in-app links leave unsaved changes (useBlocker);
+// the routes themselves stay declared in AppRoutes.
+const router = createBrowserRouter([{ path: '*', element: <AppRoutes /> }]);
+
+function App() {
+  return <RouterProvider router={router} />;
 }
 
 export default App;

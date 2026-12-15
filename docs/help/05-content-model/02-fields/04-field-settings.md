@@ -4,8 +4,12 @@ Select a field in the builder to see its settings:
 
 - **Display name**: the label people see.
 - **UID**: the field's identifier in the Delivery API and templates. Lowercase letters, numbers and
-  underscores; some names are reserved. Changing it on a content type with entries is a change that
-  affects them.
+  underscores; some names are reserved. A new field's UID follows its display name until you
+  change it yourself.
+  Once the field is saved, its UID can't be changed, since entries, templates and API clients use it.
+  To use another UID, delete the field and add it again: values saved under the old UID stay hidden
+  in the entries (see
+  [Changes that affect existing entries](../01-content-types.md#changes-that-affect-existing-entries)).
 - **Help text**: a hint shown under the field.
 - **Required**: must be filled in before the entry is submitted for review or published. Drafts
   can still be saved without it.

@@ -156,3 +156,15 @@ Feature: Team members
       | Tess Owner | owner  |
       | Al Admin   | admin  |
       | Mia Member | member |
+
+  Scenario: Clicking Add member twice adds them once, with no error
+    The form ignores clicks while it's sending (client/src/utils/submitting.ts); no browser.
+
+    When "Al Admin" clicks Add member twice to add "Nora Newcomer" to team "Docs"
+    Then the form shows no error
+    And the members of team "Docs" are:
+      | name          | role   |
+      | Tess Owner    | owner  |
+      | Al Admin      | admin  |
+      | Mia Member    | member |
+      | Nora Newcomer | member |

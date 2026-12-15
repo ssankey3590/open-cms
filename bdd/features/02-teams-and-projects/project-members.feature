@@ -130,3 +130,15 @@ Feature: Project members
     When "Olive Owner" and "Eddie Editor" demote each other to admin at the same time
     Then one of the two changes succeeds and the other is refused with the message "A project must have at least one owner."
     And the project has exactly 1 owner
+
+  Scenario: Clicking Add twice adds them once, with no error
+    The form ignores clicks while it's sending (client/src/utils/submitting.ts); no browser.
+
+    When "Adam Admin" clicks Add twice to add "Nora Newcomer" to the project as an author
+    Then the form shows no error
+    And the project members are:
+      | name          | role   |
+      | Olive Owner   | owner  |
+      | Adam Admin    | admin  |
+      | Eddie Editor  | editor |
+      | Nora Newcomer | author |

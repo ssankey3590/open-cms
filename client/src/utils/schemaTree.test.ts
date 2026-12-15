@@ -404,4 +404,23 @@ describe('Auto ID fields in the tree', () => {
     const again = pasteField(pasted.schema, auto, [0], 'content-type');
     expect(getField(again.schema, again.path)).toMatchObject({ uid: 'id_copy', displayName: 'ID (copy)', type: 'auto_id' });
   });
+
+  it('pastes a field that holds ID fields only where its list still sits directly in a content type', () => {
+    const where = 'A list with Auto IDs can’t go inside another list or modular blocks';
+    const meta: FieldDef = { uid: 'meta', displayName: 'Meta', type: 'group', fields: [text('name')] };
+    const cards: FieldDef = { uid: 'cards', displayName: 'Cards', type: 'group', multiple: true, fields: [meta] };
+    const plan: FieldDef = { uid: 'plan', displayName: 'Plan', type: 'group', fields: [tasks] };
+    const schema = [meta, empty, blocks, cards, { ...meta, uid: 'lang', localized: true }];
+    expect(pasteProblem(schema, tasks, [], 'content-type')).toBeNull();
+    expect(pasteProblem(schema, tasks, [0], 'content-type')).toBeNull();
+    expect(pasteProblem(schema, plan, [0], 'content-type')).toBeNull();
+    expect(pasteProblem(schema, tasks, [1], 'content-type')).toBe(where);
+    expect(pasteProblem(schema, plan, [1], 'content-type')).toBe(where);
+    expect(pasteProblem(schema, tasks, [2], 'content-type')).toBe(where);
+    expect(pasteProblem(schema, tasks, [2, 0], 'content-type')).toBe(where);
+    expect(pasteProblem(schema, tasks, [3, 0], 'content-type')).toBe(where);
+    expect(pasteProblem(schema, tasks, [4], 'content-type')).toBe('A list with Auto IDs can’t be translatable');
+    expect(pasteProblem([meta], tasks, [], 'global-field')).toBe('Auto ID fields belong to a content type');
+    expect(pasteProblem([meta], plan, [0], 'section')).toBe('Auto ID fields belong to a content type');
+  });
 });

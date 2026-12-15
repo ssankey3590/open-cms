@@ -58,8 +58,15 @@ describe('escapeMarkdown', () => {
     expect(escapeMarkdown('1. Not a list')).toBe('1. Not a list');
   });
 
-  it('keeps line breaks as line breaks', () => {
-    expect(escapeMarkdown('Line one\n# two')).toBe('Line one\\\n# two');
+  it('writes a line break as a hard break, with no backslash', () => {
+    expect(escapeMarkdown('Line one\n# two')).toBe('Line one  \n# two');
+    expect(escapeMarkdown('Line one\r\nLine two')).toBe('Line one  \nLine two');
+  });
+
+  it('keeps blank lines as one blank line between paragraphs', () => {
+    expect(escapeMarkdown('Paragraph one.\n\nParagraph two.\nWith a second line.'))
+      .toBe('Paragraph one.\n\nParagraph two.  \nWith a second line.');
+    expect(escapeMarkdown('One.\r\n\r\n \n\nTwo.')).toBe('One.\n\nTwo.');
   });
 });
 
@@ -79,11 +86,11 @@ describe('renderMarkdown', () => {
       '# Harbor *opens*',
       '*Page*',
       '## 1.2 Numbered',
-      'Line one\\\nLine two',
+      'Line one  \nLine two',
       '**Label**',
       '- Point',
       '```\nx = `1`\n```',
-      '- a\n- b\\\n  c',
+      '- a\n- b  \n  c',
       '1. one\n2. two',
     ].join('\n\n') + '\n');
   });
@@ -103,6 +110,14 @@ describe('renderMarkdown', () => {
     expect(out).toBe('| Path | Note |\n| --- | --- |\n| C:\\ \\| D:\\ | x\\\\\\|y and a\\\\\\\\\\|b |\n');
     const cells = [...new MarkdownIt().render(out).matchAll(/<td>(.*?)<\/td>/g)].map(m => m[1]);
     expect(cells).toEqual(['C:\\ | D:\\', 'x\\|y and a\\\\|b']);
+  });
+
+  it('escapes <, > and & in a caption, so it stays text in the <figcaption>', () => {
+    const out = md([
+      { kind: 'picture', assetId: ASSET_ID, src: PNG, width: 40, height: 30, alt: 'Pier', widthPercent: 100, caption: 'Fish & <chips>\n"Fresh"' },
+    ], new MarkdownMedia('H_images'));
+    expect(out).toBe('<figure>\n\n![Pier](H_images/image-1.png)\n\n<figcaption>Fish &amp; &lt;chips&gt;<br>&quot;Fresh&quot;</figcaption>\n</figure>\n');
+    expect(new MarkdownIt({ html: true }).render(out)).toContain('<figcaption>Fish &amp; &lt;chips&gt;<br>&quot;Fresh&quot;</figcaption>');
   });
 
   it('saves pictures and diagrams in the folder once each, and links to them', () => {
@@ -132,6 +147,33 @@ describe('renderMarkdown', () => {
       .toBe('![x](Plan%20%28draft%29_images/image-1.jpg)\n');
   });
 
+  it('writes titles and rich text headings on one line, with no backslash', () => {
+    expect(md([
+      { kind: 'paragraph', style: 'title', text: 'Harbor\nopens\n\nsoon' },
+      { kind: 'rich', blocks: [{ type: 'heading', level: 2, runs: [{ text: 'Opening\ntimes' }] }] },
+    ])).toBe('# Harbor opens soon\n\n## Opening times\n');
+  });
+
+  it('keeps spaces away from line breaks as they are when writing a heading on one line', () => {
+    expect(md([
+      { kind: 'heading', level: 1, number: '2', text: 'Harbor  \t\n  opens  soon' },
+      { kind: 'rich', blocks: [{ type: 'heading', level: 2, runs: [{ text: 'Opening \n times' }] }] },
+    ])).toBe('# 2 Harbor opens  soon\n\n## Opening times\n');
+  });
+
+  // Titles and headings come from what people type, and the server writes the exports: a
+  // long run of spaces must not make the one-line pattern backtrack for ages.
+  it('writes titles and headings holding a long run of spaces quickly', () => {
+    const text = 'a' + ' '.repeat(50_000) + 'b';
+    const start = Date.now();
+    md([
+      { kind: 'paragraph', style: 'title', text },
+      { kind: 'heading', level: 1, text },
+      { kind: 'rich', blocks: [{ type: 'heading', level: 2, runs: [{ text }] }] },
+    ]);
+    expect(Date.now() - start).toBeLessThan(250);
+  });
+
   it('writes rich text with its formatting', () => {
     const media = new MarkdownMedia('F');
     expect(md([{
@@ -150,7 +192,7 @@ describe('renderMarkdown', () => {
       ],
     }], media)).toBe([
       '## Times',
-      '# We open **Monday** ***at*** the [harbor](https://example.com/a_%28b%29) ``x`y`` ~~old~~\\\nnext',
+      '# We open **Monday** ***at*** the [harbor](https://example.com/a_%28b%29) ``x`y`` ~~old~~  \nnext',
       '- Boats\n- *Ferries*\n\n  More',
       '3. Book\n4. Sail',
       '> Finally.\n>\n> Really.',

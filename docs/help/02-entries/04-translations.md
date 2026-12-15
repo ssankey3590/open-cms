@@ -16,6 +16,11 @@ Things to know:
   value instead, and the form tells you which value that is.
 - A translation is part of the entry: it shares its history, review stage and publishing. Editing a
   translation of an approved entry returns it to draft, just like editing the main fields.
+- The status next to the entry's title is the translation's while you edit one, with **Try again**
+  if the connection failed. Publishing, moving the entry to another stage and exporting save your
+  latest translation edits first, and the browser asks before you leave with some unsaved.
+- If someone else saves the entry while you translate, your translation edits stop saving: select
+  **Load their version** to carry on in the same language from theirs.
 
 The project's languages are set under **Settings** (see
 [Languages](../07-administration/05-languages.md)).

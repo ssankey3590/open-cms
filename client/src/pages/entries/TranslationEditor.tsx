@@ -16,13 +16,14 @@ import { Card, Muted } from '../../components/ui';
 import type { Entry } from '../../types/api';
 import { ApiError, api, errorCode } from '../../utils/api';
 import { Autosaver, type SaveStatus } from '../../utils/autosaver';
+import type { EntrySavers } from '../../utils/entrySavers';
 
 const AUTOSAVE_DELAY_MS = 1200;
 
 // One locale's translation of an entry: its translatable fields, saved through
 // /translations/:locale. Shares the entry's version with the main form (only one of
 // the two is shown at a time). An untranslated field shows what readers get instead.
-export function TranslationEditor({ base, locale, localeName, defaultName, schema, entry, canEdit, versionRef, onSaved, onStatus }: {
+export function TranslationEditor({ base, locale, localeName, defaultName, schema, entry, canEdit, versionRef, saversRef, onSaved, onStatus }: {
   base: string;                       // /projects/:id/entries/:entryId
   locale: string;
   localeName: string;
@@ -31,6 +32,7 @@ export function TranslationEditor({ base, locale, localeName, defaultName, schem
   entry: Entry;                       // for the default values and the saved translation
   canEdit: boolean;
   versionRef: RefObject<number>;      // the entry's version, shared with the main form
+  saversRef: RefObject<EntrySavers>;  // the editor's savers: this form's is the translation one
   onSaved: (e: Entry) => void;
   onStatus: (s: SaveStatus) => void;
 }) {
@@ -62,8 +64,13 @@ export function TranslationEditor({ base, locale, localeName, defaultName, schem
       save: async v => onSavedRef.current(await api<Entry>(`${base}/translations/${locale}`, 'PUT', { fields: v, version: versionRef.current })),
     });
     saverRef.current = saver;
-    return () => saver.dispose();   // saves a pending change when switching language
-  }, [base, locale, initial, draft, versionRef]);
+    const savers = saversRef.current;
+    savers.translation = saver;
+    return () => {
+      if (savers.translation === saver) savers.translation = null;
+      saver.dispose();   // saves a pending change when switching language
+    };
+  }, [base, locale, initial, draft, versionRef, saversRef]);
 
   const change = (next: EntryValues) => {
     setValues(next);

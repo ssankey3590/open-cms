@@ -299,6 +299,24 @@ Feature: Document templates
     Then the exported Word document shows "Only in Word"
     And the exported Word document doesn't show "Only in the PDF"
 
+  Scenario: The builder's block list tags blocks made for one kind of file
+    Given the project has a document template "Report" for "Brief" with layout:
+      """
+      [
+        { "type": "text", "text": "Everywhere" },
+        { "type": "text", "text": "Only in the PDF", "only": "pdf" },
+        { "type": "text", "text": "Only in Word", "only": "docx" },
+        { "type": "text", "text": "Only in Markdown", "only": "md" }
+      ]
+      """
+    When "Adam Admin" opens the template "Report" in the builder
+    Then the builder's block list shows:
+      | block                   | tag           |
+      | Text · Everywhere       |               |
+      | Text · Only in the PDF  | PDF only      |
+      | Text · Only in Word     | Word only     |
+      | Text · Only in Markdown | Markdown only |
+
   Scenario: A heading's number is one space from its text
     Given the project has a document template "Report" for "Brief" with layout:
       """

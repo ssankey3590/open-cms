@@ -107,7 +107,7 @@ Feature: Markdown templates
     And the job worker runs
     Then the export is named "Roof - Markdown brief.md"
     And the export is a single Markdown file
-    And the exported Markdown reads:
+    And the exported Markdown reads, with "⏎" marking each line break:
       """
       # Roof
 
@@ -115,7 +115,7 @@ Feature: Markdown templates
 
       URGENT is live
 
-      Line one\
+      Line one⏎
       Line two
 
       ## Contacts
@@ -291,6 +291,33 @@ Feature: Markdown templates
       ![Flow](Harbor%20opens_images/diagram-1.png)
 
       <figcaption>How boarding works</figcaption>
+      </figure>
+      """
+
+  Scenario: A caption with <, > or & fills in as text
+    Given the project has an image asset "harbor.png" of 40 by 30 pixels
+    And the project has a content type "Page" with fields:
+      | uid   | name  | type  | required | options           |
+      | title | Title | text  | yes      |                   |
+      | photo | Photo | asset |          | {"kind": "image"} |
+    And "Eddie Editor" has created a "Page" entry with:
+      """
+      { "title": "Harbor opens", "photo": { "assetId": "{var:harbor.png}", "caption": "Fish & <chips> at the pier" } }
+      """
+    And a Markdown file "Page.md" with:
+      """
+      {{photo}}
+      """
+    And the project has the Markdown template "Web page" for "Page" from "Page.md"
+    When "Eddie Editor" exports the entry "Harbor opens" as Markdown with the template "Web page"
+    And the job worker runs
+    Then the exported Markdown reads:
+      """
+      <figure>
+
+      ![harbor](Harbor%20opens_images/image-1.png)
+
+      <figcaption>Fish &amp; &lt;chips&gt; at the pier</figcaption>
       </figure>
       """
 

@@ -149,6 +149,36 @@ Feature: Copying and pasting fields
       | { "uid": "more", "displayName": "More", "type": "blocks", "blocks": [{ "uid": "a", "displayName": "A", "type": "group", "fields": [{ "uid": "x", "displayName": "X", "type": "text" }] }] } | Sections › Hero | A block can’t contain another modular blocks field            |
       | { "uid": "pages", "displayName": "Pages", "type": "blocks", "library": true, "blocks": [] }                                                                                             | Contact         | Only a top-level field can use the team’s sections            |
 
+  Scenario Outline: A list that numbers its items is pasted only where its Auto IDs can stay
+    Given this field has been copied elsewhere:
+      """
+      { "uid": "plan", "displayName": "Plan", "type": "group", "fields": [
+        { "uid": "tasks", "displayName": "Tasks", "type": "group", "multiple": true, "fields": [
+          { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "prefix": "T-", "digits": 2 } },
+          { "uid": "name", "displayName": "Name", "type": "text" }
+        ] }
+      ] }
+      """
+    When the copied field is pasted into "<into>"
+    Then the paste is refused: "A list with Auto IDs can’t go inside another list or modular blocks"
+
+    Examples:
+      | into            |
+      | Contact         |
+      | Sections        |
+      | Sections › Hero |
+
+  Scenario: A list that numbers its items is pasted at the top level
+    Given this field has been copied elsewhere:
+      """
+      { "uid": "tasks", "displayName": "Tasks", "type": "group", "multiple": true, "fields": [
+        { "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "prefix": "T-", "digits": 2 } },
+        { "uid": "name", "displayName": "Name", "type": "text" }
+      ] }
+      """
+    When the copied field is pasted at the top level
+    Then the schema with the paste passes the save checks
+
   Scenario: A field that uses the team's sections is never pasted into, and only once
     Given the builder is editing a content type with fields:
       """
@@ -185,3 +215,4 @@ Feature: Copying and pasting fields
       | global field | { "uid": "more", "displayName": "More", "type": "blocks", "blocks": [{ "uid": "a", "displayName": "A", "type": "group", "fields": [{ "uid": "x", "displayName": "X", "type": "text" }] }] } | A global field can’t contain a modular blocks field                                   |
       | team section | { "uid": "meta", "displayName": "Meta", "type": "group", "fields": [{ "uid": "author", "displayName": "Author", "type": "reference", "refTo": ["person"] }] }                           | A section is shared by the team’s projects, so it can’t link to one project’s entries |
       | team section | { "uid": "home", "displayName": "Home", "type": "global_field", "globalFieldUid": "address" }                                                                                           | A section can’t contain a global field                                                |
+      | team section | { "uid": "tasks", "displayName": "Tasks", "type": "group", "multiple": true, "fields": [{ "uid": "id", "displayName": "ID", "type": "auto_id", "options": { "prefix": "T-" } }] }         | Auto ID fields belong to a content type                                               |

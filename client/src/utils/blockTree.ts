@@ -1,6 +1,6 @@
 // Pure helpers for editing a template's block tree. A BlockPath is the index at each
 // level: [2, 0] is the first child of the third top-level block.
-import { TEXT_STYLE_LABELS, hasChildren, type TemplateBlock } from '@opencms/shared';
+import { OUTPUT_FORMAT_LABELS, TEXT_STYLE_LABELS, hasChildren, type TemplateBlock } from '@opencms/shared';
 import { placeAfter } from './reorder';
 
 export type BlockPath = number[];
@@ -102,6 +102,9 @@ export function newBlock(type: TemplateBlock['type']): TemplateBlock {
     case 'pageBreak': return { type };
   }
 }
+
+// The tag of a block made for one kind of file ("Markdown only"), or null.
+export const blockOnlyLabel = (b: TemplateBlock): string | null => (b.only ? `${OUTPUT_FORMAT_LABELS[b.only]} only` : null);
 
 const short = (s: string) => (s.length > 60 ? `${s.slice(0, 59)}…` : s);
 

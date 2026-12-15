@@ -2,7 +2,7 @@
 
 ## Users (organization administrators)
 
-**Users** in the top menu lists everyone in the organization. Under **Add a user**, enter the
+**Users** in the top menu (on a phone, in the menu under your name) lists everyone in the organization. Under **Add a user**, enter the
 person's **Name**, **Email** and a **Temporary password**, choose their **Org role**, and select
 **Create user**. **Deactivate** blocks someone's access immediately and signs them out of every
 browser; **Reactivate** restores it. The password you give a new account is temporary: the person

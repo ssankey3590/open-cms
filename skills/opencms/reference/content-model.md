@@ -91,7 +91,8 @@ so leaving it out duplicates the field. `--into` a blocks field's path pastes a 
 (`sections.hero`) as a block type; anywhere else a block type becomes a group. A uid that's taken
 there gets a new one and a taken name gets " (copy)"; it's translatable only at the top level. It's
 refused where the schema can't have it (a reference in a section, a blocks field inside a block,
-a global field or blocks field in a global field). Values aren't copied: it's a new field.
+a global field or blocks field in a global field, a list with Auto IDs inside another list or
+modular blocks). Values aren't copied: it's a new field.
 
 Limits and rules: at most 250 fields in all, groups nested at most 4 deep, uids unique among
 siblings. Reserved uids: `id uid version locale status workflow_stage content_type project_id

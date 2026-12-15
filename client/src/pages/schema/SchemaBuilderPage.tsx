@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useLeaveGuard } from '../../utils/useLeaveGuard';
 import {
   BLOCK_GROUP_FIELD,
   buildEntryValidator,
@@ -148,7 +149,7 @@ export function SchemaBuilderPage({ kind }: { kind: 'content-type' | 'global-fie
 export function ReusableBlockBuilderPage() {
   const { projectId, uid } = useParams<{ projectId: string; uid: string }>();
   const base = `/projects/${projectId}`;
-  const block = useApi<ReusableBlock>(`${base}/reusable-blocks/${uid}`);
+  const block = useApi<ReusableBlock>(`${base}/reusable-blocks/${uid}`, { onlyThisPath: true });
   const access = useApi<ProjectAccess>(`${base}/me`);
   const contentTypes = useApi<SchemaSummary[]>(`${base}/content-types`);
 
@@ -195,7 +196,7 @@ export function ReusableBlockBuilderPage() {
 export function BlockGroupBuilderPage() {
   const { projectId, uid } = useParams<{ projectId: string; uid: string }>();
   const base = `/projects/${projectId}`;
-  const group = useApi<BlockGroup>(`${base}/block-groups/${uid}`);
+  const group = useApi<BlockGroup>(`${base}/block-groups/${uid}`, { onlyThisPath: true });
   const access = useApi<ProjectAccess>(`${base}/me`);
   const contentTypes = useApi<SchemaSummary[]>(`${base}/content-types`);
   const globals = useApi<GlobalField[]>(`${base}/global-fields`);
@@ -408,12 +409,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
   const issueCounts = useMemo(() => new Map([...issuesByField].map(([k, v]) => [k, v.length])), [issuesByField]);
   const generalIssues = issuesByField.get('') ?? [];
 
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  const allowLeaving = useLeaveGuard(dirty);
 
   // Keeps the form steps in line with the fields: a renamed top-level field stays in
   // its step, a removed one leaves it, a new one joins the last step.
@@ -482,6 +478,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
         if (!confirm(`Content types use this section (${affects}). Pages of it in their entries are kept in drafts, but must be removed before review or publishing. Delete it anyway?`)) return;
         await api(`${docPath}?acknowledgeBreakingChanges=true`, 'DELETE');
       }
+      allowLeaving();
       navigate(afterDelete);
     } catch (err) {
       setError(errorMessage(err));

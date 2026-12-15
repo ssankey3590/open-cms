@@ -2,7 +2,8 @@
 
 OpenCMS keeps a record of a lot of things as it works. Some of them only matter for a
 while, so a **clean-up runs once a day** and deletes records older than their period. Org
-admins decide the periods: select **Data retention** in the top bar.
+admins decide the periods: select **Data retention** in the top bar (on a phone, it's in the
+menu under your name).
 
 ## What's kept, and for how long
 

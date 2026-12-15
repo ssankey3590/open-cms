@@ -10,6 +10,7 @@ import { Collection } from 'mongodb';
 import sharp from 'sharp';
 import request, { type Response } from 'supertest';
 import { toUid } from '@opencms/shared';
+import { reloadAfterEnvironmentDeleted, webhookCaption } from '../../client/src/utils/delivery';
 import { collections } from '../../server/src/db/mongo';
 import { hashToken, resetRateLimits } from '../../server/src/routes/delivery';
 import { runDueJobs } from '../../server/src/services/jobs';
@@ -586,6 +587,60 @@ Then('the webhook\'s deliveries are:', async function (this: OpenCMSWorld, table
       else assert.equal(String(d[key] ?? ''), want, `Delivery ${i + 1}'s ${key}: ${JSON.stringify(d)}`);
     }
   });
+});
+
+Given('{string} has added a webhook {string} for {string} in {string}', async function (this: OpenCMSWorld, actor: string, name: string, events: string, environments: string) {
+  await addWebhook(this, actor, name, receiver(this).url, events, environments);
+  assert.equal(this.lastResponse().status, 201, describeResponse(this.lastResponse()));
+});
+
+// ── The Delivery tab's lists (client/src/utils/delivery.ts) ─────────────────────────
+// Each list loads from the API as the tab's does; reloads run as the tab's helper calls them.
+
+interface TabList { data: unknown; reload(): void }
+interface DeliveryTab { lists: { environments: TabList; tokens: TabList; webhooks: TabList }; loading: Promise<unknown>[] }
+
+const deliveryTab = (world: OpenCMSWorld) => world.vars.get('delivery tab') as DeliveryTab;
+
+Given('{string} has the Delivery tab open', async function (this: OpenCMSWorld, actor: string) {
+  const tab: DeliveryTab = { lists: {} as DeliveryTab['lists'], loading: [] };
+  for (const name of ['environments', 'tokens', 'webhooks'] as const) {
+    const list: TabList = {
+      data: null,
+      reload: () => {
+        tab.loading.push(this.must(actor, 'GET', this.projectPath(`/${name}`)).then(res => { list.data = res.body; }));
+      },
+    };
+    tab.lists[name] = list;
+    list.reload();
+  }
+  await Promise.all(tab.loading);
+  this.vars.set('delivery tab', tab);
+});
+
+When('{string} deletes the environment {string} on the Delivery tab', async function (this: OpenCMSWorld, actor: string, uid: string) {
+  const tab = deliveryTab(this);
+  await this.must(actor, 'DELETE', this.projectPath(`/environments/${uid}`));
+  tab.loading = [];
+  reloadAfterEnvironmentDeleted(tab.lists);
+  await Promise.all(tab.loading);
+});
+
+Then('the Delivery tab lists the delivery token {string}', function (this: OpenCMSWorld, name: string) {
+  const tokens = deliveryTab(this).lists.tokens.data as { name: string }[];
+  assert.deepStrictEqual(tokens.map(t => t.name), [name]);
+});
+
+Then('the Delivery tab lists no delivery tokens', function (this: OpenCMSWorld) {
+  const tokens = deliveryTab(this).lists.tokens.data as { name: string }[];
+  assert.deepStrictEqual(tokens.map(t => t.name), []);
+});
+
+Then('the Delivery tab shows the webhook {string} for {string}', function (this: OpenCMSWorld, name: string, caption: string) {
+  const hooks = deliveryTab(this).lists.webhooks.data as { name: string; events: string[]; environments: string[] }[];
+  const hook = hooks.find(h => h.name === name);
+  assert.ok(hook, `The webhook "${name}" isn't listed`);
+  assert.equal(webhookCaption(hook), caption);
 });
 
 // ── Scheduled publishing ────────────────────────────────────────────────────────────

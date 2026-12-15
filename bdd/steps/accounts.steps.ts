@@ -7,6 +7,7 @@ import { ObjectId } from 'mongodb';
 import request, { type Response } from 'supertest';
 import { collections } from '../../server/src/db/mongo';
 import { newPersonalToken } from '../../server/src/services/personalTokens';
+import { topBarLinks } from '../../client/src/utils/topBar';
 import { insertUser, PASSWORD } from '../support/fixtures';
 import { earlier } from '../support/clock';
 import { assert } from '../support/expect';
@@ -671,4 +672,25 @@ When('{string} marks the notification {string} as read', async function (this: O
 
 When('{string} marks all notifications as read', async function (this: OpenCMSWorld, name: string) {
   await this.must(name, 'POST', '/api/notifications/read', { all: true });
+});
+
+// ── The top bar (client/src/utils/topBar.ts) ────────────────────────────────────────
+
+When(/^an? (org admin|member) looks at the top bar on (a wider screen|a phone)$/, function (this: OpenCMSWorld, who: string, screen: string) {
+  this.vars.set('top bar', topBarLinks(who === 'org admin' ? 'org_admin' : 'member', screen === 'a phone'));
+});
+
+const topBar = (world: OpenCMSWorld) => world.vars.get('top bar') as ReturnType<typeof topBarLinks>;
+const labelsOf = (links: { label: string }[]) => links.map(l => l.label).join(', ');
+
+Then('the bar links to {string}', function (this: OpenCMSWorld, labels: string) {
+  assert.equal(labelsOf(topBar(this).bar), labels);
+});
+
+Then('the bar links to nothing', function (this: OpenCMSWorld) {
+  assert.deepEqual(topBar(this).bar, []);
+});
+
+Then('the account menu holds {string}', function (this: OpenCMSWorld, labels: string) {
+  assert.equal(labelsOf(topBar(this).menu), labels);
 });

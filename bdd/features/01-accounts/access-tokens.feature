@@ -130,3 +130,10 @@ Feature: Personal access tokens
     When "Olive Owner" creates a personal access token named "One too many"
     Then the request is refused with status 400
     And the error message contains "at most 20 tokens"
+
+  Scenario: Clicking Create token twice makes one token
+    The form ignores clicks while it's sending (client/src/utils/submitting.ts); no browser.
+
+    When "Olive Owner" clicks Create token twice for a token named "Claude Desktop"
+    Then the form shows no error
+    And "Olive Owner" has 1 personal access token

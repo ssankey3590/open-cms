@@ -53,6 +53,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import type { DocumentExport, Entry, EntryActions, EntryVersion, EntryVersionDetail, InvalidEntryDetails, Project, ProjectAccess, ScheduledAction, ScheduledList, TeamSection, WorkflowPage } from '../../types/api';
 import { ApiError, api, errorCode, errorMessage } from '../../utils/api';
 import { Autosaver, type SaveStatus } from '../../utils/autosaver';
+import { EntrySavers, hasConflict, hasUnsavedChanges, shownStatus } from '../../utils/entrySavers';
 import { useApi } from '../../utils/useApi';
 import { useDebounced } from '../../utils/useDebounced';
 import { stepOfPath, stepPaths } from '../../utils/entrySteps';
@@ -85,14 +86,17 @@ const NAV_WIDTH = 240;   // the steps drawer's
 
 export function EntryEditorPage() {
   const { projectId, entryId } = useParams<{ projectId: string; entryId: string }>();
-  const entry = useApi<Entry>(`/projects/${projectId}/entries/${entryId}`);
+  // Never the previous entry's form under this entry's address (Back/Forward, notification links).
+  const entry = useApi<Entry>(`/projects/${projectId}/entries/${entryId}`, { onlyThisPath: true });
   // Whether "Add to release…" shows: the caller's project permissions. Loaded before the editor
   // shows, so the button doesn't come in late and push the others along under the pointer.
   const access = useApi<ProjectAccess>(`/projects/${projectId}/me`);
   const back = { label: 'Entries', to: `/projects/${projectId}?tab=entries` };
-  // Set by a reload that should show the last page (one just added with a new section).
+  // Set by a reload that should show the last page (one just added with a new section), or
+  // stay in a language (Load their version while translating).
   const [openLastPage, setOpenLastPage] = useState(false);
-  const reload = (lastPage = false) => { setOpenLastPage(lastPage); entry.reload(); };
+  const [openLocale, setOpenLocale] = useState<string | undefined>(undefined);
+  const reload = ({ lastPage = false, locale }: ReloadOptions = {}) => { setOpenLastPage(lastPage); setOpenLocale(locale); entry.reload(); };
 
   // Full width: the steps stay on the left beside the form or the document (and its panel).
   if ((entry.loading && !entry.data) || (access.loading && !access.data)) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
@@ -102,7 +106,7 @@ export function EntryEditorPage() {
     <AppShell breadcrumbs={[back]} fullWidth>
       {/* Re-mounted after a reload, so the form starts from the server's version. */}
       <Editor
-        key={`${entry.data.id}:${entry.data.version}`} projectId={projectId!} saved={entry.data} onReload={reload} openLastPage={openLastPage}
+        key={`${entry.data.id}:${entry.data.version}`} projectId={projectId!} saved={entry.data} onReload={reload} openLastPage={openLastPage} openLocale={openLocale}
         canManageReleases={!!access.data?.permissions.includes('releases.manage')}
       />
     </AppShell>
@@ -114,11 +118,14 @@ const errorsOf = (validator: ReturnType<typeof buildEntryValidator>, values: Ent
   return r.success ? {} : entryErrors(r.error);
 };
 
-function Editor({ projectId, saved, onReload, openLastPage, canManageReleases }: {
+interface ReloadOptions { lastPage?: boolean; locale?: string }
+
+function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManageReleases }: {
   projectId: string;
   saved: Entry;
-  onReload: (lastPage?: boolean) => void;
+  onReload: (options?: ReloadOptions) => void;
   openLastPage: boolean;
+  openLocale: string | undefined;
   canManageReleases: boolean;
 }) {
   const navigate = useNavigate();
@@ -180,9 +187,14 @@ function Editor({ projectId, saved, onReload, openLastPage, canManageReleases }:
   const [addingPage, setAddingPage] = useState<false | 'pick' | 'new'>(false);
   const [makingType, setMakingType] = useState(false);
   // The language being edited; another than the default shows the TranslationEditor.
-  const [locale, setLocale] = useState(saved.defaultLocale);
+  const [locale, setLocale] = useState(() => (openLocale && saved.locales.some(l => l.code === openLocale) ? openLocale : saved.defaultLocale));
   const [translationStatus, setTranslationStatus] = useState<SaveStatus>('saved');
   const translating = locale !== saved.defaultLocale;
+  // The entry's saving and the open translation's: the one shown, and both for the rest.
+  const saveStatuses = { main: status, translation: translating ? translationStatus : null };
+  const shownSaveStatus = shownStatus(saveStatuses);
+  const conflict = hasConflict(saveStatuses);
+  const unsaved = hasUnsavedChanges(saveStatuses);
   // The form, or the document to click on (each person's last choice, kept in their
   // settings). Translations are edited in the form.
   const [preferredView, setPreferredView] = useState<EntryView>(user?.preferences.entryView ?? 'form');
@@ -217,6 +229,8 @@ function Editor({ projectId, saved, onReload, openLastPage, canManageReleases }:
   const idMarks = useRef<IdCounters>({ ...saved.idCounters });
 
   const saverRef = useRef<Autosaver<EntryValues> | null>(null);
+  // Both savers (the TranslationEditor adds its own), for what has to wait for every change.
+  const saversRef = useRef(new EntrySavers());
   useEffect(() => {
     const saver = new Autosaver<EntryValues>({ ...initialValues(schema), ...saved.fields }, {
       delayMs: AUTOSAVE_DELAY_MS,
@@ -238,24 +252,27 @@ function Editor({ projectId, saved, onReload, openLastPage, canManageReleases }:
       },
     });
     saverRef.current = saver;
+    saversRef.current.main = saver;
     return () => saver.dispose();   // saves a pending change when leaving the page
   }, [base, schema, saved.fields, draftValidator]);
+  // Saves the entry's changes and the open translation's; false if one couldn't be.
+  const saveAll = () => saversRef.current.saveAll();
   // Created by the effect above, before any user input can arrive. Child effects run first,
   // though, so `change` doesn't count on it: a field reporting a change as it mounts
   // mustn't take the page down.
   const saver = () => saverRef.current!;
 
   useEffect(() => {
-    if (status === 'saved') return;
+    if (!unsaved) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [status]);
+  }, [unsaved]);
 
   // Who else has the entry open; the form waits while someone else is editing, until you
   // choose to edit anyway (never in the middle of your own edits).
   const presence = usePresence(projectId, saved.id);
-  const canEdit = meta.actions.canEdit && status !== 'conflict' && !presence.warning?.blocking;
+  const canEdit = meta.actions.canEdit && !conflict && !presence.warning?.blocking;
   // A list with Auto IDs asks for its counter (the form numbers new items itself) and, when
   // the entry can be edited, offers its Recount IDs button.
   const [recounting, setRecounting] = useState<{ key: string; name: string } | null>(null);
@@ -323,7 +340,7 @@ function Editor({ projectId, saved, onReload, openLastPage, canManageReleases }:
 
   async function runTransition(to: WorkflowStage, comment: string) {
     setActionError('');
-    if (!(await saver().flush())) {
+    if (!(await saveAll())) {
       setActionError('Your latest changes couldn’t be saved, so the entry wasn’t moved.');
       return;
     }
@@ -345,14 +362,14 @@ function Editor({ projectId, saved, onReload, openLastPage, canManageReleases }:
       goTo(firstStepWithErrors);
       throw new Error('Fill in the required fields before publishing.');
     }
-    if (!(await saver().flush())) throw new Error('Your latest changes couldn’t be saved, so nothing was published.');
+    if (!(await saveAll())) throw new Error('Your latest changes couldn’t be saved, so nothing was published.');
     applyEntry(await api<Entry>(`${base}/publish`, 'POST', { environments, version: versionRef.current }));
   }
 
   // Exports the saved entry, so pending changes are saved first. The notice follows it.
   async function exportAs(format: OutputFormat) {
     setActionError('');
-    if (!(await saver().flush())) {
+    if (!(await saveAll())) {
       setActionError('Your latest changes couldn’t be saved, so nothing was exported: the export uses the saved entry.');
       return;
     }
@@ -373,7 +390,7 @@ function Editor({ projectId, saved, onReload, openLastPage, canManageReleases }:
 
   // Scheduled publishing goes out as the entry is saved then; pending changes are saved now.
   async function schedulePublishing(action: ScheduleAction, environments: string[], at: Date) {
-    if (!(await saver().flush())) throw new Error('Your latest changes couldn’t be saved, so nothing was scheduled.');
+    if (!(await saveAll())) throw new Error('Your latest changes couldn’t be saved, so nothing was scheduled.');
     try {
       for (const environment of environments) await api(`${base}/schedule`, 'POST', { action, environment, at: at.toISOString() });
     } finally {
@@ -406,7 +423,7 @@ function Editor({ projectId, saved, onReload, openLastPage, canManageReleases }:
     setRecounting(null);
     setActionError('');
     if (!key) return;
-    if (!(await saver().flush())) {
+    if (!(await saveAll())) {
       setActionError('Your latest changes couldn’t be saved, so the IDs weren’t recounted.');
       return;
     }
@@ -442,18 +459,18 @@ function Editor({ projectId, saved, onReload, openLastPage, canManageReleases }:
   // A new section of the team's, then a page of it at the end. The content type changes
   // (it gets the section), so the entry is saved with the page and loaded again.
   async function createSection(section: NewSection) {
-    if (!(await saver().flush())) throw new Error('Your latest changes couldn’t be saved, so the section wasn’t created.');
+    if (!(await saveAll())) throw new Error('Your latest changes couldn’t be saved, so the section wasn’t created.');
     const { teamId } = await api<Project>(`/projects/${projectId}`);
     const created = await api<TeamSection>(`/teams/${teamId}/sections`, 'POST', { ...section, titleField: 'title' });
     const field = { ...library!, blocks: [...library!.blocks, sectionBlock({ ...created, titleField: created.titleField ?? undefined })] };
     await api<Entry>(base, 'PUT', { fields: { ...values, [library!.uid]: [...pages, initialBlock(field, created.uid)] }, version: versionRef.current });
-    onReload(true);
+    onReload({ lastPage: true });
   }
 
   // A fixed content type shaped like this document; then its copy of the entry, or the
   // content type itself.
   async function makeContentType(request: FixedContentTypeRequest) {
-    if (!(await saver().flush())) throw new Error('Your latest changes couldn’t be saved, so nothing was made.');
+    if (!(await saveAll())) throw new Error('Your latest changes couldn’t be saved, so nothing was made.');
     const made = await api<{ contentType: { uid: string }; entry: { id: string } | null }>(`${base}/content-type`, 'POST', request);
     navigate(made.entry ? `/projects/${projectId}/entries/${made.entry.id}` : `/projects/${projectId}/content-types/${made.contentType.uid}`);
   }
@@ -553,7 +570,7 @@ function Editor({ projectId, saved, onReload, openLastPage, canManageReleases }:
                 <Chip size="small" color={stageColor(meta.workflowStage)} label={meta.stageName} />
               </Stack>
               <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                Created by {meta.createdBy.name ?? 'a former member'} · <SaveState status={translating ? translationStatus : status} onRetry={() => void saver().flush()} />
+                Created by {meta.createdBy.name ?? 'a former member'} · <SaveState status={shownSaveStatus} onRetry={() => void saversRef.current.retry(translating)} />
                 {meta.published.length > 0 && (
                   <> · Live in {meta.published.map(p => `${p.environment} (v${p.version})`).join(', ')}</>
                 )}
@@ -573,7 +590,7 @@ function Editor({ projectId, saved, onReload, openLastPage, canManageReleases }:
                   select
                   value={locale}
                   // Switch once everything is saved, so nothing is left behind unsaved.
-                  disabled={(translating ? translationStatus : status) !== 'saved'}
+                  disabled={shownSaveStatus !== 'saved'}
                   onChange={e => { setTranslationStatus('saved'); setLocale(e.target.value); setJump(null); }}
                   sx={{ minWidth: 160 }}
                   slotProps={{ htmlInput: { 'aria-label': 'Language' } }}
@@ -582,12 +599,12 @@ function Editor({ projectId, saved, onReload, openLastPage, canManageReleases }:
                 </TextField>
               )}
               {meta.actions.transitions.map(t => (
-                <Button key={t.to} variant={t.to === 'draft' ? 'outlined' : 'contained'} disabled={status === 'conflict'} onClick={() => startTransition(t)}>
+                <Button key={t.to} variant={t.to === 'draft' ? 'outlined' : 'contained'} disabled={conflict} onClick={() => startTransition(t)}>
                   {t.label}
                 </Button>
               ))}
               {(meta.actions.canPublish || meta.actions.canUnpublish) && (
-                <Button variant="outlined" disabled={status === 'conflict'} onClick={() => setPublishing(true)}>Publish</Button>
+                <Button variant="outlined" disabled={conflict} onClick={() => setPublishing(true)}>Publish</Button>
               )}
               {canManageReleases && (
                 <Button variant="outlined" onClick={() => setAddingToRelease(true)}>Add to release…</Button>
@@ -605,7 +622,7 @@ function Editor({ projectId, saved, onReload, openLastPage, canManageReleases }:
               <Button variant="outlined" aria-haspopup="dialog" onClick={() => setShowHistory(true)}>History</Button>
               <EntryComments projectId={projectId} entryId={saved.id} fields={schema} initiallyOpen={searchParams.get('comments') === 'open'} />
               {library && meta.actions.canManageContentTypes && (
-                <Button variant="outlined" disabled={status === 'conflict'} onClick={() => setMakingType(true)}>Make content type…</Button>
+                <Button variant="outlined" disabled={conflict} onClick={() => setMakingType(true)}>Make content type…</Button>
               )}
               {meta.actions.canDelete && <Button variant="outlined" color="error" onClick={remove}>Delete</Button>}
             </Stack>
@@ -613,8 +630,8 @@ function Editor({ projectId, saved, onReload, openLastPage, canManageReleases }:
 
           <PresenceList people={presence.others} />
           {meta.actions.canEdit && presence.warning && <EditWarning warning={presence.warning} onEditAnyway={presence.editAnyway} />}
-          {status === 'conflict' && (
-            <Alert severity="warning" action={<Button variant="outlined" color="inherit" onClick={() => onReload()}>Load their version</Button>} sx={{ alignItems: 'center' }}>
+          {conflict && (
+            <Alert severity="warning" action={<Button variant="outlined" color="inherit" onClick={() => onReload({ locale })}>Load their version</Button>} sx={{ alignItems: 'center' }}>
               Someone else saved this entry while you were editing, so your latest changes weren’t saved.
             </Alert>
           )}
@@ -654,6 +671,7 @@ function Editor({ projectId, saved, onReload, openLastPage, canManageReleases }:
                   entry={meta}
                   canEdit={canEdit}
                   versionRef={versionRef}
+                  saversRef={saversRef}
                   onSaved={applyEntry}
                   onStatus={s => { if (s === 'pending') presence.edited(); setTranslationStatus(s); }}
                 />

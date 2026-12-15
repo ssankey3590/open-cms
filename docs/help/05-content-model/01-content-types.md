@@ -34,7 +34,8 @@ fields, form and document templates.
   paste it more than once. Paste a group or a block type under a modular blocks field to make it
   a block type there; a block type pasted anywhere else becomes a group. A copy whose name or
   UID is already used where it goes gets " (copy)" and a UID of its own. A field can't be pasted
-  where it isn't allowed, such as a reference in a team section or modular blocks inside a block;
+  where it isn't allowed, such as a reference in a team section, modular blocks inside a block or
+  a list with Auto IDs inside another list or modular blocks;
   the reason appears under the field list. Only the field is copied, not entries' values, and
   nothing changes until you save.
 - **Existing entries keep their values**: when you save, every entry's values for a moved field move
@@ -49,7 +50,8 @@ fields, form and document templates.
   steps with values to fix are marked red.
 - **History**: earlier versions of the content type.
 
-Nothing changes until you select **Save**; **Discard** drops your changes.
+Nothing changes until you select **Save**; **Discard** drops your changes. If you follow a link
+out of the builder with unsaved changes, it asks before leaving, so they aren't lost by accident.
 
 ## Changes that affect existing entries
 

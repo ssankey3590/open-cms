@@ -92,3 +92,47 @@ Feature: Saving automatically
     And the editor asks for everything to be saved now
     Then saving everything now fails
     And nothing has been saved
+
+  # A translation has a saver of its own, shown instead of the entry's while it's open.
+
+  Scenario: Leaving the page with an unsaved translation asks first
+    Given a translation holding "t" is open
+    Then leaving the page doesn't ask first
+    When the translation changes to "tu"
+    Then the save status reads "Unsaved changes"
+    And leaving the page asks first
+
+  Scenario: Try again saves the translation
+    Given a translation holding "t" is open
+    When the translation changes to "tu"
+    And "tu" is being saved
+    And the save fails because the connection dropped
+    Then the save status reads "Couldn’t save"
+    When the editor tries again
+    Then "tu" is being saved
+    When the save succeeds
+    Then the save status reads "All changes saved"
+
+  Scenario: Someone else saved the entry while the translation was being edited
+    Given a translation holding "t" is open
+    When the translation changes to "tu"
+    And "tu" is being saved
+    And the save fails because someone else saved the entry first
+    Then the save status reads "Not saved"
+    And the editor offers to load their version
+
+  Scenario: Publishing saves the translation first
+    Given a translation holding "t" is open
+    When the translation changes to "tu"
+    And the editor asks for everything to be saved now
+    Then "tu" is being saved
+    When the save succeeds
+    Then saving everything now succeeds
+
+  Scenario: Nothing is published while the translation can't be saved
+    Given a translation holding "t" is open
+    When the translation changes to "tu"
+    And the editor asks for everything to be saved now
+    And "tu" is being saved
+    And the save fails because someone else saved the entry first
+    Then saving everything now fails

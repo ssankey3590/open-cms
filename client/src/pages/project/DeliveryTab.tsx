@@ -20,6 +20,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import { Card, CheckboxField, ErrorText, Loading, Muted } from '../../components/ui';
 import type { DeliveryToken, Environment, ProjectAccess, Webhook, WebhookDelivery } from '../../types/api';
 import { api, errorMessage } from '../../utils/api';
+import { reloadAfterEnvironmentDeleted, webhookCaption } from '../../utils/delivery';
 import { useApi } from '../../utils/useApi';
 
 // A command or secret shown in full, on its own line.
@@ -31,11 +32,18 @@ const formBelow = { flexWrap: 'wrap', alignItems: 'center', mt: 2, pt: 2, border
 export function DeliveryTab({ projectId, access }: { projectId: string; access: ProjectAccess }) {
   const can = (p: string) => access.permissions.includes(p as never);
   const environments = useApi<Environment[]>(`/projects/${projectId}/environments`);
+  const tokens = useApi<DeliveryToken[]>(can('tokens.manage') ? `/projects/${projectId}/tokens` : null);
+  const hooks = useApi<Webhook[]>(can('webhooks.manage') ? `/projects/${projectId}/webhooks` : null);
+  const onDeleted = () => reloadAfterEnvironmentDeleted({
+    environments,
+    ...(can('tokens.manage') && { tokens }),
+    ...(can('webhooks.manage') && { webhooks: hooks }),
+  });
   return (
     <Stack spacing={3}>
-      <EnvironmentsCard projectId={projectId} environments={environments} canManage={can('environments.manage')} />
-      {can('tokens.manage') && <TokensCard projectId={projectId} environments={environments.data ?? []} />}
-      {can('webhooks.manage') && <WebhooksCard projectId={projectId} environments={environments.data ?? []} />}
+      <EnvironmentsCard projectId={projectId} environments={environments} canManage={can('environments.manage')} onDeleted={onDeleted} />
+      {can('tokens.manage') && <TokensCard projectId={projectId} environments={environments.data ?? []} tokens={tokens} />}
+      {can('webhooks.manage') && <WebhooksCard projectId={projectId} environments={environments.data ?? []} hooks={hooks} />}
       {(can('entries.read') || can('content_types.manage') || can('global_fields.manage')) && <TypesCard projectId={projectId} />}
     </Stack>
   );
@@ -61,7 +69,7 @@ function TypesCard({ projectId }: { projectId: string }) {
 
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString() : '—');
 
-function EnvironmentsCard({ projectId, environments, canManage }: { projectId: string; environments: ReturnType<typeof useApi<Environment[]>>; canManage: boolean }) {
+function EnvironmentsCard({ projectId, environments, canManage, onDeleted }: { projectId: string; environments: ReturnType<typeof useApi<Environment[]>>; canManage: boolean; onDeleted: () => void }) {
   const [name, setName] = useState('');
   const [uid, setUid] = useState('');
   const [error, setError] = useState('');
@@ -85,7 +93,7 @@ function EnvironmentsCard({ projectId, environments, canManage }: { projectId: s
     if (!confirm(`Delete the ${env.name} environment? ${what}`)) return;
     try {
       await api(`/projects/${projectId}/environments/${env.uid}`, 'DELETE');
-      environments.reload();
+      onDeleted();
     } catch (err) {
       setError(errorMessage(err));
     }
@@ -127,8 +135,7 @@ function EnvironmentsCard({ projectId, environments, canManage }: { projectId: s
   );
 }
 
-function TokensCard({ projectId, environments }: { projectId: string; environments: Environment[] }) {
-  const tokens = useApi<DeliveryToken[]>(`/projects/${projectId}/tokens`);
+function TokensCard({ projectId, environments, tokens }: { projectId: string; environments: Environment[]; tokens: ReturnType<typeof useApi<DeliveryToken[]>> }) {
   const [name, setName] = useState('');
   const [environment, setEnvironment] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
@@ -214,8 +221,7 @@ function TokensCard({ projectId, environments }: { projectId: string; environmen
   );
 }
 
-function WebhooksCard({ projectId, environments }: { projectId: string; environments: Environment[] }) {
-  const hooks = useApi<Webhook[]>(`/projects/${projectId}/webhooks`);
+function WebhooksCard({ projectId, environments, hooks }: { projectId: string; environments: Environment[]; hooks: ReturnType<typeof useApi<Webhook[]>> }) {
   const [secret, setSecret] = useState<{ name: string; secret: string } | null>(null);
   const [error, setError] = useState('');
   const base = `/projects/${projectId}/webhooks`;
@@ -291,7 +297,7 @@ function WebhookRow({ hook, base, onToggle, onTest, onRotate, onDelete }: {
           </Stack>
           <Typography variant="body2" color="text.secondary" sx={{ wordBreak: 'break-all' }}>{hook.url}</Typography>
           <Typography variant="caption" color="text.secondary" component="p">
-            {hook.events.join(', ')}{hook.environments.length > 0 && ` · only ${hook.environments.join(', ')}`}
+            {webhookCaption(hook)}
           </Typography>
         </Box>
         <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', flexShrink: 0, alignItems: 'center' }}>

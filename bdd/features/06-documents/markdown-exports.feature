@@ -34,7 +34,7 @@ Feature: Markdown exports
     Then the export is done
     And the export is named "Harbor opens - Default.md"
     And the export is a single Markdown file
-    And the exported Markdown reads:
+    And the exported Markdown reads, with "⏎" marking each line break:
       """
       # Harbor opens
 
@@ -42,7 +42,7 @@ Feature: Markdown exports
 
       ## Summary
 
-      Line one\
+      Line one⏎
       Line two
 
       ## Photo
@@ -201,6 +201,18 @@ Feature: Markdown exports
       </figure>
       """
 
+  Scenario: A caption with <, > or & stays text in the figure
+    Given "Eddie Editor" has created a "Page" entry with:
+      """
+      { "title": "Harbor opens", "photo": { "assetId": "{var:harbor.png}", "caption": "Fish & <chips> at the pier" } }
+      """
+    When "Eddie Editor" exports the entry "Harbor opens" as Markdown
+    And the job worker runs
+    Then the exported Markdown shows:
+      """
+      <figcaption>Fish &amp; &lt;chips&gt; at the pier</figcaption>
+      """
+
   Scenario: A template's caption makes a figure too
     Given the project has a document template "Poster" for "Page" with layout:
       """
@@ -279,12 +291,51 @@ Feature: Markdown exports
       """
       # Launch this process_name_type.c <b>today</b>
       """
-    And the exported Markdown shows:
+    And the exported Markdown shows, with "⏎" marking each line break:
       """
-      # Not a heading\
-      1. Not a list\
+      # Not a heading⏎
+      1. Not a list⏎
       [a link](https://example.com)
       """
+
+  Scenario: Paragraphs and line breaks in multi-line text are written without backslashes
+    Given "Eddie Editor" has created a "Page" entry with:
+      """
+      { "title": "Harbor opens", "summary": "Paragraph one.\n\nParagraph two.\nWith a second line." }
+      """
+    When "Eddie Editor" exports the entry "Harbor opens" as Markdown
+    And the job worker runs
+    Then the exported Markdown shows, with "⏎" marking each line break:
+      """
+      ## Summary
+
+      Paragraph one.
+
+      Paragraph two.⏎
+      With a second line.
+      """
+    And the exported Markdown has no backslashes
+
+  Scenario: Line breaks in a Markdown field are written without backslashes
+    Given the project has a content type "Brief" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "notes", "displayName": "Notes", "type": "multiline", "options": { "markdown": true } }
+      ]
+      """
+    And "Eddie Editor" has created a "Brief" entry with:
+      """
+      { "title": "Kickoff", "notes": "First line with `code`.\nSecond line of it.\n\n| Day | Plan |\n| --- | --- |\n| Mon | Tea |" }
+      """
+    When "Eddie Editor" exports the entry "Kickoff" as Markdown
+    And the job worker runs
+    Then the exported Markdown shows, with "⏎" marking each line break:
+      """
+      First line with `code`.⏎
+      Second line of it.
+      """
+    And the exported Markdown has no backslashes
 
   Scenario: A backslash before a "|" in a table cell stays in the cell's text
     Given the project has a content type "Tips" with schema:

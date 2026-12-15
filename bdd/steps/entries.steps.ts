@@ -30,10 +30,14 @@ import {
 import { collections } from '../../server/src/db/mongo';
 import { readSpreadsheet } from '../../server/src/services/spreadsheets';
 import { Autosaver, type SaveStatus } from '../../client/src/utils/autosaver';
+import { EntrySavers, hasConflict, hasUnsavedChanges, shownStatus, type SaveStatuses } from '../../client/src/utils/entrySavers';
 import { beat } from './presence.steps';
 import { stageKey, stageOrder } from './workflow.steps';
 import { documentViewPage } from '../../client/src/utils/documentView';
+import { spreadsheetRequest, type ExportSelection } from '../../client/src/utils/entryExport';
 import { stepOfPath, stepPaths, type StepFields } from '../../client/src/utils/entrySteps';
+import { pageOffset, pageRange } from '../../client/src/utils/paging';
+import { emptyTrashQuestion, selectAllLabel } from '../../client/src/utils/trash';
 import { passTime } from '../support/clock';
 import { assert, expectSubset } from '../support/expect';
 import { app, withCsrfToken, type OpenCMSWorld } from '../support/world';
@@ -198,6 +202,23 @@ Then('the entry\'s actions for them are:', function (this: OpenCMSWorld, table: 
     moves: actions.transitions.map(t => t.label).join(', '),
   };
   assert.deepStrictEqual(Object.fromEntries(Object.keys(expected).map(k => [k, actual[k]])), expected);
+});
+
+// ── What the Trash's buttons say (client/src/utils/trash.ts) ────────────────────────
+
+When('the Trash shows {int} of its {int} entries', function (this: OpenCMSWorld, shown: number, total: number) {
+  this.vars.set('trash counts', { shown, total });
+});
+
+const trashCounts = (world: OpenCMSWorld) => world.vars.get('trash counts') as { shown: number; total: number };
+
+Then('Empty trash asks {string}', function (this: OpenCMSWorld, question: string) {
+  assert.equal(emptyTrashQuestion(trashCounts(this).total), question);
+});
+
+Then('the header box reads {string}', function (this: OpenCMSWorld, label: string) {
+  const { shown, total } = trashCounts(this);
+  assert.equal(selectAllLabel(shown, total), label);
 });
 
 // ── Content type changes made while entries exist ───────────────────────────────────
@@ -533,6 +554,17 @@ When('{string} exports the {string} entries to a spreadsheet', async function (t
   await exportEntries(this, actor, { contentType: toUid(contentType) });
 });
 
+// What the entries list's "Export all…" sends (client/src/utils/entryExport.ts), with the
+// list filtered by a stage as the list names it.
+When('{string} filters the entries list by the stage {string} and exports all the {string} entries', async function (this: OpenCMSWorld, actor: string, stageName: string, contentType: string) {
+  const { workflow } = (await this.must(actor, 'GET', this.projectPath('/workflow'))).body as { workflow: { stage: WorkflowStage; name: string }[] };
+  const stage = workflow.find(s => s.name === stageName);
+  assert.ok(stage, `No stage "${stageName}" in the list's Stage filter`);
+  const uid = toUid(contentType);
+  const selection: ExportSelection = { kind: 'all', contentTypes: [{ uid, title: contentType }], contentType: uid, filters: { stage: stage.stage, stageName: stage.name } };
+  await exportEntries(this, actor, spreadsheetRequest(selection, uid, { columns: ['title'], format: 'xlsx' }));
+});
+
 // Options as the API takes them: entryIds, columns, format, locale, stage, mine, q.
 When('{string} exports the {string} entries to a spreadsheet with:', async function (this: OpenCMSWorld, actor: string, contentType: string, options: string) {
   await exportEntries(this, actor, { contentType: toUid(contentType), ...this.json<object>(options) });
@@ -570,8 +602,8 @@ Then('the file is a(n) {string} named {string}', function (this: OpenCMSWorld, k
 });
 
 Then('the spreadsheet holds {int} entries', function (this: OpenCMSWorld, count: number) {
-  assert.equal(this.lastResponse().headers['x-entry-count'], String(count));
   assert.equal(spreadsheetRows(this).length, count + 1);
+  assert.equal(this.lastResponse().headers['x-entry-count'], String(count));
 });
 
 When('{string} asks which columns {string} entries can be exported with', async function (this: OpenCMSWorld, actor: string, contentType: string) {
@@ -664,6 +696,8 @@ interface PendingSave { value: string; resolve: () => void; reject: (e: unknown)
 
 interface AutosaveState {
   saver: Autosaver<string>;
+  translation?: Autosaver<string>;   // a translation open in the editor, with its own saver
+  savers: EntrySavers;               // both, as the editor holds them
   saves: PendingSave[];
   statuses: SaveStatus[];
   holdBack?: string;
@@ -690,9 +724,9 @@ async function eventually(check: () => boolean, what: string) {
 // Lets the saver react to a save finishing (promise callbacks only).
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-Given('an autosaver holding {string} that saves {int} ms after the last change', function (this: OpenCMSWorld, initial: string, delayMs: number) {
-  const state = { saves: [], statuses: [] } as unknown as AutosaveState;
-  state.saver = new Autosaver<string>(initial, {
+// A saver like the editor's, whose saves wait in `state.saves` until a step settles them.
+function makeSaver(state: AutosaveState, initial: string, delayMs: number) {
+  return new Autosaver<string>(initial, {
     delayMs,
     save: value => new Promise<void>((resolve, reject) => {
       state.saves.push({ value, resolve, reject, settled: false });
@@ -701,9 +735,57 @@ Given('an autosaver holding {string} that saves {int} ms after the last change',
     isConflict: err => err === CONFLICT,
     onStatus: status => state.statuses.push(status),
   });
+}
+
+Given('an autosaver holding {string} that saves {int} ms after the last change', function (this: OpenCMSWorld, initial: string, delayMs: number) {
+  const state = { saves: [], statuses: [], savers: new EntrySavers() } as unknown as AutosaveState;
+  state.saver = makeSaver(state, initial, delayMs);
+  state.savers.main = state.saver;
   this.vars.set('autosaver', state);
+  this.vars.set('autosaveDelay', delayMs);
   // Clears a pending timer, so nothing runs after the scenario.
   this.onCleanup(() => state.saver.reset(initial));
+});
+
+// The editor switched to another language: its translation saves on its own, with the same pause.
+Given('a translation holding {string} is open', function (this: OpenCMSWorld, initial: string) {
+  const state = autosave(this);
+  const translation = makeSaver(state, initial, this.vars.get('autosaveDelay') as number);
+  state.translation = translation;
+  state.savers.translation = translation;
+  this.onCleanup(() => translation.reset(initial));
+});
+
+When('the translation changes to {string}', function (this: OpenCMSWorld, value: string) {
+  const { translation } = autosave(this);
+  if (!translation) throw new Error('No translation is open: start with "Given a translation holding … is open"');
+  translation.update(value);
+});
+
+// The statuses the editor holds: the entry's, and the open translation's (null: none open).
+function statuses(world: OpenCMSWorld): SaveStatuses {
+  const { saver, translation } = autosave(world);
+  return { main: saver.status, translation: translation?.status ?? null };
+}
+
+// The status line's Try again.
+When('the editor tries again', function (this: OpenCMSWorld) {
+  const state = autosave(this);
+  void state.savers.retry(!!state.translation);
+});
+
+// The browser's "Leave site?" question (beforeunload).
+Then('leaving the page asks first', function (this: OpenCMSWorld) {
+  assert.equal(hasUnsavedChanges(statuses(this)), true);
+});
+
+Then('leaving the page doesn\'t ask first', function (this: OpenCMSWorld) {
+  assert.equal(hasUnsavedChanges(statuses(this)), false);
+});
+
+// The notice with "Load their version", which also stops the form being changed.
+Then('the editor offers to load their version', function (this: OpenCMSWorld) {
+  assert.equal(hasConflict(statuses(this)), true);
 });
 
 // As when the form's own checks find a value invalid.
@@ -757,7 +839,7 @@ When('the save fails because the connection dropped', async function (this: Open
 
 // As the editor does before leaving the entry or moving it to another stage.
 When('the editor asks for everything to be saved now', function (this: OpenCMSWorld) {
-  autosave(this).flushed = autosave(this).saver.flush();
+  autosave(this).flushed = autosave(this).savers.saveAll();
 });
 
 Then('saving everything now {word}', async function (this: OpenCMSWorld, outcome: string) {
@@ -785,7 +867,7 @@ const STATUS_TEXT: Record<SaveStatus, string> = {
 };
 
 Then('the save status reads {string}', function (this: OpenCMSWorld, text: string) {
-  assert.equal(STATUS_TEXT[autosave(this).saver.status], text);
+  assert.equal(STATUS_TEXT[shownStatus(statuses(this))], text);
 });
 
 // ── The document view (client/src/utils/documentView.ts: edit mode, or the print view) ──
@@ -1135,4 +1217,34 @@ Then('the history of the entry {string} holds versions {int} to {int}', async fu
   const res = await this.must(await this.ownerOf(), 'GET', entryPath(this, title, '/versions'));
   const versions = (res.body as { version: number }[]).map(v => v.version).sort((a, b) => a - b);
   assert.deepStrictEqual(versions, Array.from({ length: to - from + 1 }, (_, i) => from + i));
+});
+
+// ── Pages of the entries list and the file library (client/src/utils/paging.ts) ──────
+
+interface ListPage { limit: number; offset: number; total: number }
+const listPage = (world: OpenCMSWorld) => world.vars.get('list page') as ListPage;
+
+Given(/^the (?:entries list|file library) shows (\d+) rows a page$/, function (this: OpenCMSWorld, limit: string) {
+  this.vars.set('list page', { limit: Number(limit), offset: 0, total: 0 });
+});
+
+Given('it shows page {int} of {int} rows', function (this: OpenCMSWorld, page: number, total: number) {
+  const list = listPage(this);
+  Object.assign(list, { offset: (page - 1) * list.limit, total });
+});
+
+When(/^(\d+) of them (?:is|are) deleted$/, function (this: OpenCMSWorld, count: string) {
+  const list = listPage(this);
+  list.total -= Number(count);
+  list.offset = pageOffset(list.offset, list.limit, list.total);
+});
+
+Then('the list shows {string}', function (this: OpenCMSWorld, range: string) {
+  const { offset, limit, total } = listPage(this);
+  assert.equal(pageRange(offset, limit, total), range);
+});
+
+Then('the list is empty', function (this: OpenCMSWorld) {
+  const { offset, total } = listPage(this);
+  assert.deepEqual({ offset, total }, { offset: 0, total: 0 });
 });

@@ -13,6 +13,7 @@ import request, { type Response } from 'supertest';
 import { toUid } from '@opencms/shared';
 import { collections } from '../../server/src/db/mongo';
 import { runDueJobs } from '../../server/src/services/jobs';
+import { blockOnlyLabel, blockSummary } from '../../client/src/utils/blockTree';
 import { renderers } from '../support/env';
 import { assert } from '../support/expect';
 import { app, withCsrfToken, type OpenCMSWorld } from '../support/world';
@@ -142,6 +143,18 @@ Given('the project has a document template {string} for {string} with layout:', 
 // JSON with any of layout, theme and page (theme and page settings are merged).
 Given('the project has a document template {string} for {string} with:', async function (this: OpenCMSWorld, name: string, contentType: string, changes: string) {
   await givenTemplate(this, name, contentType, this.json(changes));
+});
+
+// Browser-side: the template builder's block list (client/src/utils/blockTree.ts).
+When('{string} opens the template {string} in the builder', async function (this: OpenCMSWorld, actor: string, name: string) {
+  const res = await this.must(actor, 'GET', this.projectPath(`/templates/${templateId(this, name)}`));
+  this.vars.set('builder layout', res.body.layout);
+});
+
+Then("the builder's block list shows:", function (this: OpenCMSWorld, table: DataTable) {
+  const layout = this.vars.get('builder layout') as Parameters<typeof blockSummary>[0][];
+  const shown = layout.map(b => ({ block: blockSummary(b), tag: blockOnlyLabel(b) ?? '' }));
+  assert.deepEqual(shown, table.hashes());
 });
 
 When('{string} creates a document template {string} for {string}', async function (this: OpenCMSWorld, actor: string, name: string, contentType: string) {
@@ -685,6 +698,24 @@ Then('the exported Markdown reads:', async function (this: OpenCMSWorld, expecte
 Then('the exported Markdown shows:', async function (this: OpenCMSWorld, expected: string) {
   const text = await markdownText(this);
   assert.ok(text.includes(expected), `The Markdown doesn't show:\n${expected}\n\nIt reads:\n${text}`);
+});
+
+// A line ending in the marker ends in a Markdown line break (two spaces, which wouldn't show).
+const withLineBreaks = (expected: string, marker: string) => expected.split(`${marker}\n`).join('  \n');
+
+Then('the exported Markdown reads, with {string} marking each line break:', async function (this: OpenCMSWorld, marker: string, expected: string) {
+  assert.equal((await markdownText(this)).trimEnd(), withLineBreaks(expected, marker).trimEnd());
+});
+
+Then('the exported Markdown shows, with {string} marking each line break:', async function (this: OpenCMSWorld, marker: string, expected: string) {
+  const text = await markdownText(this);
+  const wanted = withLineBreaks(expected, marker);
+  assert.ok(text.includes(wanted), `The Markdown doesn't show:\n${wanted}\n\nIt reads:\n${text}`);
+});
+
+Then('the exported Markdown has no backslashes', async function (this: OpenCMSWorld) {
+  const text = await markdownText(this);
+  assert.ok(!text.includes('\\'), `The Markdown has a backslash:\n${text}`);
 });
 
 Then('the exported Markdown doesn\'t show {string}', async function (this: OpenCMSWorld, unexpected: string) {

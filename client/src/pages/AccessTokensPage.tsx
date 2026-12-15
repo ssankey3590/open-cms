@@ -14,6 +14,7 @@ import { AppShell } from '../components/AppShell';
 import { Card, ErrorText, Loading, Muted } from '../components/ui';
 import type { PersonalToken } from '../types/api';
 import { api, errorMessage } from '../utils/api';
+import { useSubmitting } from '../utils/useSubmitting';
 import { useApi } from '../utils/useApi';
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString() : 'never');
@@ -25,17 +26,20 @@ export function AccessTokensPage() {
   const [days, setDays] = useState('90');
   const [created, setCreated] = useState<(PersonalToken & { token: string }) | null>(null);
   const [error, setError] = useState('');
+  const [busy, submit] = useSubmitting();
 
   async function create(e: SubmitEvent) {
     e.preventDefault();
-    setError('');
-    try {
-      setCreated(await api<PersonalToken & { token: string }>('/account/tokens', 'POST', { name, expiresInDays: days ? Number(days) : null }));
-      setName('');
-      tokens.reload();
-    } catch (err) {
-      setError(errorMessage(err));
-    }
+    await submit(async () => {
+      setError('');
+      try {
+        setCreated(await api<PersonalToken & { token: string }>('/account/tokens', 'POST', { name, expiresInDays: days ? Number(days) : null }));
+        setName('');
+        tokens.reload();
+      } catch (err) {
+        setError(errorMessage(err));
+      }
+    });
   }
 
   async function revoke(t: PersonalToken) {
@@ -103,7 +107,7 @@ export function AccessTokensPage() {
                 <MenuItem value="365">In a year</MenuItem>
                 <MenuItem value="">Never</MenuItem>
               </TextField>
-              <Button type="submit" variant="contained" disabled={!name.trim()}>Create token</Button>
+              <Button type="submit" variant="contained" disabled={busy || !name.trim()}>Create token</Button>
             </Stack>
           )}
         </Card>

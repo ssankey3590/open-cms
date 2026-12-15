@@ -163,3 +163,10 @@ Feature: User administration
   Scenario: Members can't look people up
     When "Mo Member" looks up the email "ada.admin@example.com"
     Then the request is refused with status 403
+
+  Scenario: Clicking Create user twice adds the account once, with no error
+    The form ignores clicks while it's sending (client/src/utils/submitting.ts); no browser.
+
+    When "Ada Admin" clicks Create user twice for "Nina New" with the email "nina.new@example.com"
+    Then the form shows no error
+    And there is 1 account with the email "nina.new@example.com"
