@@ -30,6 +30,7 @@ import {
 import { collections } from '../../server/src/db/mongo';
 import { readSpreadsheet } from '../../server/src/services/spreadsheets';
 import { Autosaver, type SaveStatus } from '../../client/src/utils/autosaver';
+import { EntrySavers, hasConflict, hasUnsavedChanges, shownStatus, type SaveStatuses } from '../../client/src/utils/entrySavers';
 import { beat } from './presence.steps';
 import { stageKey, stageOrder } from './workflow.steps';
 import { documentViewPage } from '../../client/src/utils/documentView';
@@ -676,6 +677,8 @@ interface PendingSave { value: string; resolve: () => void; reject: (e: unknown)
 
 interface AutosaveState {
   saver: Autosaver<string>;
+  translation?: Autosaver<string>;   // a translation open in the editor, with its own saver
+  savers: EntrySavers;               // both, as the editor holds them
   saves: PendingSave[];
   statuses: SaveStatus[];
   holdBack?: string;
@@ -702,9 +705,9 @@ async function eventually(check: () => boolean, what: string) {
 // Lets the saver react to a save finishing (promise callbacks only).
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-Given('an autosaver holding {string} that saves {int} ms after the last change', function (this: OpenCMSWorld, initial: string, delayMs: number) {
-  const state = { saves: [], statuses: [] } as unknown as AutosaveState;
-  state.saver = new Autosaver<string>(initial, {
+// A saver like the editor's, whose saves wait in `state.saves` until a step settles them.
+function makeSaver(state: AutosaveState, initial: string, delayMs: number) {
+  return new Autosaver<string>(initial, {
     delayMs,
     save: value => new Promise<void>((resolve, reject) => {
       state.saves.push({ value, resolve, reject, settled: false });
@@ -713,9 +716,57 @@ Given('an autosaver holding {string} that saves {int} ms after the last change',
     isConflict: err => err === CONFLICT,
     onStatus: status => state.statuses.push(status),
   });
+}
+
+Given('an autosaver holding {string} that saves {int} ms after the last change', function (this: OpenCMSWorld, initial: string, delayMs: number) {
+  const state = { saves: [], statuses: [], savers: new EntrySavers() } as unknown as AutosaveState;
+  state.saver = makeSaver(state, initial, delayMs);
+  state.savers.main = state.saver;
   this.vars.set('autosaver', state);
+  this.vars.set('autosaveDelay', delayMs);
   // Clears a pending timer, so nothing runs after the scenario.
   this.onCleanup(() => state.saver.reset(initial));
+});
+
+// The editor switched to another language: its translation saves on its own, with the same pause.
+Given('a translation holding {string} is open', function (this: OpenCMSWorld, initial: string) {
+  const state = autosave(this);
+  const translation = makeSaver(state, initial, this.vars.get('autosaveDelay') as number);
+  state.translation = translation;
+  state.savers.translation = translation;
+  this.onCleanup(() => translation.reset(initial));
+});
+
+When('the translation changes to {string}', function (this: OpenCMSWorld, value: string) {
+  const { translation } = autosave(this);
+  if (!translation) throw new Error('No translation is open: start with "Given a translation holding … is open"');
+  translation.update(value);
+});
+
+// The statuses the editor holds: the entry's, and the open translation's (null: none open).
+function statuses(world: OpenCMSWorld): SaveStatuses {
+  const { saver, translation } = autosave(world);
+  return { main: saver.status, translation: translation?.status ?? null };
+}
+
+// The status line's Try again.
+When('the editor tries again', function (this: OpenCMSWorld) {
+  const state = autosave(this);
+  void state.savers.retry(!!state.translation);
+});
+
+// The browser's "Leave site?" question (beforeunload).
+Then('leaving the page asks first', function (this: OpenCMSWorld) {
+  assert.equal(hasUnsavedChanges(statuses(this)), true);
+});
+
+Then('leaving the page doesn\'t ask first', function (this: OpenCMSWorld) {
+  assert.equal(hasUnsavedChanges(statuses(this)), false);
+});
+
+// The notice with "Load their version", which also stops the form being changed.
+Then('the editor offers to load their version', function (this: OpenCMSWorld) {
+  assert.equal(hasConflict(statuses(this)), true);
 });
 
 // As when the form's own checks find a value invalid.
@@ -769,7 +820,7 @@ When('the save fails because the connection dropped', async function (this: Open
 
 // As the editor does before leaving the entry or moving it to another stage.
 When('the editor asks for everything to be saved now', function (this: OpenCMSWorld) {
-  autosave(this).flushed = autosave(this).saver.flush();
+  autosave(this).flushed = autosave(this).savers.saveAll();
 });
 
 Then('saving everything now {word}', async function (this: OpenCMSWorld, outcome: string) {
@@ -797,7 +848,7 @@ const STATUS_TEXT: Record<SaveStatus, string> = {
 };
 
 Then('the save status reads {string}', function (this: OpenCMSWorld, text: string) {
-  assert.equal(STATUS_TEXT[autosave(this).saver.status], text);
+  assert.equal(STATUS_TEXT[shownStatus(statuses(this))], text);
 });
 
 // ── The document view (client/src/utils/documentView.ts: edit mode, or the print view) ──
