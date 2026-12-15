@@ -20,7 +20,7 @@
 - **Include in**, in a block's settings, keeps that block to one kind of file (PDF, Word or
   Markdown only), such as a table of contents for Word only.
 
-Select **Save** when you're done. A block with a problem, such as a placeholder for a field that
+Select **Save** when you're done (leaving the template with unsaved changes asks first). A block with a problem, such as a placeholder for a field that
 doesn't exist, is marked with its number of issues. Those are warnings, not errors: if a field is
 removed later, that part simply prints nothing.
 

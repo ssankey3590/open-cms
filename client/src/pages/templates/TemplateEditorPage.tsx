@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useLeaveGuard } from '../../utils/useLeaveGuard';
 import {
   FONTS,
   OUTPUT_FORMATS,
@@ -111,12 +112,7 @@ function Editor({ projectId, saved, contentType, schema, canEdit, onSaved, onRel
     return map;
   }, [errors, warnings]);
 
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  const allowLeaving = useLeaveGuard(dirty);
 
   const setLayout = (layout: Draft['layout']) => { setDraft(d => ({ ...d, layout })); setServerErrors([]); };
   // Moves a block among its siblings (drag and drop, or "Place after") and keeps it selected.
@@ -139,6 +135,7 @@ function Editor({ projectId, saved, contentType, schema, canEdit, onSaved, onRel
     if (!confirm(`Delete the template "${saved.name}"? Files already exported with it are kept.`)) return;
     try {
       await api(`/projects/${projectId}/templates/${saved.id}`, 'DELETE');
+      allowLeaving();
       navigate(`/projects/${projectId}?tab=model`);
     } catch (err) {
       setError(errorMessage(err));

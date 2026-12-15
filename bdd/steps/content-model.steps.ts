@@ -3,6 +3,7 @@
 import { Given, Then, When, type DataTable } from '@cucumber/cucumber';
 import { markdownBlocks, toUid, validateSchema, type FieldDef, type RichBlockIR, type TextRunIR } from '@opencms/shared';
 import { getField, pasteField, pasteProblem, type FieldPath, type SchemaKind } from '../../client/src/utils/schemaTree';
+import { LEAVE_UNSAVED_QUESTION, blocksLeaving } from '../../client/src/utils/leaveGuard';
 import { assert, expectSubset } from '../support/expect';
 import type { OpenCMSWorld, Method } from '../support/world';
 
@@ -474,4 +475,35 @@ Then('the preview links {string} to {string}', function (this: OpenCMSWorld, tex
 
 Then('the preview has no links', function (this: OpenCMSWorld) {
   assert.deepEqual(allRuns(preview(this)).filter(r => r.href), []);
+});
+
+// Leaving a builder: its leave check, as the builder page's links run it.
+const LEAVING = 'content model: builder leaving';
+interface BuilderLeaving { pathname: string; unsaved: boolean; allowed: boolean; asks?: boolean }
+const builderLeaving = (world: OpenCMSWorld) => world.vars.get(LEAVING) as BuilderLeaving;
+
+Given('the builder at {string} has unsaved changes', function (this: OpenCMSWorld, pathname: string) {
+  this.vars.set(LEAVING, { pathname, unsaved: true, allowed: false });
+});
+
+Given('the builder at {string} has no unsaved changes', function (this: OpenCMSWorld, pathname: string) {
+  this.vars.set(LEAVING, { pathname, unsaved: false, allowed: false });
+});
+
+Given('what the builder edits has just been deleted', function (this: OpenCMSWorld) {
+  builderLeaving(this).allowed = true;
+});
+
+When('a link in the builder goes to {string}', function (this: OpenCMSWorld, to: string) {
+  const b = builderLeaving(this);
+  b.asks = blocksLeaving(b, { pathname: b.pathname }, { pathname: new URL(to, 'http://app').pathname });
+});
+
+Then('the builder asks {string}', function (this: OpenCMSWorld, question: string) {
+  assert.equal(builderLeaving(this).asks, true);
+  assert.equal(LEAVE_UNSAVED_QUESTION, question);
+});
+
+Then('the builder leaves without asking', function (this: OpenCMSWorld) {
+  assert.equal(builderLeaving(this).asks, false);
 });

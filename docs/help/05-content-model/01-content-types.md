@@ -49,7 +49,8 @@ fields, form and document templates.
   steps with values to fix are marked red.
 - **History**: earlier versions of the content type.
 
-Nothing changes until you select **Save**; **Discard** drops your changes.
+Nothing changes until you select **Save**; **Discard** drops your changes. If you follow a link
+out of the builder with unsaved changes, it asks before leaving, so they aren't lost by accident.
 
 ## Changes that affect existing entries
 
