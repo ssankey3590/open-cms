@@ -216,6 +216,18 @@ Feature: Content releases
       | entry | action    |
       | Mug   | unpublish |
 
+  Scenario: Trying Add again after the entries didn't go in makes no second release
+    The Add to release dialog keeps the release it made (client/src/utils/releaseAdder.ts); no browser.
+    When "Pia Publisher" adds the entries "Mug, Teapot" to a new release "Spring launch" for "production" in the Add to release dialog, but the connection drops as the entries are sent
+    Then the dialog shows the error "Failed to fetch"
+    When "Pia Publisher" clicks Add again
+    Then the dialog shows no error
+    And there is 1 release named "Spring launch"
+    And the release "Spring launch" holds:
+      | entry  | action  |
+      | Mug    | publish |
+      | Teapot | publish |
+
   Scenario: A release needs a name and an environment of the project
     When "Pia Publisher" creates the release "   " for "production"
     Then the request is refused with status 400

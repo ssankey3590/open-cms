@@ -1,6 +1,7 @@
 // Content releases (features/09-delivery/content-releases.feature): named sets of entries
 // published or unpublished together. Releases are found by name in the current project.
 import { Given, Then, When, type DataTable } from '@cucumber/cucumber';
+import { releaseAdder, type ReleaseChoice } from '../../client/src/utils/releaseAdder';
 import { assert } from '../support/expect';
 import type { OpenCMSWorld } from '../support/world';
 
@@ -56,6 +57,61 @@ Given('{string} has created the release {string} for {string} with the entries {
 
 When('{string} adds the entries {string} to the release {string} to {word}', async function (this: OpenCMSWorld, actor: string, list: string, name: string, action: string) {
   await addEntries(this, actor, list, name, action);
+});
+
+// The Add to release dialog (AddToReleaseDialog.tsx): its adder sends through the app's API as
+// the person, and "the connection drops" fails the next request that adds entries before it's sent.
+type AddDialog = { actor: string; add: () => Promise<void>; error: string; dropItems: boolean };
+
+function openAddDialog(world: OpenCMSWorld, actor: string, choice: ReleaseChoice, entryIds: string[]): AddDialog {
+  const dialog: AddDialog = { actor, add: async () => {}, error: '', dropItems: false };
+  const adder = releaseAdder(world.projectNamed()._id.toHexString(), async (path, method, body) => {
+    if (path.endsWith('/items') && dialog.dropItems) {
+      dialog.dropItems = false;
+      throw new Error('Failed to fetch');
+    }
+    const res = await world.send(actor, method, `/api${path}`, body);
+    if (res.status >= 300) throw new Error(res.body?.error ?? `HTTP ${res.status}`);
+    return res.body;
+  });
+  dialog.add = async () => {
+    dialog.error = '';
+    try { await adder(choice, entryIds, 'publish'); } catch (err) { dialog.error = (err as Error).message; }
+  };
+  world.vars.set('add to release dialog', dialog);
+  return dialog;
+}
+
+function addDialog(world: OpenCMSWorld): AddDialog {
+  const dialog = world.vars.get('add to release dialog') as AddDialog | undefined;
+  assert.ok(dialog, 'The Add to release dialog isn\'t open');
+  return dialog;
+}
+
+When('{string} adds the entries {string} to a new release {string} for {string} in the Add to release dialog, but the connection drops as the entries are sent', async function (
+  this: OpenCMSWorld, actor: string, list: string, name: string, environment: string,
+) {
+  const dialog = openAddDialog(this, actor, { make: { name, environment } }, titles(list).map(t => this.entryId(t)));
+  dialog.dropItems = true;
+  await dialog.add();
+});
+
+When('{string} clicks Add again', async function (this: OpenCMSWorld, actor: string) {
+  const dialog = addDialog(this);
+  assert.equal(dialog.actor, actor, `The Add to release dialog is ${dialog.actor}'s`);
+  await dialog.add();
+});
+
+Then('the dialog shows the error {string}', function (this: OpenCMSWorld, message: string) {
+  assert.equal(addDialog(this).error, message);
+});
+
+Then('the dialog shows no error', function (this: OpenCMSWorld) {
+  assert.equal(addDialog(this).error, '');
+});
+
+Then('there is/are {int} release(s) named {string}', async function (this: OpenCMSWorld, count: number, name: string) {
+  assert.equal((await releases(this)).filter(r => r.name === name).length, count);
 });
 
 When('{string} takes the entry {string} out of the release {string}', async function (this: OpenCMSWorld, actor: string, title: string, name: string) {

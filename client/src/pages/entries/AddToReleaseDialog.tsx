@@ -12,6 +12,7 @@ import { Dialog, ErrorText, Loading, Muted } from '../../components/ui';
 import type { Environment, Release, ReleaseList } from '../../types/api';
 import { api, errorMessage } from '../../utils/api';
 import { plural } from '../../utils/plural';
+import { releaseAdder } from '../../utils/releaseAdder';
 import { useApi } from '../../utils/useApi';
 import { RELEASE_STATUS_LABELS } from './releaseStatus';
 
@@ -36,8 +37,20 @@ export function AddToReleaseDialog({ open, projectId, entryIds, onClose }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [added, setAdded] = useState<Release | null>(null);
+  // A release made here whose entries didn't go in: picked from then on, so Add only retries the entries.
+  const [made, setMade] = useState<Release | null>(null);
+  const [adder, setAdder] = useState(() => newAdder());
 
-  const openReleases = (releases.data?.releases ?? []).filter(r => r.status !== 'released');
+  function newAdder() {
+    return releaseAdder<Release>(projectId, api<Release>, release => {
+      setMade(release);
+      setChoice(release.id);
+      releases.reload();
+    });
+  }
+
+  const listed = (releases.data?.releases ?? []).filter(r => r.status !== 'released');
+  const openReleases = made && !listed.some(r => r.id === made.id) ? [made, ...listed] : listed;
   // Once the list is in: the only open release, or (without any) making one.
   const loaded = releases.data !== undefined && releases.data !== null;
   const picked = choice || (!loaded ? '' : openReleases.length === 0 ? NEW : openReleases.length === 1 ? openReleases[0]!.id : '');
@@ -53,6 +66,8 @@ export function AddToReleaseDialog({ open, projectId, entryIds, onClose }: {
     setAction('publish');
     setError('');
     setAdded(null);
+    setMade(null);
+    setAdder(() => newAdder());
     onClose();
   };
 
@@ -60,14 +75,10 @@ export function AddToReleaseDialog({ open, projectId, entryIds, onClose }: {
     setBusy(true);
     setError('');
     try {
-      let target: Release | null = null;
-      if (making) {
-        target = await api<Release>(`/projects/${projectId}/releases`, 'POST', { name: name.trim(), environment: madeEnvironment });
-      } else {
-        target = openReleases.find(r => r.id === picked) ?? null;
-      }
-      if (!target) throw new Error('That release has already gone out.');
-      setAdded(await api<Release>(`/projects/${projectId}/releases/${target.id}/items`, 'POST', { entryIds, action }));
+      const target = openReleases.find(r => r.id === picked);
+      if (!making && !target) throw new Error('That release has already gone out.');
+      const choice = making ? { make: { name: name.trim(), environment: madeEnvironment } } : { release: target! };
+      setAdded(await adder(choice, entryIds, action));
     } catch (err) {
       setError(errorMessage(err));
     } finally {
