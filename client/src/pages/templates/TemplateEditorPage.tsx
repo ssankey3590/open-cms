@@ -38,7 +38,7 @@ import { FileTemplate } from './FileTemplate';
 export function TemplateEditorPage() {
   const { projectId, templateId } = useParams<{ projectId: string; templateId: string }>();
   const base = `/projects/${projectId}`;
-  const template = useApi<DocumentTemplate>(`${base}/templates/${templateId}`);
+  const template = useApi<DocumentTemplate>(`${base}/templates/${templateId}`, { onlyThisPath: true });
   const contentType = useApi<ContentType>(template.data ? `${base}/content-types/${template.data.contentTypeUid}` : null);
   const globals = useApi<GlobalField[]>(`${base}/global-fields`);
   const access = useApi<ProjectAccess>(`${base}/me`);

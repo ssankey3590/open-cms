@@ -86,7 +86,8 @@ const NAV_WIDTH = 240;   // the steps drawer's
 
 export function EntryEditorPage() {
   const { projectId, entryId } = useParams<{ projectId: string; entryId: string }>();
-  const entry = useApi<Entry>(`/projects/${projectId}/entries/${entryId}`);
+  // Never the previous entry's form under this entry's address (Back/Forward, notification links).
+  const entry = useApi<Entry>(`/projects/${projectId}/entries/${entryId}`, { onlyThisPath: true });
   // Whether "Add to release…" shows: the caller's project permissions. Loaded before the editor
   // shows, so the button doesn't come in late and push the others along under the pointer.
   const access = useApi<ProjectAccess>(`/projects/${projectId}/me`);

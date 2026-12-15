@@ -149,7 +149,7 @@ export function SchemaBuilderPage({ kind }: { kind: 'content-type' | 'global-fie
 export function ReusableBlockBuilderPage() {
   const { projectId, uid } = useParams<{ projectId: string; uid: string }>();
   const base = `/projects/${projectId}`;
-  const block = useApi<ReusableBlock>(`${base}/reusable-blocks/${uid}`);
+  const block = useApi<ReusableBlock>(`${base}/reusable-blocks/${uid}`, { onlyThisPath: true });
   const access = useApi<ProjectAccess>(`${base}/me`);
   const contentTypes = useApi<SchemaSummary[]>(`${base}/content-types`);
 
@@ -196,7 +196,7 @@ export function ReusableBlockBuilderPage() {
 export function BlockGroupBuilderPage() {
   const { projectId, uid } = useParams<{ projectId: string; uid: string }>();
   const base = `/projects/${projectId}`;
-  const group = useApi<BlockGroup>(`${base}/block-groups/${uid}`);
+  const group = useApi<BlockGroup>(`${base}/block-groups/${uid}`, { onlyThisPath: true });
   const access = useApi<ProjectAccess>(`${base}/me`);
   const contentTypes = useApi<SchemaSummary[]>(`${base}/content-types`);
   const globals = useApi<GlobalField[]>(`${base}/global-fields`);
