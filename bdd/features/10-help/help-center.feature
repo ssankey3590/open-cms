@@ -96,3 +96,11 @@ Feature: The help center
       | Personal access tokens |
       | Setting Claude up      |
       | What Claude can do     |
+
+  Scenario: The field settings article says a saved field keeps its UID
+    The builder locks a saved field's UID, since entries, templates and API clients use it.
+    Given the help center has the articles in docs/help
+    When someone opens the help page "/help/content-model/fields/field-settings"
+    Then the help page shows "Once the field is saved, its UID can't be changed" as text
+    And the help page shows "To use another UID, delete the field and add it again" as text
+    And the help page has no broken links
