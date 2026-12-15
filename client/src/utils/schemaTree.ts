@@ -232,6 +232,13 @@ export function pasteProblem(schema: FieldDef[], field: FieldDef, parentPath: Fi
       if (!target.fields.some(f => f.type === 'auto_id')) return 'Add an Auto ID to this list first';
       if (target.fields.some(f => f.type === field.type)) return field.type === 'parent_id' ? 'A list can have one Parent ID' : 'A list can have one Child IDs field';
     }
+  } else if (contains(field, f => ID_FIELD_TYPES.includes(f.type))) {
+    // A field holding a list with ID fields: that list must still sit at the top level or in
+    // single groups (a group pasted into modular blocks becomes a block type), never translatable.
+    if (kind !== 'content-type') return 'Auto ID fields belong to a content type';
+    if (target?.type === 'blocks' || (target?.type === 'group' && target.multiple) || inOuterList(schema, parentPath))
+      return 'A list with Auto IDs can’t go inside another list or modular blocks';
+    if (parentPath.length && getField(schema, parentPath.slice(0, 1))?.localized) return 'A list with Auto IDs can’t be translatable';
   }
   return null;
 }

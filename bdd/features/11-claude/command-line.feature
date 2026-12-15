@@ -318,6 +318,15 @@ Feature: Claude's command line
       ] }
       """
 
+  Scenario: A list with Auto IDs isn't copied into another list
+    Given Claude runs `opencms.py auto-id-field "Harbor Site" press_release contacts --prefix 'PR-'`
+    When Claude runs `opencms.py copy-field "Harbor Site" press_release contacts --into contacts`
+    Then the command fails with status 400
+    And the command's error contains:
+      """
+      { "error": "Can't paste \"contacts\" into contacts of content type \"press_release\": a list with Auto IDs can't go inside another list or modular blocks" }
+      """
+
   Scenario: Letting a text field hold Markdown, and turning it off again
     When Claude runs `opencms.py markdown-field "Harbor Site" press_release summary`
     Then the command succeeds

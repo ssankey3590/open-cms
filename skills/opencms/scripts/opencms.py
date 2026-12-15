@@ -2246,12 +2246,26 @@ def paste_problem(schema: list, field: dict, chain: list[str], kind: str) -> str
             return "the block types of this field are the team's sections"
         if field.get("type") != "group":
             return "only a group or a block type can be pasted as a block type"
-    if field.get("type") in ("auto_id", "parent_id", "child_ids"):
-        if not target or target.get("type") != "group" or not target.get("multiple"):
+    id_field = lambda x: x.get("type") in ("auto_id", "parent_id", "child_ids")  # noqa: E731
+    holders = [list_at(schema, chain[:i + 1])[1] for i in range(len(chain))]
+    in_list = lambda hs: any(h["type"] == "blocks" or h.get("multiple") for h in hs)  # noqa: E731
+    if id_field(field):
+        if kind != "content-type":
+            return "Auto ID fields belong to a content type"
+        if not target or target.get("type") != "group" or not target.get("multiple") or in_list(holders[:-1]):
             return "an Auto ID, Parent ID or Child IDs field goes directly in a list of groups"
         if any(x.get("type") == field["type"] for x in target.get("fields") or []):
             return {"auto_id": "a list of groups has one Auto ID", "parent_id": "a list of groups has one Parent ID",
                     "child_ids": "a list of groups has one Child IDs field"}[field["type"]]
+    elif _contains(field, id_field):
+        # A field holding a list with ID fields: that list must still sit at the top level or in single groups (a group
+        # pasted into modular blocks becomes a block type), never translatable.
+        if kind != "content-type":
+            return "Auto ID fields belong to a content type"
+        if in_list(holders):
+            return "a list with Auto IDs can't go inside another list or modular blocks"
+        if holders and holders[0].get("localized"):
+            return "a list with Auto IDs can't be translatable"
     has = lambda t: _contains(field, lambda x: x.get("type") == t)  # noqa: E731
     what = {"section": "a section", "reusable-block": "a reusable block"}.get(kind, "a global field")
     if kind != "content-type" and has("blocks"):
