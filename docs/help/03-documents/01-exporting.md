@@ -65,5 +65,6 @@ A picture or diagram with a caption is written as a figure, so viewers show the 
 </figure>
 ```
 
-Pictures without a caption are written as `![…](…)` alone. Page settings (headers, footers, page breaks) don't apply to
+Since the caption sits inside HTML, a `<`, `>` or `&` in it is written as `&lt;`, `&gt;` or `&amp;`,
+which viewers show as the character you typed. Pictures without a caption are written as `![…](…)` alone. Page settings (headers, footers, page breaks) don't apply to
 Markdown, and a table of contents becomes a list of the headings.

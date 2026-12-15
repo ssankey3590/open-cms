@@ -201,6 +201,18 @@ Feature: Markdown exports
       </figure>
       """
 
+  Scenario: A caption with <, > or & stays text in the figure
+    Given "Eddie Editor" has created a "Page" entry with:
+      """
+      { "title": "Harbor opens", "photo": { "assetId": "{var:harbor.png}", "caption": "Fish & <chips> at the pier" } }
+      """
+    When "Eddie Editor" exports the entry "Harbor opens" as Markdown
+    And the job worker runs
+    Then the exported Markdown shows:
+      """
+      <figcaption>Fish &amp; &lt;chips&gt; at the pier</figcaption>
+      """
+
   Scenario: A template's caption makes a figure too
     Given the project has a document template "Poster" for "Page" with layout:
       """

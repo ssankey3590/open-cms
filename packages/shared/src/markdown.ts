@@ -14,6 +14,7 @@ import { isDiagramValue } from './diagrams';
 import { assetIdOf, captionOf } from './captions';
 import type { FieldDef } from './fields';
 import { isMarkdownField, markdownFieldDoc } from './markdownText';
+import { escapeHtml } from './renderHtml';
 import { isRichTextDoc, isRichTextEmpty, richTextToIR, type RichBlockIR, type TextRunIR } from './richText';
 import type { TextStyle } from './templates';
 
@@ -88,10 +89,11 @@ const picture = (alt: string, link: string) => `![${altText(alt)}](${link})`;
 
 // A picture with a caption is a <figure> holding it and its <figcaption>; the blank lines
 // around the picture let Markdown viewers read it as Markdown inside the HTML. The caption
-// is written as typed, a line break as <br>. Without a caption, the picture alone.
+// is HTML-escaped (so "<", ">" and "&" stay text), a line break as <br>. Without a
+// caption, the picture alone.
 function figure(alt: string, link: string, caption = ''): string {
   if (!caption) return picture(alt, link);
-  return `<figure>\n\n${picture(alt, link)}\n\n<figcaption>${caption.split(/\r?\n/).join('<br>')}</figcaption>\n</figure>`;
+  return `<figure>\n\n${picture(alt, link)}\n\n<figcaption>${caption.split(/\r?\n/).map(escapeHtml).join('<br>')}</figcaption>\n</figure>`;
 }
 
 // ── Escaping ────────────────────────────────────────────────────────────────────────

@@ -112,6 +112,14 @@ describe('renderMarkdown', () => {
     expect(cells).toEqual(['C:\\ | D:\\', 'x\\|y and a\\\\|b']);
   });
 
+  it('escapes <, > and & in a caption, so it stays text in the <figcaption>', () => {
+    const out = md([
+      { kind: 'picture', assetId: ASSET_ID, src: PNG, width: 40, height: 30, alt: 'Pier', widthPercent: 100, caption: 'Fish & <chips>\n"Fresh"' },
+    ], new MarkdownMedia('H_images'));
+    expect(out).toBe('<figure>\n\n![Pier](H_images/image-1.png)\n\n<figcaption>Fish &amp; &lt;chips&gt;<br>&quot;Fresh&quot;</figcaption>\n</figure>\n');
+    expect(new MarkdownIt({ html: true }).render(out)).toContain('<figcaption>Fish &amp; &lt;chips&gt;<br>&quot;Fresh&quot;</figcaption>');
+  });
+
   it('saves pictures and diagrams in the folder once each, and links to them', () => {
     const media = new MarkdownMedia('Harbor opens_images');
     const out = md([
