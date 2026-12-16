@@ -651,7 +651,8 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
                 transition: theme => theme.transitions.create('width', { duration: navOpen ? theme.transitions.duration.enteringScreen : theme.transitions.duration.leavingScreen }),
               }}>
                 <Drawer variant="persistent" anchor="left" open={navOpen} slotProps={{ paper: { sx: {
-                  position: 'relative', zIndex: 'auto', width: NAV_WIDTH, height: 'auto', maxHeight: 'calc(100vh - 32px)', overflowY: 'auto', border: 0, bgcolor: 'transparent',
+                  position: 'relative', zIndex: 'auto', width: NAV_WIDTH, height: 'auto', maxHeight: 'calc(100vh - 32px)', overflowY: 'auto',
+                  border: 1, borderColor: 'divider', borderRadius: 2.5, bgcolor: 'background.paper', p: 1.25,
                 } } }}>
                   {stepsNav}
                 </Drawer>

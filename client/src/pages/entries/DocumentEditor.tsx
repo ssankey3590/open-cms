@@ -107,7 +107,7 @@ export function DocumentEditor({ projectId, contentTypeUid, schema, values, onCh
         </Box>
 
         {!print && <Paper component="aside" aria-label={selected ? 'Edit field' : 'Document'} variant="outlined"
-          sx={{ p: 2, position: { md: 'sticky' }, top: { md: 16 }, maxHeight: { md: 'calc(100vh - 230px)' }, overflowY: 'auto' }}>
+          sx={{ p: 2, borderRadius: 2.5, position: { md: 'sticky' }, top: { md: 16 }, maxHeight: { md: 'calc(100vh - 48px)' }, overflowY: 'auto' }}>
           {selected ? (
             <FieldPanel
               key={`${formKey}:${selected}`}

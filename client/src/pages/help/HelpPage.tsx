@@ -20,6 +20,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Toolbar from '@mui/material/Toolbar';
 import Typography from '@mui/material/Typography';
+import { BrandMark } from '../../components/BrandMark';
 import { HELP_IMAGES, HELP_TREE } from '../../help/helpContent';
 import { renderHelpArticle } from '../../help/helpMarkdown';
 import { findHelpNode, helpArticles, searchHelp, type HelpArticle, type HelpCategory, type HelpNode } from '../../help/helpTree';
@@ -51,19 +52,31 @@ export default function HelpPage() {
 
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
-      <AppBar position="static" elevation={0}>
+      <AppBar
+        position="sticky"
+        color="default"
+        elevation={0}
+        sx={{ bgcolor: 'background.paper', color: 'text.primary', borderBottom: 1, borderColor: 'divider' }}
+      >
         <Container maxWidth="lg">
-          <Toolbar disableGutters variant="dense" sx={{ gap: 1 }}>
-            <Typography component={RouterLink} to="/help" variant="h6" sx={{ color: 'inherit', textDecoration: 'none' }}>
-              OpenCMS <Box component="span" sx={{ fontWeight: 400, opacity: 0.75 }}>Help</Box>
-            </Typography>
+          <Toolbar disableGutters sx={{ minHeight: { xs: 56, sm: 58 }, gap: 1 }}>
+            <Link
+              component={RouterLink}
+              to="/help"
+              underline="none"
+              color="text.primary"
+              sx={{ display: 'inline-flex', alignItems: 'center', gap: 1, fontWeight: 600, fontSize: '1.05rem', letterSpacing: '-0.02em' }}
+            >
+              <BrandMark size={26} />
+              OpenCMS <Box component="span" sx={{ fontWeight: 400, color: 'text.secondary' }}>Help</Box>
+            </Link>
             <Box sx={{ flexGrow: 1 }} />
-            <Button component={RouterLink} to="/" color="inherit">Open OpenCMS</Button>
+            <Button component={RouterLink} to="/" variant="outlined" size="small">Open OpenCMS</Button>
           </Toolbar>
         </Container>
       </AppBar>
-      <Container maxWidth="lg" sx={{ py: 4, display: 'grid', gap: 4, gridTemplateColumns: { xs: '1fr', md: '16rem 1fr' } }}>
-        <Box component="nav" aria-label="Help topics">
+      <Container maxWidth="lg" sx={{ py: 4, display: 'grid', gap: 4, alignItems: 'start', gridTemplateColumns: { xs: '1fr', md: '16.5rem 1fr' } }}>
+        <Box component="nav" aria-label="Help topics" sx={{ position: { md: 'sticky' }, top: { md: 76 }, maxHeight: { md: 'calc(100vh - 96px)' }, overflowY: { md: 'auto' } }}>
           <TextField
             type="search"
             fullWidth
