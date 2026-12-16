@@ -237,8 +237,8 @@ function SchemaList({ projectId, endpoint, title, empty, canCreate }: {
         {list.data?.map(s => (
           <ListItem key={s.uid} divider disableGutters sx={row}>
             <Box>
-              <Link component={RouterLink} to={`/projects/${projectId}/${endpoint}/${s.uid}`} underline="hover" sx={{ fontWeight: 500 }}>{s.title}</Link>
-              <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>{s.uid}</Typography>
+              <Link component={RouterLink} to={`/projects/${projectId}/${endpoint}/${s.uid}`} underline="hover" sx={{ fontWeight: 600 }}>{s.title}</Link>
+              <Typography component="code" variant="caption" color="text.secondary" sx={{ ml: 1, px: 0.75, py: 0.15, borderRadius: 1, bgcolor: 'action.hover', fontFamily: 'monospace' }}>{s.uid}</Typography>
               {s.contentType !== undefined && <Chip size="small" variant="outlined" label={s.contentType ? `Only ${typeTitle(s.contentType)}` : 'Every content type'} sx={{ ml: 1 }} />}
               {s.description && <Typography variant="body2" color="text.secondary">{s.description}</Typography>}
             </Box>

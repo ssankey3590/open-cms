@@ -18,14 +18,14 @@
     </script>
     <style>
       /* The boot screen, shown until React first renders into #root (which replaces it).
-         The theme's CSS variables don't exist yet, so these colors copy stock Material's
+         The theme's CSS variables don't exist yet, so these colors copy theme.ts's
          background.default and primary.main for each scheme, and the spinner copies
          MUI's CircularProgress, so it carries on seamlessly into PageLoading. */
-      html.light { color-scheme: light; background: #fff; }
-      html.dark { color-scheme: dark; background: #121212; }
+      html.light { color-scheme: light; background: #f5f7fb; }
+      html.dark { color-scheme: dark; background: #0c111b; }
       .boot-loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
-      .boot-loading svg { width: 40px; height: 40px; color: #1976d2; animation: boot-rotate 1.4s linear infinite; }
-      html.dark .boot-loading svg { color: #90caf9; }
+      .boot-loading svg { width: 40px; height: 40px; color: #2952cc; animation: boot-rotate 1.4s linear infinite; }
+      html.dark .boot-loading svg { color: #7ea2ff; }
       .boot-loading circle { stroke: currentColor; stroke-dasharray: 80px, 200px; stroke-dashoffset: 0; animation: boot-dash 1.4s ease-in-out infinite; }
       @keyframes boot-rotate { 100% { transform: rotate(360deg); } }
       @keyframes boot-dash {

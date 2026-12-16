@@ -5,6 +5,7 @@ import NotificationsIcon from '@mui/icons-material/NotificationsOutlined';
 import Badge from '@mui/material/Badge';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Divider from '@mui/material/Divider';
 import IconButton from '@mui/material/IconButton';
 import List from '@mui/material/List';
 import ListItemButton from '@mui/material/ListItemButton';
@@ -65,7 +66,7 @@ export function NotificationBell() {
     <>
       <IconButton color="inherit" aria-label={label} title="Notifications" aria-haspopup="true" onClick={e => void open(e.currentTarget)}>
         <Badge badgeContent={unread} color="error" max={99}>
-          <NotificationsIcon />
+          <NotificationsIcon fontSize="small" />
         </Badge>
       </IconButton>
       <Popover
@@ -74,30 +75,60 @@ export function NotificationBell() {
         onClose={() => setAnchor(null)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-        slotProps={{ paper: { role: 'dialog', 'aria-label': 'Notifications', sx: { width: 380, maxWidth: '100vw' } } }}
+        slotProps={{
+          paper: {
+            role: 'dialog',
+            'aria-label': 'Notifications',
+            sx: { width: 400, maxWidth: 'calc(100vw - 16px)', borderRadius: 2.5, border: 1, borderColor: 'divider', mt: 0.75 },
+          },
+        }}
       >
-        <Stack direction="row" sx={{ alignItems: 'center', px: 2, py: 1 }}>
+        <Stack direction="row" sx={{ alignItems: 'center', px: 2, py: 1.25 }}>
           <Typography variant="subtitle1" component="h2" sx={{ flexGrow: 1 }}>Notifications</Typography>
           <Button size="small" disabled={!items?.some(n => !n.read)} onClick={() => void markRead({ all: true })}>Mark all as read</Button>
         </Stack>
+        <Divider />
         <Box sx={{ maxHeight: 420, overflowY: 'auto' }}>
-          {error && <Box sx={{ px: 2, pb: 2 }}><ErrorText>{error}</ErrorText></Box>}
-          {!items && !error && <Loading />}
-          {items?.length === 0 && <Box sx={{ px: 2, pb: 2 }}><Muted>Nothing new. You’ll see here when something needs you.</Muted></Box>}
+          {error && <Box sx={{ p: 2 }}><ErrorText>{error}</ErrorText></Box>}
+          {!items && !error && <Box sx={{ px: 2, py: 1.5 }}><Loading /></Box>}
+          {items?.length === 0 && <Box sx={{ p: 2.5 }}><Muted>Nothing new. You’ll see here when something needs you.</Muted></Box>}
           {items && items.length > 0 && (
-            <List dense disablePadding>
+            <List dense disablePadding sx={{ py: 0.5 }}>
               {items.map(n => (
                 <ListItemButton
                   key={n.id}
                   component={RouterLink}
                   to={notificationLink(n)}
                   onClick={() => { if (!n.read) void markRead({ ids: [n.id] }); setAnchor(null); }}
-                  sx={{ bgcolor: n.read ? undefined : 'action.selected' }}
+                  sx={{
+                    mx: 0.75,
+                    my: 0.25,
+                    px: 1.5,
+                    py: 1,
+                    alignItems: 'flex-start',
+                    gap: 1.25,
+                    bgcolor: n.read ? undefined : 'action.selected',
+                  }}
                 >
+                  <Box
+                    component="span"
+                    aria-hidden="true"
+                    sx={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: '50%',
+                      mt: 0.9,
+                      flexShrink: 0,
+                      bgcolor: n.read ? 'transparent' : 'primary.main',
+                    }}
+                  />
                   <ListItemText
                     primary={n.text}
                     secondary={new Date(n.createdAt).toLocaleString()}
-                    slotProps={{ primary: { sx: { fontWeight: n.read ? 'normal' : 'medium' } } }}
+                    slotProps={{
+                      primary: { sx: { fontWeight: n.read ? 400 : 500, lineHeight: 1.4 } },
+                      secondary: { sx: { mt: 0.25, fontSize: '0.75rem' } },
+                    }}
                   />
                 </ListItemButton>
               ))}
