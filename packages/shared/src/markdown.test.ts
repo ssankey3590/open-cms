@@ -43,10 +43,10 @@ describe('templateFormats', () => {
 });
 
 describe('markdownExportNames', () => {
-  it('names the Markdown file and its images folder after the entry, safely', () => {
-    expect(markdownExportNames('Harbor opens')).toEqual({ file: 'Harbor opens.md', folder: 'Harbor opens_images' });
-    expect(markdownExportNames('Launch *now* <b>today</b>')).toEqual({ file: 'Launch _now_ _b_today_b_.md', folder: 'Launch _now_ _b_today_b__images' });
-    expect(markdownExportNames('  ')).toEqual({ file: 'Untitled.md', folder: 'Untitled_images' });
+  it('names the Markdown file after the entry, safely, and its pictures folder "images"', () => {
+    expect(markdownExportNames('Harbor opens')).toEqual({ file: 'Harbor opens.md', folder: 'images' });
+    expect(markdownExportNames('Launch *now* <b>today</b>')).toEqual({ file: 'Launch _now_ _b_today_b_.md', folder: 'images' });
+    expect(markdownExportNames('  ')).toEqual({ file: 'Untitled.md', folder: 'images' });
   });
 });
 

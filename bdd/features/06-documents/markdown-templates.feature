@@ -200,20 +200,20 @@ Feature: Markdown templates
     When "Eddie Editor" exports the entry "Harbor opens" as Markdown with the template "Web page"
     And the job worker runs
     Then the exported zip holds the files:
-      | Harbor opens.md                   |
-      | Harbor opens_images/diagram-1.png |
-      | Harbor opens_images/image-1.png   |
+      | Harbor opens.md      |
+      | images/diagram-1.png |
+      | images/image-1.png   |
     And the exported Markdown reads:
       """
       # Harbor opens
 
-      ![harbor](Harbor%20opens_images/image-1.png)
+      ![harbor](images/image-1.png)
 
       We open **Monday**.
 
-      ![The pier](Harbor%20opens_images/image-1.png)
+      ![The pier](images/image-1.png)
 
-      ![Flow](Harbor%20opens_images/diagram-1.png)
+      ![Flow](images/diagram-1.png)
       """
 
   Scenario: A template that fills in no pictures makes a single Markdown file
@@ -274,21 +274,21 @@ Feature: Markdown templates
       """
       <figure>
 
-      ![harbor](Harbor%20opens_images/image-1.png)
+      ![harbor](images/image-1.png)
 
       <figcaption>The new pier</figcaption>
       </figure>
 
       <figure>
 
-      ![The pier](Harbor%20opens_images/image-1.png)
+      ![The pier](images/image-1.png)
 
       <figcaption>At dawn</figcaption>
       </figure>
 
       <figure>
 
-      ![Flow](Harbor%20opens_images/diagram-1.png)
+      ![Flow](images/diagram-1.png)
 
       <figcaption>How boarding works</figcaption>
       </figure>
@@ -315,7 +315,7 @@ Feature: Markdown templates
       """
       <figure>
 
-      ![harbor](Harbor%20opens_images/image-1.png)
+      ![harbor](images/image-1.png)
 
       <figcaption>Fish &amp; &lt;chips&gt; at the pier</figcaption>
       </figure>

@@ -1,6 +1,6 @@
 // Markdown exports (docs/design.md §6). An export is a zip holding "<entry>.md" and a
-// folder "<entry>_images/" with the pictures and diagrams it shows, which the Markdown
-// links to. Two ways in:
+// folder "images/" with the pictures and diagrams it shows, which the Markdown links to.
+// Two ways in:
 //   - renderMarkdown: the document IR (the default template, or one designed in the
 //     editor), like renderHtml and the Word renderer;
 //   - Markdown templates: an uploaded .md with the same {{placeholders}} as Word templates
@@ -29,10 +29,10 @@ export function fileSafeName(s: string): string {
   return s.replace(/[^\p{L}\p{N} ._()-]+/gu, '_').replace(/\s+/g, ' ').trim().slice(0, 120);
 }
 
-// The Markdown file's name and its pictures folder's, from the entry's title.
+// The Markdown file's name, from the entry's title, and its pictures folder's.
 export function markdownExportNames(title: string): { file: string; folder: string } {
   const base = fileSafeName(title) || 'Untitled';
-  return { file: `${base}.md`, folder: `${base}_images` };
+  return { file: `${base}.md`, folder: 'images' };
 }
 
 // ── Pictures ────────────────────────────────────────────────────────────────────────

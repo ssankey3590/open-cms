@@ -23,7 +23,7 @@ python3 ../opencms/scripts/opencms.py export "<project>" <entry id> --format doc
 - `--format pdf` for a PDF (not with Word or Markdown templates, which make only their own kind
   of file).
 - `--format md` for Markdown: the `.md` file itself when the document shows no pictures, else a zip
-  holding `<entry>.md` and an `<entry>_images/` folder with the pictures and diagrams it links to
+  holding `<entry>.md` and an `images/` folder with the pictures and diagrams it links to
   (unzip it to read or edit the Markdown); the output's `filename` ends in `.md` or `.zip`. Markdown templates
   (`.md` files with the same placeholders as Word templates) make Markdown only:
   `opencms.py starter-markdown-file` writes one with every field, `upload-markdown-template` adds it,
