@@ -1,10 +1,20 @@
 import { useState, type SubmitEvent } from 'react';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
 import { BULK_LIMIT, ENTRY_LIST_MAX, ENTRY_PAGE_SIZES, type EntryPageSize, type Locale, type Permission, type WorkflowStage } from '@opencms/shared';
+import AddIcon from '@mui/icons-material/Add';
+import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlined';
+import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
+import RocketLaunchOutlinedIcon from '@mui/icons-material/RocketLaunchOutlined';
+import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
+import SearchIcon from '@mui/icons-material/Search';
+import UploadFileOutlinedIcon from '@mui/icons-material/UploadFileOutlined';
 import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
+import InputAdornment from '@mui/material/InputAdornment';
 import Link from '@mui/material/Link';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
@@ -17,7 +27,7 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { Card, CheckboxField, Dialog, ErrorText, Loading, Muted } from '../../components/ui';
+import { Card, CheckboxField, Dialog, EmptyState, ErrorText, Loading } from '../../components/ui';
 import { useAuth } from '../../contexts/AuthContext';
 import type { Entry, EntryList, ProjectAccess, SchemaSummary, WorkflowPage } from '../../types/api';
 import { api, errorMessage } from '../../utils/api';
@@ -164,45 +174,68 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
     <Card
       title="Entries"
       actions={
-        <Stack direction="row" spacing={1}>
-          <Button variant="outlined" onClick={() => onOpen('releases')}>Releases</Button>
-          <Button variant="outlined" onClick={() => onOpen('scheduled')}>Scheduled</Button>
-          <Button variant="outlined" onClick={() => onOpen('trash')}>Trash</Button>
-          {canImport && <Button variant="outlined" onClick={() => setImporting(true)}>Import…</Button>}
-          {canCreate && <Button variant="contained" onClick={() => setCreating(true)}>New entry</Button>}
+        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+          <Button variant="outlined" startIcon={<RocketLaunchOutlinedIcon fontSize="small" />} onClick={() => onOpen('releases')}>Releases</Button>
+          <Button variant="outlined" startIcon={<ScheduleOutlinedIcon fontSize="small" />} onClick={() => onOpen('scheduled')}>Scheduled</Button>
+          <Button variant="outlined" startIcon={<DeleteOutlineIcon fontSize="small" />} onClick={() => onOpen('trash')}>Trash</Button>
+          {canImport && <Button variant="outlined" startIcon={<UploadFileOutlinedIcon fontSize="small" />} onClick={() => setImporting(true)}>Import…</Button>}
+          {canCreate && <Button variant="contained" startIcon={<AddIcon fontSize="small" />} onClick={() => setCreating(true)}>New entry</Button>}
         </Stack>
       }
     >
-      <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center', mb: 2 }}>
-        <TextField select label="Content type" value={contentType} onChange={e => filter(setContentType)(e.target.value)} sx={{ minWidth: 180 }}
-          slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
-          <MenuItem value="">All</MenuItem>
-          {contentTypes.data?.map(ct => <MenuItem key={ct.uid} value={ct.uid}>{ct.title}</MenuItem>)}
-        </TextField>
-        <TextField select label="Stage" value={stage} onChange={e => filter(setStage)(e.target.value as WorkflowStage | '')} sx={{ minWidth: 140 }}
-          slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
-          <MenuItem value="">All</MenuItem>
-          {(workflow.data?.workflow ?? []).map(s => <MenuItem key={s.stage} value={s.stage}>{s.name}</MenuItem>)}
-        </TextField>
-        <TextField type="search" label="Search" placeholder="Titles and text fields" value={search} onChange={e => filter(setSearch)(e.target.value)} />
-        <CheckboxField label="Only mine" checked={mine} onChange={e => filter(setMine)(e.target.checked)} />
-        {total > 0 && (
-          <Button
-            variant="outlined"
-            sx={{ ml: 'auto' }}
-            onClick={() => setExporting({ kind: 'all', contentTypes: contentTypes.data ?? [], contentType, filters })}
-          >
-            Export all…
-          </Button>
-        )}
-      </Stack>
+      <Box sx={{ p: 1.5, mb: 2.5, borderRadius: 2, bgcolor: 'background.default', border: 1, borderColor: 'divider' }}>
+        <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+          <TextField select label="Content type" value={contentType} onChange={e => filter(setContentType)(e.target.value)} sx={{ minWidth: 180, bgcolor: 'background.paper', borderRadius: 1 }}
+            slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+            <MenuItem value="">All</MenuItem>
+            {contentTypes.data?.map(ct => <MenuItem key={ct.uid} value={ct.uid}>{ct.title}</MenuItem>)}
+          </TextField>
+          <TextField select label="Stage" value={stage} onChange={e => filter(setStage)(e.target.value as WorkflowStage | '')} sx={{ minWidth: 140, bgcolor: 'background.paper', borderRadius: 1 }}
+            slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+            <MenuItem value="">All</MenuItem>
+            {(workflow.data?.workflow ?? []).map(s => <MenuItem key={s.stage} value={s.stage}>{s.name}</MenuItem>)}
+          </TextField>
+          <TextField
+            type="search"
+            label="Search"
+            placeholder="Titles and text fields"
+            value={search}
+            onChange={e => filter(setSearch)(e.target.value)}
+            sx={{ minWidth: { xs: '100%', sm: 230 }, bgcolor: 'background.paper', borderRadius: 1 }}
+            slotProps={{
+              input: {
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <SearchIcon fontSize="small" sx={{ color: 'text.disabled' }} />
+                  </InputAdornment>
+                ),
+              },
+            }}
+          />
+          <CheckboxField label="Only mine" checked={mine} onChange={e => filter(setMine)(e.target.checked)} />
+          {total > 0 && (
+            <Button
+              variant="outlined"
+              startIcon={<DownloadOutlinedIcon fontSize="small" />}
+              sx={{ ml: 'auto', bgcolor: 'background.paper' }}
+              onClick={() => setExporting({ kind: 'all', contentTypes: contentTypes.data ?? [], contentType, filters })}
+            >
+              Export all…
+            </Button>
+          )}
+        </Stack>
+      </Box>
 
       {entries.loading && !entries.data && <Loading />}
       <ErrorText>{entries.error}</ErrorText>
       {contentTypes.data?.length === 0 && (
-        <Muted>There are no content types yet. Entries are created from a content type, defined under Content model.</Muted>
+        <EmptyState icon={<ArticleOutlinedIcon fontSize="small" />}>
+          There are no content types yet. Entries are created from a content type, defined under Content model.
+        </EmptyState>
       )}
-      {contentTypes.data?.length !== 0 && entries.data?.total === 0 && <Muted>No entries match.</Muted>}
+      {contentTypes.data?.length !== 0 && entries.data?.total === 0 && (
+        <EmptyState icon={<SearchIcon fontSize="small" />}>No entries match.</EmptyState>
+      )}
 
       {picked.size > 0 && (
         <Alert
@@ -299,7 +332,15 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
                   </TableCell>
                   <TableCell sx={{ color: 'text.secondary' }}>{e.contentType.title}</TableCell>
                   <TableCell><Chip size="small" color={stageColor(e.workflowStage)} label={e.stageName} /></TableCell>
-                  <TableCell sx={{ color: 'text.secondary' }}>{e.publishedIn.join(', ') || '—'}</TableCell>
+                  <TableCell sx={{ color: 'text.secondary' }}>
+                    {e.publishedIn.length > 0 ? (
+                      <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                        {e.publishedIn.map(env => (
+                          <Chip key={env} size="small" variant="outlined" color="success" label={env} />
+                        ))}
+                      </Stack>
+                    ) : '—'}
+                  </TableCell>
                   <TableCell sx={{ color: 'text.secondary' }}>
                     {new Date(e.updatedAt).toLocaleString()}{e.updatedBy.name && ` by ${e.updatedBy.name}`}
                   </TableCell>

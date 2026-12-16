@@ -647,11 +647,12 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
               // On wide screens, a drawer docked beside the form or the document (open at first),
               // which stays in sight as the page scrolls; closing it gives them its room.
               <Box sx={{
-                position: 'sticky', top: 16, flexShrink: 0, overflow: 'hidden', width: navOpen ? NAV_WIDTH + 24 : 0,
+                position: 'sticky', top: 74, flexShrink: 0, overflow: 'hidden', width: navOpen ? NAV_WIDTH + 24 : 0,
                 transition: theme => theme.transitions.create('width', { duration: navOpen ? theme.transitions.duration.enteringScreen : theme.transitions.duration.leavingScreen }),
               }}>
                 <Drawer variant="persistent" anchor="left" open={navOpen} slotProps={{ paper: { sx: {
-                  position: 'relative', zIndex: 'auto', width: NAV_WIDTH, height: 'auto', maxHeight: 'calc(100vh - 32px)', overflowY: 'auto', border: 0, bgcolor: 'transparent',
+                  position: 'relative', zIndex: 'auto', width: NAV_WIDTH, height: 'auto', maxHeight: 'calc(100vh - 96px)', overflowY: 'auto',
+                  border: 1, borderColor: 'divider', borderRadius: 2.5, bgcolor: 'background.paper', p: 1.25,
                 } } }}>
                   {stepsNav}
                 </Drawer>

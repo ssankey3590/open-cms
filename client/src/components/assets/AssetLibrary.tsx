@@ -5,15 +5,20 @@ import { errorMessage, formatBytes, uploadFile } from '../../utils/api';
 import { pageOffset, pageRange } from '../../utils/paging';
 import { useApi } from '../../utils/useApi';
 import { useDebounced } from '../../utils/useDebounced';
+import CloudUploadOutlinedIcon from '@mui/icons-material/CloudUploadOutlined';
+import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
+import PermMediaOutlinedIcon from '@mui/icons-material/PermMediaOutlined';
+import SearchIcon from '@mui/icons-material/Search';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardActionArea from '@mui/material/CardActionArea';
+import InputAdornment from '@mui/material/InputAdornment';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { ErrorText, Loading, Muted } from '../ui';
+import { EmptyState, ErrorText, Loading, Muted } from '../ui';
 
 const PAGE_SIZE = 48;
 
@@ -26,9 +31,16 @@ export function AssetThumb({ asset, size = 160 }: { asset: Asset; size?: number 
     );
   }
   return (
-    <Box component="span" sx={{ display: 'flex', width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center', bgcolor: 'action.hover', color: 'text.secondary', typography: 'body2', fontWeight: 600, textTransform: 'uppercase' }}>
-      {ASSET_TYPES[asset.contentType]?.ext ?? 'file'}
-    </Box>
+    <Stack
+      component="span"
+      spacing={0.5}
+      sx={{ width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center', bgcolor: 'background.default', color: 'text.secondary' }}
+    >
+      <InsertDriveFileOutlinedIcon fontSize="medium" sx={{ color: 'primary.main', opacity: 0.75 }} aria-hidden="true" />
+      <Typography component="span" variant="caption" sx={{ fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+        {ASSET_TYPES[asset.contentType]?.ext ?? 'file'}
+      </Typography>
+    </Stack>
   );
 }
 
@@ -94,48 +106,82 @@ export function AssetLibrary({ projectId, kind, canUpload, onPick, pickUploaded 
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}
       // A dashed outline while files are dragged over (the border is always there, so nothing moves).
-      sx={{ border: 2, borderStyle: 'dashed', borderColor: dragging ? 'primary.main' : 'transparent', borderRadius: 1 }}
+      sx={{
+        border: 2,
+        borderStyle: 'dashed',
+        borderColor: dragging ? 'primary.main' : 'transparent',
+        bgcolor: dragging ? 'action.selected' : 'transparent',
+        borderRadius: 2.5,
+        transition: 'border-color 150ms ease, background-color 150ms ease',
+      }}
     >
-      <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
-        <TextField type="search" label="Search files" value={search} onChange={e => { setSearch(e.target.value); setOffset(0); }} />
-        {!kind && (
-          <TextField select label="Show" value={filter} onChange={e => { setFilter(e.target.value as AssetKind | ''); setOffset(0); }} sx={{ minWidth: 140 }}
+      <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: 'background.default', border: 1, borderColor: 'divider' }}>
+        <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+          <TextField
+            type="search"
+            label="Search files"
+            value={search}
+            onChange={e => { setSearch(e.target.value); setOffset(0); }}
+            sx={{ bgcolor: 'background.paper', borderRadius: 1 }}
+            slotProps={{
+              input: {
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <SearchIcon fontSize="small" sx={{ color: 'text.disabled' }} />
+                  </InputAdornment>
+                ),
+              },
+            }}
+          />
+          {!kind && (
+            <TextField select label="Show" value={filter} onChange={e => { setFilter(e.target.value as AssetKind | ''); setOffset(0); }} sx={{ minWidth: 140, bgcolor: 'background.paper', borderRadius: 1 }}
+              slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+              <MenuItem value="">All files</MenuItem>
+              <MenuItem value="image">Images</MenuItem>
+              <MenuItem value="document">Documents</MenuItem>
+            </TextField>
+          )}
+          <TextField select label="Folder" value={folders.data ? folder : ''} onChange={e => setFolder(e.target.value)} sx={{ minWidth: 180, bgcolor: 'background.paper', borderRadius: 1 }}
             slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
-            <MenuItem value="">All files</MenuItem>
-            <MenuItem value="image">Images</MenuItem>
-            <MenuItem value="document">Documents</MenuItem>
+            <MenuItem value="">All folders</MenuItem>
+            <MenuItem value="none">No folder ({folders.data?.unfiled ?? 0})</MenuItem>
+            {folders.data?.items.map(f => <MenuItem key={f.id} value={f.id}>{f.name} ({f.assets})</MenuItem>)}
           </TextField>
-        )}
-        <TextField select label="Folder" value={folders.data ? folder : ''} onChange={e => setFolder(e.target.value)} sx={{ minWidth: 180 }}
-          slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
-          <MenuItem value="">All folders</MenuItem>
-          <MenuItem value="none">No folder ({folders.data?.unfiled ?? 0})</MenuItem>
-          {folders.data?.items.map(f => <MenuItem key={f.id} value={f.id}>{f.name} ({f.assets})</MenuItem>)}
-        </TextField>
-        {folderActions?.(current)}
-        {canUpload && (
-          <>
-            <input ref={input} type="file" multiple hidden aria-label="Files to upload" accept={acceptedAssetTypes(kind)}
-              onChange={e => { if (e.target.files?.length) void upload(e.target.files); e.target.value = ''; }} />
-            <Button variant="contained" onClick={() => input.current?.click()} disabled={uploading > 0}>
-              {uploading ? `Uploading ${uploading}…` : 'Upload files'}
-            </Button>
-            <Muted>or drop files here</Muted>
-          </>
-        )}
-      </Stack>
+          {folderActions?.(current)}
+          {canUpload && (
+            <>
+              <input ref={input} type="file" multiple hidden aria-label="Files to upload" accept={acceptedAssetTypes(kind)}
+                onChange={e => { if (e.target.files?.length) void upload(e.target.files); e.target.value = ''; }} />
+              <Button variant="contained" startIcon={<CloudUploadOutlinedIcon fontSize="small" />} onClick={() => input.current?.click()} disabled={uploading > 0}>
+                {uploading ? `Uploading ${uploading}…` : 'Upload files'}
+              </Button>
+              <Muted>or drop files here</Muted>
+            </>
+          )}
+        </Stack>
+      </Box>
       <ErrorText>{error || list.error}</ErrorText>
       {list.loading && !list.data && <Loading />}
-      {list.data?.total === 0 && <Muted>{q || filter ? 'No files match.' : folder ? 'No files in this folder.' : 'No files yet.'}</Muted>}
+      {list.data?.total === 0 && (
+        <EmptyState icon={<PermMediaOutlinedIcon fontSize="small" />}>
+          {q || filter ? 'No files match.' : folder ? 'No files in this folder.' : 'No files yet.'}
+        </EmptyState>
+      )}
 
-      <Box component="ul" sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 1.5, listStyle: 'none', m: 0, p: 0 }}>
+      <Box component="ul" sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 1.75, listStyle: 'none', m: 0, p: 0 }}>
         {list.data?.items.map(a => (
           <li key={a.id}>
-            <Card>
+            <Card
+              sx={{
+                overflow: 'hidden',
+                transition: 'border-color 150ms ease, transform 150ms ease',
+                '&:hover': { borderColor: 'primary.main', transform: 'translateY(-1px)' },
+              }}
+            >
               <CardActionArea onClick={() => onPick(a)} aria-label={`${a.title}, ${a.filename}`}>
-                <Box component="span" sx={{ display: 'block', height: 112 }}><AssetThumb asset={a} /></Box>
-                <Typography component="span" variant="body2" noWrap sx={{ display: 'block', fontWeight: 500, px: 1, pt: 0.75 }}>{a.title}</Typography>
-                <Typography component="span" variant="caption" color="text.secondary" noWrap sx={{ display: 'block', px: 1, pb: 0.75 }}>
+                <Box component="span" sx={{ display: 'block', height: 120, borderBottom: 1, borderColor: 'divider' }}><AssetThumb asset={a} /></Box>
+                <Typography component="span" variant="body2" noWrap sx={{ display: 'block', fontWeight: 500, px: 1.25, pt: 1 }}>{a.title}</Typography>
+                <Typography component="span" variant="caption" color="text.secondary" noWrap sx={{ display: 'block', px: 1.25, pb: 1, fontVariantNumeric: 'tabular-nums' }}>
                   {a.width ? `${a.width}×${a.height} · ` : ''}{formatBytes(a.size)}
                 </Typography>
               </CardActionArea>

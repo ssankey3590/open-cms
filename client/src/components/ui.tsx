@@ -1,4 +1,4 @@
-import type { ChangeEvent, ReactNode } from 'react';
+import type { ChangeEvent, ReactElement, ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import MuiCard from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
@@ -10,6 +10,7 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import FormControlLabel from '@mui/material/FormControlLabel';
+import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import MuiTabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
@@ -25,8 +26,11 @@ export function Card({ title, actions, children }: { title?: ReactNode; actions?
           component="header"
           title={title}
           action={actions}
-          slotProps={{ title: { component: 'h2', variant: 'subtitle1', sx: { fontWeight: 500 } }, action: { sx: { alignSelf: 'center', m: 0 } } }}
-          sx={{ borderBottom: 1, borderColor: 'divider', py: 1.5 }}
+          slotProps={{
+            title: { component: 'h2', variant: 'subtitle1', sx: { fontWeight: 600 } },
+            action: { sx: { alignSelf: 'center', m: 0 } },
+          }}
+          sx={{ borderBottom: 1, borderColor: 'divider', py: 1.5, bgcolor: 'action.hover' }}
         />
       )}
       <CardContent>{children}</CardContent>
@@ -70,17 +74,63 @@ export function Dialog({ open, title, onClose, children, actions, maxWidth = 'sm
 
 export function ErrorText({ children }: { children: ReactNode }) {
   if (!children) return null;
-  return <Typography role="alert" variant="body2" color="error">{children}</Typography>;
+  return <Typography role="alert" variant="body2" color="error" sx={{ fontWeight: 500 }}>{children}</Typography>;
 }
 
 export function Muted({ children }: { children: ReactNode }) {
   return <Typography variant="body2" color="text.secondary">{children}</Typography>;
 }
 
-export function Tabs<T extends string>({ tabs, active, onChange }: { tabs: { id: T; label: string }[]; active: T; onChange: (id: T) => void }) {
+export function EmptyState({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
   return (
-    <MuiTabs value={active} onChange={(_, id: T) => onChange(id)} variant="scrollable" scrollButtons="auto" sx={{ borderBottom: 1, borderColor: 'divider', mb: 3 }}>
-      {tabs.map(t => <Tab key={t.id} value={t.id} label={t.label} />)}
+    <Stack
+      direction="row"
+      spacing={1.5}
+      sx={{
+        alignItems: 'center',
+        py: 2.5,
+        px: 2,
+        borderRadius: 2,
+        border: 1,
+        borderStyle: 'dashed',
+        borderColor: 'divider',
+        bgcolor: 'background.default',
+        color: 'text.secondary',
+      }}
+    >
+      {icon && (
+        <Box sx={{ display: 'flex', color: 'text.disabled', flexShrink: 0 }} aria-hidden="true">
+          {icon}
+        </Box>
+      )}
+      <Typography variant="body2" color="text.secondary">{children}</Typography>
+    </Stack>
+  );
+}
+
+export function Tabs<T extends string>({ tabs, active, onChange }: {
+  tabs: { id: T; label: string; icon?: ReactElement }[];
+  active: T;
+  onChange: (id: T) => void;
+}) {
+  return (
+    <MuiTabs
+      value={active}
+      onChange={(_, id: T) => onChange(id)}
+      variant="scrollable"
+      scrollButtons="auto"
+      sx={{ borderBottom: 1, borderColor: 'divider', mb: 3 }}
+    >
+      {tabs.map(t => (
+        <Tab
+          key={t.id}
+          value={t.id}
+          label={t.label}
+          icon={t.icon}
+          iconPosition="start"
+          sx={{ gap: 0.75, minHeight: 44 }}
+        />
+      ))}
     </MuiTabs>
   );
 }
@@ -89,7 +139,7 @@ export function Tabs<T extends string>({ tabs, active, onChange }: { tabs: { id:
 // while the app boots, in the same place, so the two run on as one.
 export function PageLoading() {
   return (
-    <Box sx={{ position: 'fixed', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+    <Box sx={{ position: 'fixed', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: 'background.default' }}>
       <CircularProgress aria-label="Loading OpenCMS" />
     </Box>
   );
@@ -97,7 +147,7 @@ export function PageLoading() {
 
 export function Loading() {
   return (
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: 'text.secondary' }}>
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, py: 1, color: 'text.secondary' }}>
       <CircularProgress size={16} color="inherit" />
       <Typography variant="body2">Loading…</Typography>
     </Box>
