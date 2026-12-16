@@ -1,7 +1,6 @@
 import { useState, type ReactElement, type SubmitEvent } from 'react';
 import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { TEAM_ROLES, TEAM_ROLE_NAMES, canSetTeamRole, isTeamAdmin, isTeamOwner, type TeamRole } from '@opencms/shared';
-import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
 import GroupOutlinedIcon from '@mui/icons-material/GroupOutlined';
 import LibraryBooksOutlinedIcon from '@mui/icons-material/LibraryBooksOutlined';
@@ -15,7 +14,6 @@ import Link from '@mui/material/Link';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import MenuItem from '@mui/material/MenuItem';
-import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -24,6 +22,7 @@ import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { AppShell } from '../components/AppShell';
+import { ProjectCard } from '../components/ProjectCard';
 import { Card, CheckboxField, Dialog, EmptyState, ErrorText, Loading, Muted, Tabs } from '../components/ui';
 import { visuallyHidden } from '../theme';
 import type { BreakingChangesDetails, InvalidLibraryFileDetails, LibraryImportPreview, LibraryItem, Project, Team, TeamMember, TeamSection, User } from '../types/api';
@@ -114,66 +113,7 @@ function TeamProjects({ teamId, isAdmin }: { teamId: string; isAdmin: boolean })
         {projects.data?.length === 0 && <EmptyState icon={<FolderOutlinedIcon fontSize="small" />}>No projects you can access.</EmptyState>}
         {projects.data && projects.data.length > 0 && (
           <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(3, 1fr)' } }}>
-            {projects.data.map(p => (
-              <Paper
-                key={p.id}
-                variant="outlined"
-                sx={{
-                  p: 2,
-                  borderRadius: 2.5,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 1.25,
-                  transition: 'border-color 150ms ease, background-color 150ms ease',
-                  '&:hover': {
-                    borderColor: 'primary.main',
-                    bgcolor: 'action.hover',
-                    '& .project-arrow': { opacity: 1, transform: 'translateX(2px)' },
-                  },
-                }}
-              >
-                <Stack direction="row" spacing={1.25} sx={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
-                  <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', minWidth: 0 }}>
-                    <Box
-                      aria-hidden="true"
-                      sx={{
-                        width: 34,
-                        height: 34,
-                        borderRadius: 2,
-                        bgcolor: 'action.selected',
-                        color: 'primary.main',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0,
-                      }}
-                    >
-                      <FolderOutlinedIcon fontSize="small" />
-                    </Box>
-                    <Box sx={{ minWidth: 0 }}>
-                      <Link
-                        component={RouterLink}
-                        to={`/projects/${p.id}`}
-                        underline="hover"
-                        color="text.primary"
-                        sx={{ fontWeight: 600, display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                      >
-                        {p.name}
-                      </Link>
-                      <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace', display: 'block' }} noWrap>{p.slug}</Typography>
-                    </Box>
-                  </Stack>
-                  <ArrowForwardIcon
-                    className="project-arrow"
-                    aria-hidden="true"
-                    sx={{ fontSize: 16, color: 'text.secondary', opacity: 0.45, mt: 0.5, transition: 'opacity 150ms ease, transform 150ms ease' }}
-                  />
-                </Stack>
-                <Box sx={{ mt: 'auto', pt: 0.5 }}>
-                  {p.myRole ? <Chip size="small" label={p.myRoleName} /> : <Chip size="small" color="primary" variant="outlined" label="Oversight" />}
-                </Box>
-              </Paper>
-            ))}
+            {projects.data.map(p => <ProjectCard key={p.id} project={p} />)}
           </Box>
         )}
       </Card>
