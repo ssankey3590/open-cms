@@ -170,9 +170,8 @@ export const theme = createTheme({
         }),
         head: ({ theme }) => ({
           fontWeight: 600,
-          fontSize: '0.78125rem',
-          letterSpacing: '0.02em',
-          textTransform: 'uppercase',
+          fontSize: '0.8125rem',
+          letterSpacing: '0.01em',
           color: theme.vars.palette.text.secondary,
           paddingTop: 10,
           paddingBottom: 10,

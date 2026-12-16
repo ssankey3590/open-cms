@@ -59,7 +59,7 @@ export function AppShell({ breadcrumbs, fullWidth, children }: { breadcrumbs?: {
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', display: 'flex', flexDirection: 'column' }}>
       <AppBar
-        position="sticky"
+        position="static"
         color="default"
         elevation={0}
         sx={{
