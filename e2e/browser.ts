@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer, { type Browser, type ElementHandle, type Page } from 'puppeteer';
+import { rateLimitWait, waitSeconds } from './rateLimit';
 
 export const ARTIFACTS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'artifacts');
 
@@ -202,11 +203,18 @@ export function browserHelpers(page: Page, baseUrl: string) {
     isDisabled: async (text: string) =>
       (await find(page, xpath(`//button[normalize-space()="${text}"]`), `button "${text}"`)).evaluate(b => (b as HTMLButtonElement).disabled),
 
+    // Signing in counts for the address, which the tests share with the skills' scripts: past
+    // the API's requests a minute, it waits that out and signs in once more (rateLimit.ts).
     login: async (email: string, password = 'password123') => {
       await helpers.goto('/login');
       await helpers.fill(page, 'Email', email);
       await helpers.fill(page, 'Password', password);
-      await helpers.click(page, 'Sign in');
+      const [res] = await Promise.all([page.waitForResponse(r => r.url().endsWith('/api/auth/login')), helpers.click(page, 'Sign in')]);
+      const wait = await rateLimitWait(res.status(), res.headers()['retry-after'], () => res.json());
+      if (wait !== null) {
+        await waitSeconds(wait);
+        await helpers.click(page, 'Sign in');
+      }
       await helpers.expectText('Your teams');
     },
 

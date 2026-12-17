@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it } from 'vitest';
 import type { Browser, Page } from 'puppeteer';
 import { browserHelpers, launchBrowser } from '../browser';
+import { MAX_RATE_LIMIT_WAIT, fetchWaitingOutLimit } from '../rateLimit';
 
 let browser: Browser;
 let page: Page;
@@ -72,7 +73,9 @@ let entryId = '';
 let planId = '';
 let tableCsv = '';
 
-describe.skipIf(!hasPython)('Claude skills', () => {
+// The scripts and the tests' own sign-ins and requests wait out the API's request limit
+// (rateLimit.ts), at most a minute, so each test gets that on top of the usual minute.
+describe.skipIf(!hasPython)('Claude skills', { timeout: 60_000 + MAX_RATE_LIMIT_WAIT * 1000 }, () => {
   it('get a personal access token from the Access tokens page', async () => {
     work = await mkdtemp(path.join(os.tmpdir(), 'opencms-skills-'));
     await ui.login('admin@opencms.dev');
@@ -1262,7 +1265,7 @@ describe.skipIf(!hasPython)('Claude skills', () => {
 
     // Too many wrong passwords pause someone's sign-in; Claude lets them in again.
     expect(opencms('create-user', 'Locked Out', 'locked.out@example.com', 'Str0ng-Password!').code).toBe(0);
-    const signIn = (password: string) => fetch(`${inject('baseUrl')}/api/auth/login`, {
+    const signIn = (password: string) => fetchWaitingOutLimit(`${inject('baseUrl')}/api/auth/login`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'locked.out@example.com', password }),
     });
     for (let i = 0; i < 5; i++) expect((await signIn('wrong')).status).toBe(401);
@@ -1284,8 +1287,8 @@ describe.skipIf(!hasPython)('Claude skills', () => {
     // Where people are signed in: Claude lists the token owner's sessions, ends one, and signs
     // someone else out everywhere (the browser these tests drive stays signed in).
     const cookieOf = (res: Response) => res.headers.getSetCookie().find(c => c.startsWith('token='))!.split(';')[0]!;
-    const me = (cookie: string) => fetch(`${inject('baseUrl')}/api/auth/me`, { headers: { Cookie: cookie } });
-    const script = cookieOf(await fetch(`${inject('baseUrl')}/api/auth/login`, {
+    const me = (cookie: string) => fetchWaitingOutLimit(`${inject('baseUrl')}/api/auth/me`, { headers: { Cookie: cookie } });
+    const script = cookieOf(await fetchWaitingOutLimit(`${inject('baseUrl')}/api/auth/login`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': 'curl/8.5.0' }, body: JSON.stringify({ email: 'admin@opencms.dev', password: 'password123' }),
     }));
     const mine = opencms('sessions').out as { id: string; device: string; current: boolean }[];
@@ -1319,7 +1322,7 @@ describe.skipIf(!hasPython)('Claude skills', () => {
     expect((await signIn('Str0ng-Password!')).status).toBe(401);
     const temporary = await signIn('Temp0rary-Pass!');
     expect((await temporary.json()).user).toMatchObject({ mustChangePassword: true });
-    const teams = await fetch(`${inject('baseUrl')}/api/teams`, { headers: { Cookie: cookieOf(temporary) } });
+    const teams = await fetchWaitingOutLimit(`${inject('baseUrl')}/api/teams`, { headers: { Cookie: cookieOf(temporary) } });
     expect(teams.status).toBe(403);
     expect((await teams.json()).details).toEqual({ code: 'password_change_required' });
     const resetTool = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], {
