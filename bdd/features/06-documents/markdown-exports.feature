@@ -123,25 +123,25 @@ Feature: Markdown exports
     And the job worker runs
     Then the export is named "Harbor opens - Default.zip"
     And the exported zip holds the files:
-      | Harbor opens.md                   |
-      | Harbor opens_images/diagram-1.png |
-      | Harbor opens_images/image-1.png   |
+      | Harbor opens.md      |
+      | images/diagram-1.png |
+      | images/image-1.png   |
     And the exported Markdown shows:
       """
       ## Photo
 
-      ![harbor](Harbor%20opens_images/image-1.png)
+      ![harbor](images/image-1.png)
 
       ## Body
 
       The new pier:
 
-      ![The pier at dawn](Harbor%20opens_images/image-1.png)
+      ![The pier at dawn](images/image-1.png)
 
-      ![Diagram](Harbor%20opens_images/diagram-1.png)
+      ![Diagram](images/diagram-1.png)
       """
-    And the exported zip's "Harbor opens_images/image-1.png" is a PNG of 40 by 30 pixels
-    And the exported zip's "Harbor opens_images/diagram-1.png" is a PNG of 240 by 160 pixels
+    And the exported zip's "images/image-1.png" is a PNG of 40 by 30 pixels
+    And the exported zip's "images/diagram-1.png" is a PNG of 240 by 160 pixels
 
   Scenario: Pictures and diagrams with a caption are written as figures
     Given the project has a content type "Process" with fields:
@@ -171,7 +171,7 @@ Feature: Markdown exports
 
       <figure>
 
-      ![harbor](Harbor%20opens_images/image-1.png)
+      ![harbor](images/image-1.png)
 
       <figcaption>The new pier</figcaption>
       </figure>
@@ -180,12 +180,12 @@ Feature: Markdown exports
 
       <figure>
 
-      ![The pier at dawn](Harbor%20opens_images/image-1.png)
+      ![The pier at dawn](images/image-1.png)
 
       <figcaption>At dawn</figcaption>
       </figure>
 
-      ![Again](Harbor%20opens_images/image-1.png)
+      ![Again](images/image-1.png)
       """
     When "Eddie Editor" exports the entry "Boarding" as Markdown
     And the job worker runs
@@ -195,7 +195,7 @@ Feature: Markdown exports
 
       <figure>
 
-      ![Diagram](Boarding_images/diagram-1.png)
+      ![Diagram](images/diagram-1.png)
 
       <figcaption>How boarding works</figcaption>
       </figure>
@@ -228,7 +228,7 @@ Feature: Markdown exports
       """
       <figure>
 
-      ![harbor](Harbor%20opens_images/image-1.png)
+      ![harbor](images/image-1.png)
 
       <figcaption>Front of Harbor opens</figcaption>
       </figure>

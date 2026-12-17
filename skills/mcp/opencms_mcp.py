@@ -233,7 +233,7 @@ TOOLS: list[dict] = [
                      "required": ["project", "content_type", "name", "path"]}},
     {"name": "opencms_export_entry",
      "description": "Export an entry as Word, PDF or Markdown and save it on this machine; returns the file's path. A Markdown export is a .md file "
-                    "when the document shows no pictures, else a zip holding <entry>.md and an <entry>_images folder with its pictures and diagrams.",
+                    "when the document shows no pictures, else a zip holding <entry>.md and an images folder with its pictures and diagrams.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"), "format": S("docx, pdf or md", enum=["docx", "pdf", "md"]),
                      "template": S("template name or id (default: generated)"), "locale": S("language code"), "out_dir": S("folder (default ~/opencms-exports)")},
                      "required": ["project", "entry_id"]}},

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type MouseEvent } from 'react';
-import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
+import { Link as RouterLink, useLocation, useNavigate, useParams } from 'react-router-dom';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import SearchIcon from '@mui/icons-material/Search';
@@ -21,17 +21,32 @@ import TextField from '@mui/material/TextField';
 import Toolbar from '@mui/material/Toolbar';
 import Typography from '@mui/material/Typography';
 import { BrandMark } from '../../components/BrandMark';
+import { useAuth } from '../../contexts/AuthContext';
 import { HELP_IMAGES, HELP_TREE } from '../../help/helpContent';
 import { renderHelpArticle } from '../../help/helpMarkdown';
 import { findHelpNode, helpArticles, searchHelp, type HelpArticle, type HelpCategory, type HelpNode } from '../../help/helpTree';
+import { openedFrom, returnLink } from '../../help/returnLink';
 
 const href = (path: string) => (path ? `/help/${path}` : '/help');
 
 // The help site: articles from docs/help/, a category tree with search beside them.
-// Opens in its own tab from the help icon; signing in isn't needed to read it.
+// Opens in its own tab from the help icon; signing in isn't needed to read it. The button
+// at the top right leads back to the page it was opened from (returnLink.ts).
 export default function HelpPage() {
   const path = useParams()['*'] ?? '';
   const navigate = useNavigate();
+  const { search } = useLocation();
+  const { user, loading } = useAuth();
+  // The page help was opened from, read once: links between articles leave it out of the
+  // address. The tab keeps it for reloads, unless the browser blocks storage.
+  const [from] = useState(() => {
+    try {
+      return openedFrom(search, window.sessionStorage);
+    } catch {
+      return openedFrom(search);
+    }
+  });
+  const back = returnLink(from, !!user);
   const found = findHelpNode(HELP_TREE, path);
   const [query, setQuery] = useState('');
   const results = useMemo(() => searchHelp(HELP_TREE, query), [query]);
@@ -71,7 +86,7 @@ export default function HelpPage() {
               OpenCMS <Box component="span" sx={{ fontWeight: 400, color: 'text.secondary' }}>Help</Box>
             </Link>
             <Box sx={{ flexGrow: 1 }} />
-            <Button component={RouterLink} to="/" variant="outlined" size="small">Open OpenCMS</Button>
+            {!loading && <Button component={RouterLink} to={back.to} variant="outlined" size="small">{back.label}</Button>}
           </Toolbar>
         </Container>
       </AppBar>

@@ -26,6 +26,7 @@ import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import type { Theme } from '@mui/material/styles';
 import { useAuth } from '../contexts/AuthContext';
+import { helpLinkFrom } from '../help/returnLink';
 import { topBarLinks } from '../utils/topBar';
 import { userInitials } from '../utils/userInitials';
 import { BrandMark } from './BrandMark';
@@ -44,7 +45,7 @@ export function AppShell({ breadcrumbs, fullWidth, children }: { breadcrumbs?: {
   const maxWidth = fullWidth ? false : 'lg';
   const { user, logout } = useAuth();
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const [accountMenu, setAccountMenu] = useState<HTMLElement | null>(null);
   // Phones: an org admin's pages move into the account menu so the bar fits (topBarLinks).
   const narrow = useMediaQuery((theme: Theme) => theme.breakpoints.down('sm'), { noSsr: true });
@@ -118,7 +119,7 @@ export function AppShell({ breadcrumbs, fullWidth, children }: { breadcrumbs?: {
             })}
             <Box sx={{ flexGrow: 1 }} />
             {user && <NotificationBell />}
-            <IconButton component="a" href="/help" target="_blank" rel="noopener" aria-label="Help (opens in a new tab)" title="Help" color="inherit">
+            <IconButton component="a" href={helpLinkFrom(pathname + search)} target="_blank" rel="noopener" aria-label="Help (opens in a new tab)" title="Help" color="inherit">
               <HelpOutlineIcon fontSize="small" />
             </IconButton>
             <Divider orientation="vertical" flexItem sx={{ display: { xs: 'none', sm: 'block' }, my: 1.75, mx: 0.5 }} />

@@ -131,7 +131,7 @@ A stale `version`: 409 `stale_version` (entries, content types, global fields, t
 Word templates export `docx` only, Markdown templates `md` only (400 `format_unavailable` for the
 others). An `md` export that shows no pictures is the Markdown file alone (`text/markdown`,
 `<title> - <template>.md`); one that shows pictures (as its template prints them) is a zip
-(`application/zip`, `<title> - <template>.zip`): `<entry>.md` and an `<entry>_images/` folder
+(`application/zip`, `<title> - <template>.zip`): `<entry>.md` and an `images/` folder
 (`image-N.png|jpg`, `diagram-N.png|svg`) that the Markdown links to. The export's `filename` says which.
 
 ## Delivery settings
