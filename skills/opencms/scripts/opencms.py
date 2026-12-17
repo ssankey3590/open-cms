@@ -1750,7 +1750,7 @@ class OpenCMS:
                out: str | Path | None = None, wait: float = 120) -> dict:
         """Exports an entry as PDF, Word or Markdown (fmt pdf, docx or md), waits for it, and saves the file. Returns
         {path, filename, size}. A Markdown export is a .md file when the document shows no pictures, else a zip:
-        "<entry>.md" and a "<entry>_images/" folder of its pictures. The filename says which."""
+        "<entry>.md" and an "images/" folder of its pictures. The filename says which."""
         entry = self.entry(pid, eid)
         template_id = self.find_template(pid, entry["contentType"]["uid"], template)
         exp = self.post(f"/projects/{pid}/entries/{eid}/exports", {"format": fmt, "templateId": template_id, **({"locale": locale} if locale else {})})

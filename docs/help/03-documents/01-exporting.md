@@ -46,7 +46,7 @@ A Markdown export named like the others downloads as one of two things:
 - When it shows pictures or diagrams, it's a **zip file** (for example
   `Harbor opens - Default.zip`). Inside are:
   - `Harbor opens.md`: the document as Markdown, named after the entry;
-  - `Harbor opens_images/`: the pictures and diagrams it shows, as `image-1.png`, `diagram-1.png`
+  - `images/`: the pictures and diagrams it shows, as `image-1.png`, `diagram-1.png`
     and so on, each saved once however often it appears. The Markdown links to them there, so keep
     the folder beside the file.
 
@@ -59,7 +59,7 @@ A picture or diagram with a caption is written as a figure, so viewers show the 
 ```markdown
 <figure>
 
-![harbor](Harbor%20opens_images/image-1.png)
+![harbor](images/image-1.png)
 
 <figcaption>The new pier at dawn</figcaption>
 </figure>
