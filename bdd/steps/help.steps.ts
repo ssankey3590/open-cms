@@ -10,6 +10,7 @@ import {
   type HelpArticle, type HelpCategory, type HelpNode,
 } from '../../client/src/help/helpTree';
 import { renderHelpArticle } from '../../client/src/help/helpMarkdown';
+import { helpLinkFrom, openedFrom, returnLink } from '../../client/src/help/returnLink';
 import { assert } from '../support/expect';
 import type { OpenCMSWorld } from '../support/world';
 
@@ -194,4 +195,55 @@ Then('the help category {string} has the articles:', function (this: OpenCMSWorl
   assert.equal(node.kind, 'category', `"${address}" is an article`);
   const titles = (node as HelpCategory).children.map(c => (c.kind === 'article' ? c.title : c.name));
   assert.deepEqual(titles, table.raw().map(row => row[0]));
+});
+
+// ── Returning to the app (returnLink.ts) ──────────────────────────────────────────────
+// The (?) icon opens help in a new tab, with the page it's on in the address (helpLinkFrom).
+// The help site reads it back as it loads (openedFrom), remembering it in the tab's
+// sessionStorage (here a Map), and its top-right button leads there (returnLink).
+
+interface HelpTab { signedIn: boolean; memory: Map<string, string>; from?: string | null }
+
+function helpTab(world: OpenCMSWorld): HelpTab {
+  const tab = world.vars.get('help tab') as HelpTab | undefined;
+  if (!tab) throw new Error('No one has been set up to open help in this scenario');
+  return tab;
+}
+
+function loadHelp(tab: HelpTab, address: string) {
+  const { pathname, search } = new URL(address, 'https://opencms.test');
+  assert.ok(pathname === '/help' || pathname.startsWith('/help/'), `${address} isn't a help page`);
+  tab.from = openedFrom(search, { getItem: key => tab.memory.get(key) ?? null, setItem: (key, value) => { tab.memory.set(key, value); } });
+}
+
+Given('someone is signed in', function (this: OpenCMSWorld) {
+  this.vars.set('help tab', { signedIn: true, memory: new Map() } satisfies HelpTab);
+});
+
+Given('someone isn\'t signed in', function (this: OpenCMSWorld) {
+  this.vars.set('help tab', { signedIn: false, memory: new Map() } satisfies HelpTab);
+});
+
+When('they open help from {string}', function (this: OpenCMSWorld, page: string) {
+  const tab = helpTab(this);
+  tab.memory = new Map();
+  loadHelp(tab, helpLinkFrom(page));
+});
+
+// In a tab of its own, as the sign-in page's link and a typed address do.
+When('they open the help site directly', function (this: OpenCMSWorld) {
+  const tab = helpTab(this);
+  tab.memory = new Map();
+  loadHelp(tab, '/help');
+});
+
+// Links between articles drop the page help came from from the address.
+When('they go to another article and reload the page', function (this: OpenCMSWorld) {
+  loadHelp(helpTab(this), '/help/getting-started/signing-in');
+});
+
+Then('the help site\'s button reads {string} and leads to {string}', function (this: OpenCMSWorld, label: string, to: string) {
+  const tab = helpTab(this);
+  if (tab.from === undefined) throw new Error('Help hasn\'t been opened in this scenario');
+  assert.deepEqual(returnLink(tab.from, tab.signedIn), { label, to });
 });
