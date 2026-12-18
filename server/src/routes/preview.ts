@@ -20,6 +20,7 @@ import { runGraphQL } from '../services/graphql';
 import { chainFor, projectLocales } from '../services/locales';
 import { draftDeliveryEntry } from '../services/publishing';
 import { loadGlobalFieldMap } from '../services/schemas';
+import { loadTaxonomyMap } from '../services/taxonomies';
 import { projectTypes } from '../services/types';
 import { hashToken, rateLimit } from './delivery';
 
@@ -95,7 +96,7 @@ router.get('/content-types', async (req: Request, res: Response) => {
   res.json({
     contentTypes: list.map(ct => ({
       uid: ct.uid, title: ct.title, description: ct.description, titleField: ct.titleField,
-      urlPattern: ct.urlPattern ?? null, version: ct.version,
+      urlPattern: ct.urlPattern ?? null, singleton: ct.singleton === true, version: ct.version,
       schema: resolveSchema(ct.schema, globals),
     })),
   });
@@ -111,8 +112,22 @@ router.get('/content-types/:uid', async (req: Request<{ uid: string }>, res: Res
   const { doc, resolved } = await contextFor(req, req.params.uid);
   res.json({
     uid: doc.uid, title: doc.title, description: doc.description, titleField: doc.titleField,
-    urlPattern: doc.urlPattern ?? null, version: doc.version, schema: resolved,
+    urlPattern: doc.urlPattern ?? null, singleton: doc.singleton === true, version: doc.version, schema: resolved,
   });
+});
+
+// GET /content-types/:uid/singleton — live draft of a singleton content type
+router.get('/content-types/:uid/singleton', async (req: Request<{ uid: string }>, res: Response) => {
+  const ctx = await contextFor(req, req.params.uid);
+  if (!ctx.doc.singleton) throw notFound('This content type is not a singleton');
+  const include = await asQueryError(() => parseInclude(listQuery.shape.include.parse(req.query.include)));
+  const e = await repos(req).entries.findOne({ contentTypeUid: ctx.doc.uid, ...notTrashed });
+  if (!e) throw notFound('Entry not found');
+  const chain = await localeChain(req, req.query.locale);
+  const entry = localizedDraft(e, ctx.resolved, chain);
+  await asQueryError(() => resolveIncludes(repos(req), req.delivery!.environment, ctx.resolved, [entry.fields], include, chain, { preview: true }));
+  await expandAssets(repos(req), ctx.resolved, [entry.fields]);
+  res.json({ entry });
 });
 
 const listQuery = z.object({
@@ -129,13 +144,14 @@ const listQuery = z.object({
 router.get('/content-types/:uid/entries', async (req: Request<{ uid: string }>, res: Response) => {
   const query = listQuery.parse(req.query);
   const ctx = await contextFor(req, req.params.uid);
+  const r = repos(req);
+  const taxonomies = query.where ? await loadTaxonomyMap(r) : {};
   const { filter, sort, include } = await asQueryError(() => ({
-    filter: parseWhere(query.where, ctx.resolved, { preview: true }),
+    filter: parseWhere(query.where, ctx.resolved, { preview: true, taxonomies }),
     sort: parseOrder(query.order, ctx.resolved, { preview: true }),
     include: parseInclude(query.include),
   }));
   const scope = { contentTypeUid: ctx.doc.uid, ...notTrashed };
-  const r = repos(req);
   const [entries, count] = await Promise.all([
     r.entries.find({ $and: [scope, filter] }).sort(sort).skip(query.skip).limit(query.limit).toArray(),
     query.count === 'true' ? r.entries.countDocuments({ $and: [scope, filter] }) : Promise.resolve(undefined),
@@ -166,6 +182,21 @@ const graphqlBody = z.object({
   query: z.string().min(1),
   variables: z.record(z.string(), z.unknown()).nullish(),
   operationName: z.string().max(200).nullish(),
+});
+
+// GET /taxonomies — the project's taxonomies and hierarchical terms
+router.get('/taxonomies', async (req: Request, res: Response) => {
+  const list = await repos(req).taxonomies.find().sort({ name: 1 }).toArray();
+  res.json({
+    taxonomies: list.map(t => ({ uid: t.uid, name: t.name, description: t.description, terms: t.terms })),
+  });
+});
+
+// GET /taxonomies/:uid — one taxonomy with its terms
+router.get('/taxonomies/:uid', async (req: Request<{ uid: string }>, res: Response) => {
+  const t = await repos(req).taxonomies.findOne({ uid: uidParam(req.params.uid) });
+  if (!t) throw notFound('Taxonomy not found');
+  res.json({ taxonomy: { uid: t.uid, name: t.name, description: t.description, terms: t.terms } });
 });
 
 // POST /graphql — live drafts through GraphQL
