@@ -148,3 +148,14 @@ others). An `md` export that shows no pictures is the Markdown file alone (`text
 
 The public Delivery API (`/v1/delivery/…`, read-only, delivery tokens `gdt_…`) and Preview Delivery API (`/v1/preview/…`, read-only live drafts, preview tokens `gpt_…`) are separate; see
 the app's README.
+
+## Governance, overview, and audit logs
+
+| | |
+|---|---|
+| `GET P/overview` | live project overview (stage counts, waiting for your review, stale published, scheduled, releases, recent activity) |
+| `GET P/audit?action=&actorId=&targetType=&from=&to=&q=&limit=&before=` | filtered, cursor-paginated project audit log (`X-Has-More`, `X-Next-Before`) |
+| `GET P/audit/export?format=csv\|json&…` | export filtered project audit log |
+| `GET /api/audit?scope=all\|org\|team\|project&projectId=&teamId=&…` | org-wide audit log (org admins): `{items, hasMore, nextBefore}` |
+| `GET /api/audit/export?format=csv\|json&…` | export filtered org-wide audit log (org admins) |
+| `GET P/entries?sort=updated_desc\|updated_asc\|title_asc\|title_desc\|created_desc\|created_asc&publishStatus=published\|unpublished\|stale&environment=` | sorted & publish-status filtered entries list (`staleIn`, `hasUnpublishedChanges`) |

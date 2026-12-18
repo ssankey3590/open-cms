@@ -1,6 +1,6 @@
 import { useState, type SubmitEvent } from 'react';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
-import { BULK_LIMIT, ENTRY_LIST_MAX, ENTRY_PAGE_SIZES, flattenTaxonomyTerms, type EntryPageSize, type Locale, type Permission, type WorkflowStage } from '@opencms/shared';
+import { BULK_LIMIT, ENTRY_LIST_MAX, ENTRY_PAGE_SIZES, ENTRY_SORTS, ENTRY_SORT_LABELS, PUBLISH_STATUSES, PUBLISH_STATUS_LABELS, flattenTaxonomyTerms, isWorkflowStage, type EntryPageSize, type EntrySort, type Locale, type Permission, type PublishStatus, type WorkflowStage } from '@opencms/shared';
 import AddIcon from '@mui/icons-material/Add';
 import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
 import ContentCopyOutlinedIcon from '@mui/icons-material/ContentCopyOutlined';
@@ -98,14 +98,24 @@ export function EntriesTab(props: EntriesTabProps) {
 
 function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: EntriesTabProps & { onOpen: (view: 'trash' | 'scheduled' | 'releases') => void }) {
   const navigate = useNavigate();
+  const [urlParams] = useSearchParams();
+  const initialStage = urlParams.get('stage');
+  const initialPublish = urlParams.get('publishStatus');
+  const initialSort = urlParams.get('sort');
   const contentTypes = useApi<SchemaSummary[]>(`/projects/${projectId}/content-types`);
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
   const [duplicateError, setDuplicateError] = useState('');
   const taxonomies = useApi<Taxonomy[]>(`/projects/${projectId}/taxonomies`);
-  const [contentType, setContentType] = useState('');
-  const [stage, setStage] = useState<WorkflowStage | ''>('');
+  const [contentType, setContentType] = useState(urlParams.get('contentType') ?? '');
+  const [stage, setStage] = useState<WorkflowStage | ''>(initialStage && isWorkflowStage(initialStage) ? initialStage : '');
   const [taxonomyUid, setTaxonomyUid] = useState('');
   const [termUid, setTermUid] = useState('');
+  const [publishStatus, setPublishStatus] = useState<PublishStatus | ''>(
+    initialPublish && (PUBLISH_STATUSES as readonly string[]).includes(initialPublish) ? initialPublish as PublishStatus : '',
+  );
+  const [sort, setSort] = useState<EntrySort>(
+    initialSort && (ENTRY_SORTS as readonly string[]).includes(initialSort) ? initialSort as EntrySort : 'updated_desc',
+  );
   const [mine, setMine] = useState(false);
   const [search, setSearch] = useState('');
   const [offset, setOffset] = useState(0);
@@ -146,6 +156,8 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
     ...(contentType && { contentType }),
     ...(stage && { stage }),
     ...(taxonomyUid && termUid && { taxonomy: taxonomyUid, term: termUid }),
+    ...(publishStatus && { publishStatus }),
+    ...(sort !== 'updated_desc' && { sort }),
     ...(mine && { mine: 'true' }),
     ...(q && { q }),
     limit: String(limit),
@@ -257,6 +269,14 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
               )}
             </>
           )}
+          <TextField select label="Publish status" value={publishStatus} onChange={e => filter(setPublishStatus)(e.target.value as PublishStatus | '')} sx={{ minWidth: 185, bgcolor: 'background.paper', borderRadius: 1 }}
+            slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+            <MenuItem value="">All</MenuItem>
+            {PUBLISH_STATUSES.map(p => <MenuItem key={p} value={p}>{PUBLISH_STATUS_LABELS[p]}</MenuItem>)}
+          </TextField>
+          <TextField select label="Sort by" value={sort} onChange={e => filter(setSort)(e.target.value as EntrySort)} sx={{ minWidth: 170, bgcolor: 'background.paper', borderRadius: 1 }}>
+            {ENTRY_SORTS.map(s => <MenuItem key={s} value={s}>{ENTRY_SORT_LABELS[s]}</MenuItem>)}
+          </TextField>
           <TextField
             type="search"
             label="Search"
@@ -397,10 +417,22 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
                   <TableCell><Chip size="small" color={stageColor(e.workflowStage)} label={e.stageName} /></TableCell>
                   <TableCell sx={{ color: 'text.secondary' }}>
                     {e.publishedIn.length > 0 ? (
-                      <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap' }}>
-                        {e.publishedIn.map(env => (
-                          <Chip key={env} size="small" variant="outlined" color="success" label={env} />
-                        ))}
+                      <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+                        {e.publishedIn.map(env => {
+                          const stale = e.staleIn?.includes(env);
+                          return (
+                            <Chip
+                              key={env}
+                              size="small"
+                              variant="outlined"
+                              color={stale ? 'warning' : 'success'}
+                              label={env}
+                            />
+                          );
+                        })}
+                        {e.hasUnpublishedChanges && (
+                          <Chip size="small" color="warning" label="Unpublished changes" />
+                        )}
                       </Stack>
                     ) : '—'}
                   </TableCell>

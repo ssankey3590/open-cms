@@ -12,6 +12,7 @@ import deliveryRouter from './routes/delivery';
 import previewRouter from './routes/preview';
 import settingsRouter from './routes/settings';
 import notificationsRouter from './routes/notifications';
+import auditRouter from './routes/audit';
 import { publicAssets } from './routes/assets';
 import { drawioFiles, publicDiagrams } from './routes/diagrams';
 import { drawioDir } from './services/render/diagram';
@@ -59,6 +60,7 @@ export function createApp() {
   app.use('/api/projects', projectsRouter);
   app.use('/api/settings', settingsRouter);
   app.use('/api/notifications', notificationsRouter);
+  app.use('/api/audit', auditRouter);
 
   // Unknown API routes get a JSON 404 rather than falling through to the client.
   app.use('/api', (_req, res) => {

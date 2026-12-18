@@ -1,7 +1,7 @@
 import express, { Router, type Request, type Response } from 'express';
 import { ObjectId, type Filter } from 'mongodb';
 import { z } from 'zod';
-import { BULK_ACTIONS, BULK_LIMIT, ENTRY_ID_PATTERN, RECOUNT_ORDERS, ENTRY_LIST_MAX, ENTRY_SPREADSHEET_LIMITS, SCHEDULE_ACTIONS, SPREADSHEET_TYPES, UID_PATTERN, bulkActionProblem, fixedShapeOf, keepTranslated, libraryField, resolveSchema, isWorkflowStage, stageLabel, searchExcerpt, spreadsheetColumns, stageAfterEdit, toUid, translatableFields, withBlockGroups, withoutForeignGroups, type WorkflowStage } from '@opencms/shared';
+import { BULK_ACTIONS, BULK_LIMIT, ENTRY_ID_PATTERN, ENTRY_SORTS, PUBLISH_STATUSES, RECOUNT_ORDERS, ENTRY_LIST_MAX, ENTRY_SPREADSHEET_LIMITS, SCHEDULE_ACTIONS, SPREADSHEET_TYPES, UID_PATTERN, bulkActionProblem, fixedShapeOf, keepTranslated, libraryField, resolveSchema, isWorkflowStage, stageLabel, staleEnvironments, searchExcerpt, spreadsheetColumns, stageAfterEdit, toUid, translatableFields, withBlockGroups, withoutForeignGroups, type EntrySort, type WorkflowStage } from '@opencms/shared';
 import { withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import type { ContentTypeDoc, EntryDoc } from '../db/schema';
@@ -81,9 +81,23 @@ const listQuery = z.object({
   q: z.string().trim().max(100).optional(),
   taxonomy: z.string().regex(UID_PATTERN).optional(),
   term: z.string().regex(UID_PATTERN).optional(),
+  sort: z.enum(ENTRY_SORTS).default('updated_desc'),
+  publishStatus: z.enum(PUBLISH_STATUSES).optional(),
+  environment: z.string().regex(UID_PATTERN).optional(),
   limit: z.coerce.number().int().min(1).max(ENTRY_LIST_MAX).default(25),
   offset: z.coerce.number().int().min(0).max(100_000).default(0),
 });
+
+function sortSpec(sort: EntrySort): { sort: Record<string, 1 | -1>; collation?: { locale: string; strength: number } } {
+  switch (sort) {
+    case 'updated_asc': return { sort: { updatedAt: 1, _id: 1 } };
+    case 'title_asc': return { sort: { title: 1, _id: 1 }, collation: { locale: 'en', strength: 2 } };
+    case 'title_desc': return { sort: { title: -1, _id: -1 }, collation: { locale: 'en', strength: 2 } };
+    case 'created_desc': return { sort: { createdAt: -1, _id: -1 } };
+    case 'created_asc': return { sort: { createdAt: 1, _id: 1 } };
+    default: return { sort: { updatedAt: -1, _id: -1 } };
+  }
+}
 
 // Whether `q` is in the title (the list then needs no excerpt to show why the entry is there).
 const foundIn = (title: string, q: string) => searchExcerpt([{ field: '', text: title }], q) !== null;
@@ -98,22 +112,65 @@ function listFilter(req: Request, q: { stage?: WorkflowStage | undefined; mine?:
   };
 }
 
-// GET /entries — newest first, with filters. { items, total }
+// GET /entries — sorted & filtered entries list. { items, total }
 router.get('/', canRead, async (req: Request, res: Response) => {
   const query = listQuery.parse(req.query);
   const repos = forProject(req.project!._id);
-  const baseFilter: Filter<EntryDoc> = {
-    ...(query.contentType && { contentTypeUid: { $in: query.contentType.split(',') } }),
-    ...(query.ids && { _id: { $in: query.ids.split(',').map(id => new ObjectId(id)) } }),
-    ...listFilter(req, query),
-  };
-  const taxFilter = query.taxonomy && query.term
-    ? await taxonomyEntryFilter(repos, query.taxonomy, query.term, query.contentType?.split(','), await loadGlobalFieldMap(repos))
-    : null;
-  const filter: Filter<EntryDoc> = taxFilter ? { $and: [baseFilter, taxFilter] } : baseFilter;
+  const and: Filter<EntryDoc>[] = [
+    listFilter(req, query),
+    ...(query.contentType ? [{ contentTypeUid: { $in: query.contentType.split(',') } }] : []),
+    ...(query.ids ? [{ _id: { $in: query.ids.split(',').map(id => new ObjectId(id)) } }] : []),
+  ];
+
+  if (query.taxonomy && query.term) {
+    const taxFilter = await taxonomyEntryFilter(repos, query.taxonomy, query.term, query.contentType?.split(','), await loadGlobalFieldMap(repos));
+    if (taxFilter) and.push(taxFilter);
+  }
+
+  if (query.publishStatus) {
+    const pubDocs = await repos.published
+      .find(query.environment ? { environment: query.environment } : {}, { projection: { entryId: 1, entryVersion: 1 } })
+      .toArray();
+    const minPubVersion = new Map<string, number>();
+    const pubIds: ObjectId[] = [];
+    for (const p of pubDocs) {
+      const hex = p.entryId.toHexString();
+      const prev = minPubVersion.get(hex);
+      if (prev === undefined) {
+        minPubVersion.set(hex, p.entryVersion);
+        pubIds.push(p.entryId);
+      } else if (p.entryVersion < prev) {
+        minPubVersion.set(hex, p.entryVersion);
+      }
+    }
+
+    if (query.publishStatus === 'published') {
+      and.push({ _id: { $in: pubIds } });
+    } else if (query.publishStatus === 'unpublished') {
+      if (pubIds.length) and.push({ _id: { $nin: pubIds } });
+    } else if (query.publishStatus === 'stale') {
+      const candidateFilter: Filter<EntryDoc> = { $and: [...and, { _id: { $in: pubIds } }] };
+      const candidates = pubIds.length
+        ? await repos.entries.find(candidateFilter, { projection: { _id: 1, version: 1 } }).toArray()
+        : [];
+      const staleIds = candidates
+        .filter(e => e.version > (minPubVersion.get(e._id.toHexString()) ?? Infinity))
+        .map(e => e._id);
+      and.push({ _id: { $in: staleIds } });
+    }
+  }
+
+  const filter: Filter<EntryDoc> = and.length === 1 ? and[0]! : { $and: and };
+  const ordering = sortSpec(query.sort);
+  const cursor = repos.entries
+    .find(filter, { projection: { fields: 0, translations: 0 } })
+    .sort(ordering.sort)
+    .skip(query.offset)
+    .limit(query.limit);
+  if (ordering.collation) cursor.collation(ordering.collation);
 
   const [entries, total, contentTypes] = await Promise.all([
-    repos.entries.find(filter, { projection: { fields: 0, translations: 0 } }).sort({ updatedAt: -1, _id: -1 }).skip(query.offset).limit(query.limit).toArray(),
+    cursor.toArray(),
     repos.entries.countDocuments(filter),
     repos.contentTypes.find({}, { projection: { uid: 1, title: 1 } }).toArray(),
   ]);
@@ -125,21 +182,28 @@ router.get('/', canRead, async (req: Request, res: Response) => {
 
   res.json({
     total,
-    items: entries.map(e => ({
-      id: e._id.toHexString(),
-      title: e.title,
-      contentType: { uid: e.contentTypeUid, title: titles.get(e.contentTypeUid) ?? e.contentTypeUid },
-      workflowStage: e.workflowStage,
-      stageName: stageLabel(e.workflowStage, req.access!.stages),
-      version: e.version,
-      createdBy: { id: e.createdBy.toHexString(), name: names.get(e.createdBy.toHexString()) ?? null },
-      updatedBy: { id: e.updatedBy.toHexString(), name: names.get(e.updatedBy.toHexString()) ?? null },
-      updatedAt: e.updatedAt,
-      canEdit: entryActions(e, req.access!, req.user!.id).canEdit,
-      publishedIn: (published.get(e._id.toHexString()) ?? []).map(p => p.environment),
-      // Where the search found it, when not in its title.
-      ...(query.q && !foundIn(e.title, query.q) && { match: searchExcerpt(e.search, query.q) ?? undefined }),
-    })),
+    items: entries.map(e => {
+      const pub = published.get(e._id.toHexString()) ?? [];
+      const staleIn = staleEnvironments(e.version, pub);
+      return {
+        id: e._id.toHexString(),
+        title: e.title,
+        contentType: { uid: e.contentTypeUid, title: titles.get(e.contentTypeUid) ?? e.contentTypeUid },
+        workflowStage: e.workflowStage,
+        stageName: stageLabel(e.workflowStage, req.access!.stages),
+        version: e.version,
+        createdBy: { id: e.createdBy.toHexString(), name: names.get(e.createdBy.toHexString()) ?? null },
+        updatedBy: { id: e.updatedBy.toHexString(), name: names.get(e.updatedBy.toHexString()) ?? null },
+        createdAt: e.createdAt,
+        updatedAt: e.updatedAt,
+        canEdit: entryActions(e, req.access!, req.user!.id).canEdit,
+        publishedIn: pub.map(p => p.environment),
+        staleIn,
+        hasUnpublishedChanges: staleIn.length > 0,
+        // Where the search found it, when not in its title.
+        ...(query.q && !foundIn(e.title, query.q) && { match: searchExcerpt(e.search, query.q) ?? undefined }),
+      };
+    }),
   });
 });
 

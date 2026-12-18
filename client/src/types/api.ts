@@ -151,6 +151,75 @@ export interface AuditEntry {
   target?: { type: string; id: string };
   details: Record<string, unknown>;
   createdAt: string;
+  scope?: 'org' | 'team' | 'project';
+  project?: { id: string; name: string } | null;
+  team?: { id: string; name: string } | null;
+}
+
+export interface OrgAuditResponse {
+  items: AuditEntry[];
+  hasMore: boolean;
+  nextBefore: string | null;
+}
+
+export interface ProjectOverview {
+  counts: {
+    contentTypes: number;
+    assets: number;
+    environments: number;
+    members: number;
+  };
+  entries: {
+    total: number;
+    trashed: number;
+    byStage: { stage: WorkflowStage; name: string; count: number }[];
+  } | null;
+  waitingForReview: {
+    count: number;
+    items: {
+      id: string;
+      title: string;
+      contentType: { uid: string; title: string };
+      workflowStage: WorkflowStage;
+      stageName: string;
+      updatedAt: string;
+      updatedBy: Person;
+    }[];
+  } | null;
+  stalePublished: {
+    count: number;
+    items: {
+      id: string;
+      title: string;
+      contentType: { uid: string; title: string };
+      version: number;
+      staleEnvironments: string[];
+      updatedAt: string;
+    }[];
+  } | null;
+  scheduled: {
+    count: number;
+    items: {
+      id: string;
+      entryId: string;
+      title: string;
+      action: ScheduleAction;
+      environment: string;
+      at: string;
+    }[];
+  } | null;
+  releases: {
+    count: number;
+    items: {
+      id: string;
+      name: string;
+      environment: string;
+      status: ReleaseStatus;
+      itemCount: number;
+      at?: string;
+    }[];
+  } | null;
+  recentActivity: AuditEntry[] | null;
 }
 
 export interface SchemaSummary {
@@ -350,9 +419,12 @@ export interface EntrySummary {
   version: number;
   createdBy: Person;
   updatedBy: Person;
+  createdAt: string;
   updatedAt: string;
   canEdit: boolean;
   publishedIn: string[];
+  staleIn: string[];
+  hasUnpublishedChanges: boolean;
   match?: SearchPart;           // with a search: the field it was found in (not the title) and the words around it
 }
 

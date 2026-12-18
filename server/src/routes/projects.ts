@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from 'express';
-import { ObjectId, type ClientSession, type UpdateFilter } from 'mongodb';
+import type { ClientSession, UpdateFilter } from 'mongodb';
 import { z } from 'zod';
 import {
   DEFAULT_ROLE_PERMISSIONS,
@@ -34,6 +34,8 @@ import { loadProject, requireAnyPermission, requirePermission } from '../middlew
 import { canManageOwners } from '../services/access';
 import { deleteProject, projectDeletionSummary } from '../services/deletion';
 import { recordAudit, target } from '../services/audit';
+import { auditExportQuerySchema, auditQuerySchema, exportAuditLog, queryAuditLog } from '../services/auditQuery';
+import { projectOverview } from '../services/overview';
 import { loadContentTypeUids } from '../services/schemas';
 import { rebuildProjectSearch } from '../services/search';
 import { teamSectionBlocks } from '../services/sections';
@@ -79,6 +81,12 @@ project.get('/', async (req: Request, res: Response) => {
 project.get('/me', (req: Request, res: Response) => {
   const a = req.access!;
   res.json({ role: a.role, roleName: a.role && roleName(a.role, req.project!), isTeamAdmin: a.isTeamAdmin, permissions: [...a.permissions].sort(), contentTypes: a.contentTypes });
+});
+
+// GET /api/projects/:projectId/overview — live project metrics (stages, waiting for your
+// review, stale published entries, upcoming scheduled actions, open releases, recent activity).
+project.get('/overview', async (req: Request, res: Response) => {
+  res.json(await projectOverview(req.project!._id, req.access!, req.user!.id));
 });
 
 const updateProjectBody = z.object({
@@ -545,35 +553,32 @@ project.use('/asset-folders', assetFoldersRouter);
 
 // ── Audit log ────────────────────────────────────────────────────────────────
 
-const auditQuery = z.object({
-  limit: z.coerce.number().int().min(1).max(200).default(50),
-  before: z.coerce.date().optional(),   // pagination: createdAt of the last entry seen
+// GET /api/projects/:projectId/audit — filtered & cursor-paginated project audit log.
+// Returns the array directly (backward compatible) and sets X-Has-More / X-Next-Before.
+project.get('/audit', requirePermission('audit.read'), async (req: Request, res: Response) => {
+  const query = auditQuerySchema.parse(req.query);
+  const { items, hasMore, nextBefore } = await queryAuditLog({ projectId: req.project!._id }, query);
+  res.set('X-Has-More', String(hasMore));
+  if (nextBefore) res.set('X-Next-Before', nextBefore);
+  res.json(items);
 });
 
-// GET /api/projects/:projectId/audit
-project.get('/audit', requirePermission('audit.read'), async (req: Request, res: Response) => {
-  const { limit, before } = auditQuery.parse(req.query);
-  const entries = await forProject(req.project!._id).audit
-    .find(before ? { createdAt: { $lt: before } } : {})
-    .sort({ createdAt: -1 })
-    .limit(limit)
-    .toArray();
-
-  const actorIds = [...new Set(entries.map(e => e.actorId.toHexString()))].map(id => new ObjectId(id));
-  const actors = await collections().users.find({ _id: { $in: actorIds } }).toArray();
-  const byId = new Map(actors.map(u => [u._id.toHexString(), u]));
-
-  res.json(entries.map(e => {
-    const actor = byId.get(e.actorId.toHexString());
-    return {
-      id: e._id.toHexString(),
-      action: e.action,
-      actor: actor ? { id: actor._id.toHexString(), name: actor.name, email: actor.email } : null,
-      target: e.target,
-      details: e.details ?? {},
-      createdAt: e.createdAt,
-    };
-  }));
+// GET /api/projects/:projectId/audit/export?format=csv|json — downloads filtered audit log
+project.get('/audit/export', requirePermission('audit.read'), async (req: Request, res: Response) => {
+  const query = auditExportQuerySchema.parse(req.query);
+  const exported = await exportAuditLog(
+    { projectId: req.project!._id },
+    query,
+    query.format,
+    `${req.project!.slug}-audit-log`,
+  );
+  res.set({
+    'Content-Type': exported.contentType,
+    'Content-Disposition': `attachment; filename="${exported.filename.replace(/[^\x20-\x7e]|"/g, '_')}"; filename*=UTF-8''${encodeURIComponent(exported.filename)}`,
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'private, no-store',
+    'X-Audit-Count': String(exported.count),
+  }).send(exported.body);
 });
 
 export default router;

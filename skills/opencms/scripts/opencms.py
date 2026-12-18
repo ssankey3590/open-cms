@@ -624,10 +624,68 @@ class OpenCMS:
         changes = {k: v for k, v in (("name", name), ("description", description)) if v is not None}
         return self.patch(f"/projects/{pid}", changes)
 
-    def audit_log(self, pid: str, limit: int = 50, before: str | None = None) -> list:
-        """The project's audit log, newest first (audit.read): [{action, actor, target, details, createdAt}]. For older
-        entries, pass the last one's createdAt as before."""
-        return self.get(f"/projects/{pid}/audit", limit=limit, before=before)
+    def overview(self, pid: str) -> dict:
+        """Live project overview dashboard: entry counts by workflow stage, entries waiting for your review, stale
+        published entries, upcoming scheduled actions, open releases, and recent activity."""
+        return self.get(f"/projects/{pid}/overview")
+
+    def audit_log(self, pid: str, limit: int = 50, before: str | None = None, action: str | None = None,
+                  actor_id: str | None = None, target_type: str | None = None, from_date: str | None = None,
+                  to_date: str | None = None, q: str | None = None) -> list:
+        """The project's audit log, newest first (audit.read): [{action, actor, target, details, createdAt}]. Supports
+        filtering by action (exact or prefix), actorId, targetType, from/to ISO dates, q, and cursor pagination (before)."""
+        return self.get(f"/projects/{pid}/audit", limit=limit, before=before, action=action,
+                        actorId=actor_id, targetType=target_type, **({"from": from_date} if from_date else {}),
+                        to=to_date, q=q)
+
+    def export_audit_log(self, pid: str, fmt: str = "csv", out: str | Path | None = None, action: str | None = None,
+                         actor_id: str | None = None, target_type: str | None = None, from_date: str | None = None,
+                         to_date: str | None = None, q: str | None = None) -> dict:
+        """Exports the filtered project audit log as CSV or JSON and saves it to disk."""
+        if fmt not in ("csv", "json"):
+            raise OpenCMSError(400, f'Export as "csv" or "json", not "{fmt}"')
+        query = {k: v for k, v in (
+            ("format", fmt), ("action", action), ("actorId", actor_id), ("targetType", target_type),
+            ("from", from_date), ("to", to_date), ("q", q),
+        ) if v is not None}
+        headers: dict = {}
+        data = self.request("GET", f"/projects/{pid}/audit/export", query=query, raw=True, response_headers=headers)
+        filename = f"audit-log.{fmt}"
+        path = Path(out) if out else Path(filename)
+        if path.is_dir():
+            path = path / filename
+        path.write_bytes(data)
+        return {"path": str(path.resolve()), "filename": path.name, "size": len(data), "count": int(headers.get("x-audit-count", 0))}
+
+    def org_audit_log(self, scope: str | None = None, project_id: str | None = None, team_id: str | None = None,
+                      limit: int = 50, before: str | None = None, action: str | None = None, actor_id: str | None = None,
+                      target_type: str | None = None, from_date: str | None = None, to_date: str | None = None,
+                      q: str | None = None) -> dict:
+        """Organization-wide audit log (org admins): {items, hasMore, nextBefore}."""
+        return self.get("/audit", scope=scope, projectId=project_id, teamId=team_id, limit=limit, before=before,
+                        action=action, actorId=actor_id, targetType=target_type,
+                        **({"from": from_date} if from_date else {}), to=to_date, q=q)
+
+    def export_org_audit_log(self, fmt: str = "csv", out: str | Path | None = None, scope: str | None = None,
+                             project_id: str | None = None, team_id: str | None = None, action: str | None = None,
+                             actor_id: str | None = None, target_type: str | None = None, from_date: str | None = None,
+                             to_date: str | None = None, q: str | None = None) -> dict:
+        """Exports the filtered organization audit log (org admins) as CSV or JSON and saves it to disk."""
+        if fmt not in ("csv", "json"):
+            raise OpenCMSError(400, f'Export as "csv" or "json", not "{fmt}"')
+        query = {k: v for k, v in (
+            ("format", fmt), ("scope", scope), ("projectId", project_id), ("teamId", team_id),
+            ("action", action), ("actorId", actor_id), ("targetType", target_type),
+            ("from", from_date), ("to", to_date), ("q", q),
+        ) if v is not None}
+        headers: dict = {}
+        data = self.request("GET", "/audit/export", query=query, raw=True, response_headers=headers)
+        filename = f"org-audit-log.{fmt}"
+        path = Path(out) if out else Path(filename)
+        if path.is_dir():
+            path = path / filename
+        path.write_bytes(data)
+        return {"path": str(path.resolve()), "filename": path.name, "size": len(data), "count": int(headers.get("x-audit-count", 0))}
 
     def library(self, team: str) -> list:
         """The team library: content types (with their templates and global fields) and global fields saved for the
@@ -1241,10 +1299,12 @@ class OpenCMS:
 
     # ── Entries ───────────────────────────────────────────────────────────────
 
-    def entries(self, pid: str, content_type: str | None = None, q: str | None = None, limit: int = 100, offset: int = 0) -> dict:
-        """{items, total}: q finds words in titles and text fields; an entry found in a field has
-        match = {field, text} (the field's name and the words around them)."""
-        return self.get(f"/projects/{pid}/entries", contentType=content_type, q=q, limit=limit, offset=offset)
+    def entries(self, pid: str, content_type: str | None = None, q: str | None = None, limit: int = 100, offset: int = 0,
+                sort: str | None = None, publish_status: str | None = None, environment: str | None = None) -> dict:
+        """{items, total}: q finds words in titles and text fields; sort (updated_desc, updated_asc, title_asc,
+        title_desc, created_desc, created_asc); publish_status (published, unpublished, stale)."""
+        return self.get(f"/projects/{pid}/entries", contentType=content_type, q=q, limit=limit, offset=offset,
+                        sort=sort, publishStatus=publish_status, environment=environment)
 
     def entry(self, pid: str, eid: str) -> dict:
         return self.get(f"/projects/{pid}/entries/{eid}")
@@ -2599,8 +2659,30 @@ def main(argv: list[str] | None = None) -> int:
         (("--owner",), {"help": "its first owner (email, name or id; default: you)"}))
     cmd("update-team", "rename a team or change its description (team admins)", team, (("--name",), {}), (("--description",), {}))
     cmd("update-project", "rename a project or change its description", pid, (("--name",), {}), (("--description",), {}))
+    audit_flags = (
+        (("--action",), {"help": "exact action (entry.published) or prefix (entry)"}),
+        (("--actor",), {"dest": "actor_id", "help": "actor user id"}),
+        (("--target-type",), {"help": "target type (entry, content_type, user, ...)"}),
+        (("--from",), {"dest": "from_date", "help": "start ISO date/timestamp"}),
+        (("--to",), {"dest": "to_date", "help": "end ISO date/timestamp"}),
+        (("--search", "--q"), {"dest": "q", "help": "search text in action, title, actor"}),
+    )
+    cmd("overview", "live project overview dashboard (stage counts, review queue, stale published, scheduled, releases)", pid)
     cmd("audit-log", "a project's audit log, newest first", pid, (("--limit",), {"type": int, "default": 50}),
-        (("--before",), {"help": "createdAt of the last entry seen, for older ones"}))
+        (("--before",), {"help": "createdAt of the last entry seen, for older ones"}), *audit_flags)
+    cmd("audit", "a project's audit log with filters (alias for audit-log)", pid, (("--limit",), {"type": int, "default": 50}),
+        (("--before",), {"help": "createdAt of the last entry seen, for older ones"}), *audit_flags)
+    cmd("export-audit", "export a project's filtered audit log as CSV or JSON", pid,
+        (("--format",), {"choices": ["csv", "json"], "default": "csv"}), (("--out",), {"help": "output file or folder"}), *audit_flags)
+    cmd("org-audit", "organization-wide audit log (org admins)",
+        (("--scope",), {"choices": ["all", "org", "team", "project"], "default": "all"}),
+        (("--project-id",), {}), (("--team-id",), {}),
+        (("--limit",), {"type": int, "default": 50}),
+        (("--before",), {"help": "createdAt of the last entry seen, for older ones"}), *audit_flags)
+    cmd("export-org-audit", "export the organization-wide audit log as CSV or JSON (org admins)",
+        (("--format",), {"choices": ["csv", "json"], "default": "csv"}), (("--out",), {"help": "output file or folder"}),
+        (("--scope",), {"choices": ["all", "org", "team", "project"], "default": "all"}),
+        (("--project-id",), {}), (("--team-id",), {}), *audit_flags)
     cmd("library", "a team's library of content types and global fields", team)
     cmd("save-to-library", "save a project's content type or global field to its team's library (team admins)", pid,
         (("kind",), {"choices": ["content_type", "global_field"]}), (("uid",), {}))
@@ -2688,8 +2770,11 @@ def main(argv: list[str] | None = None) -> int:
         (("--only",), {"help": "items to import, comma-separated kind:uid (e.g. section:risks)"}), ack)
     cmd("add-page", "add a page (a section) to a flexible document's entry", pid, (("entry",), {}), (("section",), {"help": "section uid"}),
         (("--values",), {"help": "JSON of the page's field values, @file or -"}), (("--position",), {"type": int, "help": "where to put it (0 = first; default last)"}))
-    cmd("entries", "a project's entries, newest first", pid, (("--content-type",), {}),
+    cmd("entries", "a project's entries, with optional sort and publish-status filter", pid, (("--content-type",), {}),
         (("--search", "--q"), {"dest": "q", "help": "words in the title or any text field (each found entry's match says where)"}),
+        (("--sort",), {"choices": ["updated_desc", "updated_asc", "title_asc", "title_desc", "created_desc", "created_asc"]}),
+        (("--publish-status",), {"choices": ["published", "unpublished", "stale"]}),
+        (("--environment",), {"help": "environment uid to combine with --publish-status"}),
         (("--limit",), {"type": int, "default": 100}))
     cmd("entry", "one entry", pid, (("entry",), {}))
     cmd("create-entry", "a new draft entry", pid, (("content_type",), {}), (("fields",), {"help": "JSON object of field values, @file or -"}))
@@ -2938,7 +3023,15 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "create-team": result = g.create_team(args.name, args.description, args.owner)
             elif c == "update-team": result = g.update_team(args.team, args.name, args.description)
             elif c == "update-project": result = g.update_project(project(), args.name, args.description)
-            elif c == "audit-log": result = g.audit_log(project(), args.limit, args.before)
+            elif c == "overview": result = g.overview(project())
+            elif c in ("audit-log", "audit"):
+                result = g.audit_log(project(), args.limit, args.before, args.action, args.actor_id, args.target_type, args.from_date, args.to_date, args.q)
+            elif c == "export-audit":
+                result = g.export_audit_log(project(), args.format, args.out, args.action, args.actor_id, args.target_type, args.from_date, args.to_date, args.q)
+            elif c == "org-audit":
+                result = g.org_audit_log(args.scope, args.project_id, args.team_id, args.limit, args.before, args.action, args.actor_id, args.target_type, args.from_date, args.to_date, args.q)
+            elif c == "export-org-audit":
+                result = g.export_org_audit_log(args.format, args.out, args.scope, args.project_id, args.team_id, args.action, args.actor_id, args.target_type, args.from_date, args.to_date, args.q)
             elif c == "library": result = g.library(args.team)
             elif c == "save-to-library": result = g.save_to_library(project(), args.kind, args.uid)
             elif c == "remove-from-library": result = g.remove_from_library(args.team, args.item)
@@ -3011,7 +3104,7 @@ def main(argv: list[str] | None = None) -> int:
                 else: result = g.delete_section(tid, args.uid, args.acknowledge)
             elif c == "add-page":
                 result = g.add_page(project(), args.entry, args.section, read_json(args.values) if args.values else None, args.position)
-            elif c == "entries": result = g.entries(project(), args.content_type, args.q, args.limit)
+            elif c == "entries": result = g.entries(project(), args.content_type, args.q, args.limit, 0, args.sort, args.publish_status, args.environment)
             elif c == "entry": result = g.entry(project(), args.entry)
             elif c == "create-entry": result = g.create_entry(project(), args.content_type, read_json(args.fields))
             elif c == "update-entry": result = g.update_entry(project(), args.entry, read_json(args.fields), merge=not args.replace)

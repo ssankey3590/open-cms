@@ -206,9 +206,16 @@ TOOLS: list[dict] = [
                     "form doesn't change. A list of groups prints a row per item and a column per field; a single group, its fields' names and values.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "field": S("group uid (group.uid inside a group)"),
                      "table": {"type": "boolean", "description": "default true"}}, "required": ["project", "content_type", "field"]}},
-    {"name": "opencms_list_entries", "description": "Entries of a project, newest first, optionally of one content type or containing some words in "
-                                             "their title or any text field (an entry found in a field has match: {field, text}, where and the words around them).",
-     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "query": S("words in the title or text fields")}, "required": ["project"]}},
+    {"name": "opencms_list_entries", "description": "Entries of a project, with optional content type, text search, sort order, and publish status filter "
+                                             "(published, unpublished, stale / has unpublished changes). Each item includes publishedIn, staleIn, and hasUnpublishedChanges.",
+     "inputSchema": {"type": "object", "properties": {
+         "project": PROJECT,
+         "content_type": S("content type uid"),
+         "query": S("words in the title or text fields"),
+         "sort": S("sort order", enum=["updated_desc", "updated_asc", "title_asc", "title_desc", "created_desc", "created_asc"]),
+         "publish_status": S("publish status filter", enum=["published", "unpublished", "stale"]),
+         "environment": S("environment uid to combine with publish_status"),
+     }, "required": ["project"]}},
     {"name": "opencms_get_entry", "description": "One entry with its field values, version, stage and the content type's schema.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id")}, "required": ["project", "entry_id"]}},
     {"name": "opencms_create_entry", "description": "Create a draft entry: fields = {field uid: value} (shapes in the 'content-model' reference).",
@@ -694,6 +701,46 @@ TOOLS: list[dict] = [
                      "person": S("update, unlock, sign_out, reset_password"), "name": S("create, update"), "email": S("create"),
                      "password": S("create, reset_password"),
                      "org_role": S("create, update", enum=["member", "org_admin"]), "active": {"type": "boolean"}}}},
+    {"name": "opencms_overview",
+     "description": "Live project overview dashboard: entry counts by workflow stage, entries waiting for your review "
+                    "(respecting your role and content-type scope), stale published entries with unpublished changes, "
+                    "upcoming scheduled actions, open releases, and recent activity.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT}, "required": ["project"]}},
+    {"name": "opencms_audit",
+     "description": "Read or export a project's audit log (audit.read) with server-side filters (action exact or prefix, "
+                    "actor_id, target_type, from_date, to_date, query) and cursor pagination (before). Pass export_format "
+                    "(csv or json) to write a file to disk instead.",
+     "inputSchema": {"type": "object", "properties": {
+         "project": PROJECT,
+         "action": S("exact action or prefix (e.g. entry or entry.published)"),
+         "actor_id": S("actor user id"),
+         "target_type": S("target type (entry, content_type, ...)"),
+         "from_date": S("start ISO timestamp"),
+         "to_date": S("end ISO timestamp"),
+         "query": S("search text"),
+         "limit": {"type": "integer"},
+         "before": S("cursor ISO timestamp"),
+         "export_format": S("optional export format", enum=["csv", "json"]),
+         "out_path": S("file or folder path when exporting"),
+     }, "required": ["project"]}},
+    {"name": "opencms_org_audit",
+     "description": "Organization-wide audit log (org admins): surfaces org, team, and project events with filtering, "
+                    "cursor pagination, and CSV/JSON export.",
+     "inputSchema": {"type": "object", "properties": {
+         "scope": S("default all", enum=["all", "org", "team", "project"]),
+         "project_id": S("optional project id filter"),
+         "team_id": S("optional team id filter"),
+         "action": S("exact action or prefix"),
+         "actor_id": S("actor user id"),
+         "target_type": S("target type"),
+         "from_date": S("start ISO timestamp"),
+         "to_date": S("end ISO timestamp"),
+         "query": S("search text"),
+         "limit": {"type": "integer"},
+         "before": S("cursor ISO timestamp"),
+         "export_format": S("optional export format", enum=["csv", "json"]),
+         "out_path": S("file or folder path when exporting"),
+     }}},
     {"name": "opencms_retention",
      "description": "How long the daily clean-up keeps each kind of record (org admins). Kinds: jobs (finished), webhookDeliveries, "
                     "scheduledActions (finished), exports (their files; an export past its period shows as expired and the entry "
@@ -1059,6 +1106,24 @@ def call_tool(name: str, a: dict):
         if action == "sign_out": return g.sign_out_user(a["person"])
         if action == "reset_password": return g.reset_password(a["person"], a["password"])
         return g.users()
+    if name == "opencms_overview":
+        return g.overview(pid())
+    if name == "opencms_audit":
+        if a.get("export_format"):
+            out = local_path(a["out_path"]) if a.get("out_path") else None
+            return g.export_audit_log(pid(), a["export_format"], out, a.get("action"), a.get("actor_id"),
+                                      a.get("target_type"), a.get("from_date"), a.get("to_date"), a.get("query"))
+        return g.audit_log(pid(), int(a.get("limit") or 50), a.get("before"), a.get("action"), a.get("actor_id"),
+                           a.get("target_type"), a.get("from_date"), a.get("to_date"), a.get("query"))
+    if name == "opencms_org_audit":
+        if a.get("export_format"):
+            out = local_path(a["out_path"]) if a.get("out_path") else None
+            return g.export_org_audit_log(a["export_format"], out, a.get("scope"), a.get("project_id"), a.get("team_id"),
+                                          a.get("action"), a.get("actor_id"), a.get("target_type"), a.get("from_date"),
+                                          a.get("to_date"), a.get("query"))
+        return g.org_audit_log(a.get("scope"), a.get("project_id"), a.get("team_id"), int(a.get("limit") or 50),
+                               a.get("before"), a.get("action"), a.get("actor_id"), a.get("target_type"),
+                               a.get("from_date"), a.get("to_date"), a.get("query"))
     if name == "opencms_retention":
         if (a.get("action") or "get") == "set":
             return g.set_retention(a.get("settings") or {})
@@ -1122,7 +1187,8 @@ def call_tool(name: str, a: dict):
     if name == "opencms_print_as_table":
         return g.print_as_table(pid(), a["content_type"], a["field"], a.get("table", True) is not False)
     if name == "opencms_list_entries":
-        return g.entries(pid(), a.get("content_type"), a.get("query"))
+        return g.entries(pid(), a.get("content_type"), a.get("query"), sort=a.get("sort"),
+                         publish_status=a.get("publish_status"), environment=a.get("environment"))
     if name == "opencms_get_entry":
         return g.entry(pid(), a["entry_id"])
     if name == "opencms_create_entry":

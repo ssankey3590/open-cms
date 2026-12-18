@@ -31,6 +31,7 @@ const PAGES: { path: string; name: string }[] = [
   { path: '/account/tokens', name: 'Access tokens' },
   { path: '/admin/users', name: 'Users' },
   { path: '/admin/retention', name: 'Data retention' },
+  { path: '/admin/audit', name: 'Audit log' },
 ];
 
 const DASHBOARD: ReturnLink = { label: 'Return to Dashboard', to: '/' };
