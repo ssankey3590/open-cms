@@ -108,6 +108,7 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
   const [offset, setOffset] = useState(0);
   const q = useDebounced(search.trim(), 300);
   const [creating, setCreating] = useState(false);
+  const [creatingType, setCreatingType] = useState('');
   const [importing, setImporting] = useState(false);
   // Entries ticked for export: kept across pages and filters until cleared.
   const [picked, setPicked] = useState<Picked>(new Map());
@@ -150,9 +151,13 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
   // Any filter change starts again from the first page.
   const filter = <T,>(set: (v: T) => void) => (v: T) => { set(v); setOffset(0); };
 
-  // A role limited to some content types creates entries of those only.
+  // Singletons: content types limited to one entry, opened directly from the quick strip.
+  const singletons = (contentTypes.data ?? []).filter(ct => ct.singleton);
+  const canCreateType = (uid: string) =>
+    access.permissions.includes('entries.create') && (!access.contentTypes || access.contentTypes.includes(uid));
+  // A role limited to some content types creates entries of those only; populated singletons can't have a second entry.
   const creatable = access.permissions.includes('entries.create')
-    ? (contentTypes.data ?? []).filter(ct => !access.contentTypes || access.contentTypes.includes(ct.uid))
+    ? (contentTypes.data ?? []).filter(ct => (!access.contentTypes || access.contentTypes.includes(ct.uid)) && !(ct.singleton && ct.singletonEntryId))
     : [];
   const canCreate = creatable.length > 0;
   // Importing makes entries, or updates them: the server checks each row.
@@ -184,10 +189,40 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
           <Button variant="outlined" startIcon={<ScheduleOutlinedIcon fontSize="small" />} onClick={() => onOpen('scheduled')}>Scheduled</Button>
           <Button variant="outlined" startIcon={<DeleteOutlineIcon fontSize="small" />} onClick={() => onOpen('trash')}>Trash</Button>
           {canImport && <Button variant="outlined" startIcon={<UploadFileOutlinedIcon fontSize="small" />} onClick={() => setImporting(true)}>Import…</Button>}
-          {canCreate && <Button variant="contained" startIcon={<AddIcon fontSize="small" />} onClick={() => setCreating(true)}>New entry</Button>}
+          {canCreate && <Button variant="contained" startIcon={<AddIcon fontSize="small" />} onClick={() => { setCreatingType(''); setCreating(true); }}>New entry</Button>}
         </Stack>
       }
     >
+      {singletons.length > 0 && (
+        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center', mb: 2 }}>
+          <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 500 }}>Singletons:</Typography>
+          {singletons.map(ct => (
+            ct.singletonEntryId ? (
+              <Button
+                key={ct.uid}
+                size="small"
+                variant="outlined"
+                component={RouterLink}
+                to={`/projects/${projectId}/entries/${ct.singletonEntryId}`}
+              >
+                Open {ct.title}
+              </Button>
+            ) : canCreateType(ct.uid) ? (
+              <Button
+                key={ct.uid}
+                size="small"
+                variant="outlined"
+                startIcon={<AddIcon fontSize="small" />}
+                onClick={() => { setCreatingType(ct.uid); setCreating(true); }}
+              >
+                Create {ct.title}
+              </Button>
+            ) : (
+              <Chip key={ct.uid} size="small" variant="outlined" label={`${ct.title} (empty)`} />
+            )
+          ))}
+        </Stack>
+      )}
       <Box sx={{ p: 1.5, mb: 2.5, borderRadius: 2, bgcolor: 'background.default', border: 1, borderColor: 'divider' }}>
         <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
           <TextField select label="Content type" value={contentType} onChange={e => filter(setContentType)(e.target.value)} sx={{ minWidth: 180, bgcolor: 'background.paper', borderRadius: 1 }}
@@ -430,11 +465,12 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
 
       {canCreate && (
         <NewEntryDialog
+          key={`${creating}:${creatingType || contentType}`}
           open={creating}
           projectId={projectId}
           contentTypes={creatable}
-          initialType={creatable.some(ct => ct.uid === contentType) ? contentType : ''}
-          onClose={() => setCreating(false)}
+          initialType={creatable.some(ct => ct.uid === (creatingType || contentType)) ? (creatingType || contentType) : ''}
+          onClose={() => { setCreating(false); setCreatingType(''); }}
         />
       )}
     </Card>

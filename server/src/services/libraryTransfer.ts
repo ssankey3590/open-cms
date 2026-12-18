@@ -33,7 +33,7 @@ const READABLE_VERSIONS = [1, 2];
 export const LIBRARY_TRANSFER_LIMITS = { maxBytes: 5 * 1024 * 1024, maxItems: 500 } as const;
 
 // What an item carries (no ids: they mean nothing in another installation).
-type Content = Pick<TeamBlueprintDoc, 'kind' | 'uid' | 'title' | 'description' | 'schema' | 'titleField' | 'formLayout' | 'templates' | 'globalFields'>;
+type Content = Pick<TeamBlueprintDoc, 'kind' | 'uid' | 'title' | 'description' | 'schema' | 'titleField' | 'singleton' | 'formLayout' | 'templates' | 'globalFields'>;
 type SectionContent = { kind: 'section' } & Pick<TeamSectionDoc, 'uid' | 'title' | 'description' | 'titleField' | 'fields'>;
 export type LibraryFileItem = (Content | SectionContent) & {
   version: number;
@@ -42,7 +42,7 @@ export type LibraryFileItem = (Content | SectionContent) & {
 
 const content = (d: Content): Content => ({
   kind: d.kind, uid: d.uid, title: d.title, description: d.description, schema: d.schema,
-  ...(d.kind === 'content_type' && { titleField: d.titleField, formLayout: d.formLayout, templates: d.templates ?? [], globalFields: d.globalFields ?? [] }),
+  ...(d.kind === 'content_type' && { titleField: d.titleField, ...(d.singleton && { singleton: true }), formLayout: d.formLayout, templates: d.templates ?? [], globalFields: d.globalFields ?? [] }),
 });
 const sectionContent = (d: Omit<SectionContent, 'kind'>): SectionContent => ({
   kind: 'section', uid: d.uid, title: d.title, description: d.description, ...(d.titleField && { titleField: d.titleField }), fields: d.fields,
@@ -91,6 +91,7 @@ const itemSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('content_type'), ...common,
     titleField: z.string(),
+    singleton: z.boolean().optional(),
     formLayout: z.unknown().optional(),
     templates: z.array(z.object({ name: title, layout: z.unknown(), theme: z.unknown(), page: z.unknown() })).max(50).default([]),
     globalFields: z.array(globalFieldItem).max(50).default([]),
@@ -174,7 +175,7 @@ export function readLibraryFile(raw: unknown): LibraryFile {
       templates.push({ name: t.name, ...v.template });
     }
     items.push({
-      kind: it.kind, uid: it.uid, title: it.title, description: it.description, schema: r.schema, titleField: it.titleField,
+      kind: it.kind, uid: it.uid, title: it.title, description: it.description, schema: r.schema, titleField: it.titleField, ...(it.singleton && { singleton: true }),
       formLayout: layout.layout, templates, globalFields, version: it.version, sourceProject: it.sourceProject ?? null,
     });
   });

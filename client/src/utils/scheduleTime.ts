@@ -10,11 +10,24 @@ export function toLocalInput(at: Date): string {
 
 // The moment a picked local time means, or null when it isn't one.
 export function fromLocalInput(value: string): Date | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value);
   if (!m) return null;
-  const [, y, mo, d, h, mi] = m.map(Number) as [number, number, number, number, number, number];
-  const at = new Date(y, mo - 1, d, h, mi);
+  const [, y, mo, d, h, mi, s = 0] = m.map(v => (v === undefined ? 0 : Number(v))) as [number, number, number, number, number, number, number];
+  const at = new Date(y, mo - 1, d, h, mi, s);
   return Number.isNaN(at.getTime()) ? null : at;
+}
+
+// Canonical UTC ISO string ("2026-12-05T15:07:00Z") ↔ <input type="datetime-local"> value.
+export function isoToLocalInput(iso: string | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : toLocalInput(d);
+}
+
+export function localInputToIso(local: string): string {
+  if (!local) return '';
+  const d = fromLocalInput(local);
+  return d ? d.toISOString().replace(/\.\d{3}Z$/, 'Z') : '';
 }
 
 // "Dec 24, 2026, 9:00 AM", in this computer's time zone.

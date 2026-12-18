@@ -274,6 +274,11 @@ export function pasteField(schema: FieldDef[], field: FieldDef, parentPath: Fiel
     ...(localized !== undefined && !intoBlocks && !parentPath.length && kind !== 'section' && kind !== 'reusable-block' && { localized }),
     ...(unique !== undefined && !parentPath.length && kind === 'content-type' && { unique }),
   } as FieldDef;
+  if (copy.type === 'text' && copy.options?.slugSource && !siblings.some(s => s.uid === copy.options!.slugSource && s.type === 'text' && !s.multiple)) {
+    const opts = { ...copy.options };
+    delete opts.slugSource;
+    copy.options = Object.keys(opts).length ? opts : undefined;
+  }
 
   const taken = siblings.map(f => f.uid);
   if (taken.includes(copy.uid) || siblings.some(f => f.displayName === copy.displayName)) {

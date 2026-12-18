@@ -17,6 +17,10 @@
   It can't change later.
 - `titleField` (default `"title"`): a **top-level, required, single-value `text`** field. Its value
   names each entry.
+- `singleton` (optional boolean, default `false`): when `true`, the content type allows at most one
+  live entry (such as Site Settings or Homepage), rejects a second create or conflicting Trash
+  restore with 409 `singleton_exists`, and exposes `GET /v1/delivery/content-types/:uid/singleton`
+  and a no-`id` GraphQL query.
 - `formLayout` (optional): steps listing **top-level** field uids. Fields left out go into the last
   step. Omit it for a single-page form.
 - Without `schema`, a content type starts with one required `title` text field.
@@ -29,13 +33,13 @@ Every field has `uid`, `displayName` and `type`; optional on all: `helpText` (�
 
 | type | Extra keys | Entry value | Notes |
 |---|---|---|---|
-| `text` | `options: { minLength?, maxLength? (≤ 1000), format?: "email" \| "url" \| "slug" \| "regex", pattern?, patternMessage?, markdown? }` | `"string"` | `pattern` (≤ 500, only with `format: "regex"`): RE2 syntax, matched against the whole value (no `^`/`$` needed; `(?i)` ignores case; no backreferences or lookaround). `patternMessage` (≤ 200): the error shown on a mismatch. `markdown`: see below |
-| `multiline` | `options: { maxLength? (≤ 50000), markdown? }` | `"string"` (newlines kept) | `markdown`: see below |
+| `text` | `defaultValue?`, `options: { minLength?, maxLength? (≤ 1000), format?: "email" \| "url" \| "slug" \| "regex", pattern?, patternMessage?, slugSource?, markdown? }` | `"string"` | `pattern` (≤ 500, only with `format: "regex"`): RE2 syntax, matched against the whole value. `slugSource` (only with `format: "slug"`): sibling single-value text field uid to auto-generate slugs from. `markdown`: see below |
+| `multiline` | `defaultValue?`, `options: { maxLength? (≤ 50000), markdown? }` | `"string"` (newlines kept) | `markdown`: see below |
 | `rich_text` | — | ProseMirror JSON, see below | Can't be `multiple` |
-| `number` | `options: { min?, max?, integer? }` | `12.5` | |
-| `boolean` | — | `true` / `false` | Can't be `required` or `multiple` |
-| `date` | `options: { min?, max? }` (`"YYYY-MM-DD"`) | `"2026-10-30"` | |
-| `select` | `options: { choices: [{ "value": "live", "label": "Live" }] }` (1–200) | the choice's `value` | `multiple` → list of values, each once |
+| `number` | `defaultValue?`, `options: { min?, max?, integer? }` | `12.5` | |
+| `boolean` | `defaultValue?` | `true` / `false` | Can't be `required` or `multiple` |
+| `date` | `defaultValue?`, `options: { includeTime?, min?, max? }` | `"2026-10-30"` or `"2026-10-30T14:30:00Z"` | With `includeTime: true`, ISO-8601 date-times are normalized to canonical UTC `YYYY-MM-DDTHH:mm:ssZ` |
+| `select` | `defaultValue?`, `options: { choices: [{ "value": "live", "label": "Live" }] }` (1–200) | the choice's `value` | `multiple` → list of values, each once |
 | `reference` | `refTo: ["author"]` (content type uids, 1–10) | an entry id `"6720…"` | must exist in the project |
 | `asset` | `options: { kind?: "image" }` | an asset id (from `upload`), or `{ "assetId": "…", "caption": "…" }` | a caption is printed under the picture; see Captions |
 | `table` | `options: { columns?: ["Item", "Price"], maxRows? (≤ 1000) }` | `{ "header": ["Item", "Price"], "rows": [["Tea", "2.50"]] }` or `null` | can't be `multiple`; see below |

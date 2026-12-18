@@ -7,7 +7,8 @@ import { projectLocales } from './locales';
 export async function projectTypes(project: ProjectDoc): Promise<string> {
   const repos = forProject(project._id);
   const [contentTypes, globalFields] = await Promise.all([repos.contentTypes.find().toArray(), repos.globalFields.find().toArray()]);
-  const pick = ({ uid, title, description, schema }: { uid: string; title: string; description: string; schema: FieldDef[] }) => ({ uid, title, description, schema });
+  const pick = ({ uid, title, description, schema, singleton }: { uid: string; title: string; description: string; schema: FieldDef[]; singleton?: boolean }) =>
+    ({ uid, title, description, schema, ...(singleton && { singleton: true }) });
   return generateTypes({
     project: project.name,
     locales: projectLocales(project).locales.map(l => l.code),

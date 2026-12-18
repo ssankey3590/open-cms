@@ -621,6 +621,7 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
                 )}
                 <Typography variant="h4" component="h1">{title}</Typography>
                 <Chip size="small" label={saved.contentType.title} />
+                {saved.contentType.singleton && <Chip size="small" variant="outlined" color="primary" label="Singleton" />}
                 <Chip size="small" color={stageColor(meta.workflowStage)} label={meta.stageName} />
               </Stack>
               <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>

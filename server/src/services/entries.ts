@@ -230,6 +230,7 @@ export async function entryDto(entry: EntryDoc, ctx: ContentTypeContext, access:
       title: ctx.doc.title,
       titleField: ctx.doc.titleField,
       urlPattern: ctx.doc.urlPattern ?? null,
+      singleton: ctx.doc.singleton === true,
       version: ctx.doc.version,
       schema: ctx.resolved,
       formLayout: ctx.doc.formLayout ?? { steps: [] },

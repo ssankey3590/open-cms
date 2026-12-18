@@ -8,9 +8,10 @@ import {
 } from '@opencms/shared';
 import type { ProjectRepos } from '../db/projectScope';
 import type { ContentTypeDoc, ContentTypeVersionDoc } from '../db/schema';
-import { badRequest, stale } from '../http/errors';
+import { HttpError, badRequest, stale } from '../http/errors';
 import { recordAudit, target } from './audit';
 import { rewriteIdsOfEntries } from './autoIds';
+import { notTrashed } from './entries';
 import { moveEntryValues } from './fieldMoves';
 import { diffContentType, snapshotContentType } from './schemas';
 import { rebuildSearch } from './search';
@@ -22,6 +23,7 @@ export interface ContentTypeChanges {
   description: string;
   titleField: string;
   urlPattern?: string | null;   // undefined: keep current; null: clear
+  singleton?: boolean;
   schema: FieldDef[];
   formLayout: FormLayout;
 }
@@ -95,12 +97,31 @@ export async function saveContentType(
 ) {
   const { current, next, moves, before, after, changes, globalFields } = plan;
   const { uid } = current;
+  const singleton = next.singleton !== undefined ? next.singleton : current.singleton === true;
+  if (singleton && !current.singleton) {
+    const liveCount = await repos.entries.countDocuments({ contentTypeUid: uid, ...notTrashed }, { session });
+    if (liveCount > 1) {
+      throw new HttpError(409, `This content type has ${liveCount} entries. Keep at most one before making it a singleton.`, {
+        code: 'singleton_has_multiple_entries',
+        entryCount: liveCount,
+      });
+    }
+  }
   const version = current.version + 1;
-  const { urlPattern, ...restNext } = next;
-  const $set: Record<string, unknown> = { ...restNext, updatedBy: actorId, updatedAt: new Date() };
+  const $set: Record<string, unknown> = {
+    title: next.title,
+    description: next.description,
+    titleField: next.titleField,
+    schema: next.schema,
+    formLayout: next.formLayout,
+    ...(singleton && { singleton: true }),
+    updatedBy: actorId,
+    updatedAt: new Date(),
+  };
   const $unset: Record<string, ''> = {};
-  if (urlPattern === null) $unset.urlPattern = '';
-  else if (urlPattern !== undefined) $set.urlPattern = urlPattern;
+  if (next.urlPattern === null) $unset.urlPattern = '';
+  else if (next.urlPattern !== undefined) $set.urlPattern = next.urlPattern;
+  if (!singleton && current.singleton) $unset.singleton = '';
   const result = await repos.contentTypes.updateOne(
     { uid, version: current.version },
     { $set, ...(Object.keys($unset).length && { $unset }), $inc: { version: 1 } },

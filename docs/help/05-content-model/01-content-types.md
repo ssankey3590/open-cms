@@ -11,9 +11,12 @@ fields, form and document templates.
 
 ## The builder
 
-- **Details**: the **Title**, a **Description**, and the **Title field** (the field whose value
-  names each entry in lists). The **UID** is the content type's fixed identifier, used in the
-  Delivery API and templates.
+- **Details**: the **Title**, a **Description**, the **Title field** (the field whose value
+  names each entry in lists), and **Singleton (one entry only)** for content that exists once,
+  such as Site Settings or Homepage. A singleton appears in a quick-access bar on the **Entries**
+  tab so writers open its single entry directly, prevents creating a second live entry, and is
+  available at `GET /v1/delivery/content-types/:uid/singleton` (and without an `id` in GraphQL).
+  The **UID** is the content type's fixed identifier, used in the Delivery API and templates.
 - **Fields**: the field list. Choose a type and select **+ Add field**; select a field to change
   its settings. To reorder, drag a field, use the arrows, or pick the field it should follow in
   its **Place after** setting. Groups and modular blocks hold fields of their own. Tick **Start

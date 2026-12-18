@@ -2,15 +2,22 @@
 
 | Field type | For | Settings |
 |---|---|---|
-| **Single line text** | Names, titles, short answers | Minimum and maximum length; a **Format** (email address, URL, slug or your own **Regex**); **Markdown** |
-| **Multi-line text** | Paragraphs of plain text | Maximum length; **Markdown** |
-| **Number** | Amounts, counts, scores | Minimum, maximum, **Whole numbers only** |
-| **Checkbox** | Yes / no | |
-| **Date** | A calendar date | Earliest and latest date |
-| **Select** | One of a fixed list of choices | The **Choices**: each has a label people see and a value that's stored |
+| **Single line text** | Names, titles, short answers | Minimum and maximum length; a **Format** (email address, URL, slug with optional **Generate from field**, or your own **Regex**); **Default value**; **Markdown** |
+| **Multi-line text** | Paragraphs of plain text | Maximum length; **Default value**; **Markdown** |
+| **Number** | Amounts, counts, scores | Minimum, maximum, **Whole numbers only**, **Default value** |
+| **Checkbox** | Yes / no | **Checked by default** |
+| **Date** | A calendar date, or date and time | **Include time (ISO-8601 UTC)**, earliest and latest date/time, **Default value** |
+| **Select** | One of a fixed list of choices | The **Choices** and optional **Default value** |
 
 Formats check text as it's typed, so an email field only accepts something that looks like an
-email address.
+email address. When a single-line text field uses the **Slug** format, you can pick another
+single-line text field at the same level in **Generate from field**: as writers type into that
+field, the slug fills in automatically until they edit it by hand, and a regenerate button lets
+them re-sync it at any time.
+
+Turn on **Include time (ISO-8601 UTC)** on a **Date** field to collect both date and time. The
+editor shows a local date-and-time picker and stores canonical UTC ISO-8601 values
+(`YYYY-MM-DDTHH:mm:ssZ`), so filtering and sorting in the Delivery API work chronologically.
 
 With **Regex**, you write the **Pattern** the text must follow, such as `[A-Z]{3}-\d{4}` for a code
 like `ABC-1234`. The whole value has to match, so you don't need `^` and `$`. Put `(?i)` at the

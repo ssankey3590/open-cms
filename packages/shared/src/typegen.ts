@@ -10,6 +10,7 @@ export interface TypegenSchema {
   uid: string;
   title: string;
   description?: string;
+  singleton?: boolean;
   schema: FieldDef[];          // unresolved: global fields become named types
 }
 
@@ -23,7 +24,7 @@ export interface TypegenInput {
 // Names the generated file declares itself; content types and global fields get others.
 const FIXED_NAMES = [
   'Entry', 'Reference', 'Asset', 'Table', 'Diagram', 'DiagramImage', 'RichText', 'RichTextBlock', 'RichTextInline', 'RichTextMark', 'RichTextListItem',
-  'EntryTypes', 'ContentTypeUid', 'Locale', 'EntriesResponse', 'EntryResponse',
+  'EntryTypes', 'ContentTypeUid', 'SingletonContentTypeUid', 'Locale', 'EntriesResponse', 'EntryResponse',
 ];
 
 const PRELUDE = `/** A published entry, as the Delivery API returns it. */
@@ -244,6 +245,7 @@ export function generateTypes(input: TypegenInput): string {
     `export interface EntryTypes {${[...types.values()].map(t => `\n  ${t.def.uid}: ${t.entry};`).join('')}${types.size ? '\n' : ''}}`,
     '',
     'export type ContentTypeUid = keyof EntryTypes;',
+    `export type SingletonContentTypeUid = ${[...types.values()].filter(t => t.def.singleton).map(t => literal(t.def.uid)).join(' | ') || 'never'};`,
     '',
     '/** GET /v1/delivery/content-types/:uid/entries */',
     'export interface EntriesResponse<C extends ContentTypeUid> {',
@@ -252,7 +254,7 @@ export function generateTypes(input: TypegenInput): string {
     '  count?: number;',
     '}',
     '',
-    '/** GET /v1/delivery/content-types/:uid/entries/:id */',
+    '/** GET /v1/delivery/content-types/:uid/entries/:id or GET /v1/delivery/content-types/:uid/singleton */',
     'export interface EntryResponse<C extends ContentTypeUid> {',
     '  entry: EntryTypes[C];',
     '}',

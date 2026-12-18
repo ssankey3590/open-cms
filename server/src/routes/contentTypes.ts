@@ -36,15 +36,21 @@ router.get('/', canRead, async (req: Request, res: Response) => {
   const repos = forProject(req.project!._id);
   const [list, counts] = await Promise.all([
     repos.contentTypes.find().sort({ title: 1 }).toArray(),
-    repos.entries.aggregate<{ _id: string; n: number }>([{ $match: notTrashed }, { $group: { _id: '$contentTypeUid', n: { $sum: 1 } } }]).toArray(),
+    repos.entries.aggregate<{ _id: string; n: number; firstId?: { toHexString(): string } }>([
+      { $match: notTrashed },
+      { $group: { _id: '$contentTypeUid', n: { $sum: 1 }, firstId: { $first: '$_id' } } },
+    ]).toArray(),
   ]);
   const entryCounts = new Map(counts.map(c => [c._id, c.n]));
+  const firstEntryIds = new Map(counts.map(c => [c._id, c.firstId?.toHexString() ?? null]));
   res.json(list.map(ct => ({
     uid: ct.uid,
     title: ct.title,
     description: ct.description,
     titleField: ct.titleField,
     urlPattern: ct.urlPattern ?? null,
+    singleton: ct.singleton === true,
+    ...(ct.singleton && { singletonEntryId: firstEntryIds.get(ct.uid) ?? null }),
     fieldCount: ct.schema.length,
     entryCount: entryCounts.get(ct.uid) ?? 0,
     version: ct.version,
@@ -66,6 +72,7 @@ const createBody = z.object({
   title: z.string().trim().min(1).max(120),
   uid: z.string().regex(UID_PATTERN, 'Use lowercase letters, numbers and underscores, starting with a letter').optional(),
   description: z.string().trim().max(2000).default(''),
+  singleton: z.boolean().optional(),
   schema: z.unknown().optional(),     // validated by checkContentTypeSchema
   titleField: z.string().optional(),
   urlPattern: z.string().nullable().optional(),
@@ -89,7 +96,7 @@ router.post('/', canManage, async (req: Request, res: Response) => {
 
   const now = new Date();
   const doc = {
-    uid, title: body.title, description: body.description, titleField, ...(urlPattern && { urlPattern }), schema, formLayout, version: 1,
+    uid, title: body.title, description: body.description, titleField, ...(urlPattern && { urlPattern }), ...(body.singleton && { singleton: true }), schema, formLayout, version: 1,
     createdBy: req.user!.id, updatedBy: req.user!.id, createdAt: now, updatedAt: now,
   };
 
@@ -115,6 +122,7 @@ const updateBody = z.object({
   description: z.string().trim().max(2000).default(''),
   titleField: z.string().min(1),
   urlPattern: z.string().nullable().optional(),
+  singleton: z.boolean().optional(),
   schema: z.unknown(),
   formLayout: z.unknown().optional(),     // omitted: keep the current steps
   version: z.number().int().positive(),   // the version being edited; stale → 409
@@ -145,7 +153,7 @@ router.put('/:uid', canManage, async (req: Request<{ uid: string }>, res: Respon
   const schema = checkContentTypeSchema(body.schema, body.titleField, globalFields, await loadContentTypeUids(repos), await teamSectionBlocks(req.project!.teamId), sources);
   const urlPattern = parseUrlPattern(body.urlPattern);
   const formLayout = checkFormLayout(body.formLayout ?? current.formLayout ?? { steps: [] }, schema);
-  const plan = await planContentTypeSave(repos, current, { title: body.title, description: body.description, titleField: body.titleField, ...(urlPattern !== undefined && { urlPattern }), schema, formLayout }, body.moves, globalFields);
+  const plan = await planContentTypeSave(repos, current, { title: body.title, description: body.description, titleField: body.titleField, ...(urlPattern !== undefined && { urlPattern }), ...(body.singleton !== undefined && { singleton: body.singleton }), schema, formLayout }, body.moves, globalFields);
   const canEditTemplates = mayRemoveFromTemplates(req.access!.permissions, body.removeFromTemplates);
   if (plan.changes.some(c => c.breaking) && !body.acknowledgeBreakingChanges) {
     // Removed fields the templates print, which the confirmation can take out of them.

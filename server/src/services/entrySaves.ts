@@ -3,17 +3,17 @@
 // store exactly the same (rights, draft validation, references, diagrams, files, unique
 // values, search, history and audit).
 import { ObjectId } from 'mongodb';
-import { assignEntryIds, keepTranslated, stageAfterEdit, translatableFields, type IdCounters, type Translations } from '@opencms/shared';
+import { applyAutoSlugs, applyDefaults, assignEntryIds, keepTranslated, stageAfterEdit, translatableFields, type IdCounters, type Translations } from '@opencms/shared';
 import { withTransaction } from '../db/mongo';
 import type { ProjectRepos } from '../db/projectScope';
 import type { EntryDoc, EntryVersionDoc } from '../db/schema';
-import { forbidden } from '../http/errors';
+import { HttpError, forbidden } from '../http/errors';
 import { entryPermissions, type ProjectAccess } from './access';
 import { assetIdsOf, checkAssets } from './assets';
 import { recordAudit, target } from './audit';
 import { attachDiagrams } from './diagrams';
 import {
-  checkReferences, entryActions, entryTitle, recordEntryVersion, referenceIds, referencedIdsOf, staleEntry, validateFields, withHiddenFields,
+  checkReferences, entryActions, entryTitle, notTrashed, recordEntryVersion, referenceIds, referencedIdsOf, staleEntry, validateFields, withHiddenFields,
   type ContentTypeContext,
 } from './entries';
 import { searchOf, setSearch } from './search';
@@ -42,8 +42,10 @@ export interface CreateOptions {
 export async function createEntryAs(repos: ProjectRepos, projectId: ObjectId, ctx: ContentTypeContext, actor: Actor, values: unknown,
   auditDetails: Record<string, unknown> = {}, opts: CreateOptions = {}): Promise<EntryDoc> {
   if (!entryPermissions(actor.access, ctx.doc.uid).has('entries.create')) throw forbidden(`Your role can’t create ${ctx.doc.title} entries`);
-  // Items of lists with an Auto ID without one get theirs (shared/autoIds.ts), then everything is checked.
-  const numbered = assignEntryIds(ctx.resolved, values);
+  // Apply field defaults, auto-generate empty slugs from their source field, and number Auto IDs.
+  const defaulted = applyDefaults(ctx.resolved, values);
+  const withSlugs = applyAutoSlugs(ctx.resolved, defaulted);
+  const numbered = assignEntryIds(ctx.resolved, withSlugs);
   const fields = validateFields(ctx, numbered.values, true);
   await checkReferences(repos, ctx, fields);
   await attachDiagrams(repos, ctx.resolved, fields);
@@ -95,6 +97,17 @@ export async function createEntryAs(repos: ProjectRepos, projectId: ObjectId, ct
   };
 
   await savingUniqueKeys(repos, ctx, uniqueKeys, entry._id, () => withTransaction(async session => {
+    if (ctx.doc.singleton) {
+      // Bump singletonVersion on the content type so concurrent singleton creates write-conflict.
+      await repos.contentTypes.updateOne({ uid: ctx.doc.uid }, { $inc: { singletonVersion: 1 } }, { session });
+      const existing = await repos.entries.findOne({ contentTypeUid: ctx.doc.uid, ...notTrashed }, { projection: { _id: 1 }, session });
+      if (existing) {
+        throw new HttpError(409, `${ctx.doc.title} is a singleton and already has an entry.`, {
+          code: 'singleton_exists',
+          entryId: existing._id.toHexString(),
+        });
+      }
+    }
     await repos.entries.insertOne(entry, { session });   // forProject sets projectId itself
     await recordEntryVersion(
       repos, entry, opts.reason ?? 'created', actor.userId, session,

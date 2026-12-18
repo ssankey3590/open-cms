@@ -31,6 +31,7 @@ interface Copyable {
   description: string;
   schema: FieldDef[];
   titleField?: string;
+  singleton?: boolean;
   formLayout?: TeamBlueprintDoc['formLayout'];
   templates: Templates;
   globalFields: GlobalFieldCopy[];
@@ -44,7 +45,7 @@ const builtIn = (b: typeof BOSS_BLUEPRINT): Copyable => ({
 
 const fromTeam = (b: TeamBlueprintDoc): Copyable => ({
   id: b._id.toHexString(), source: 'team', kind: b.kind, uid: b.uid, title: b.title, description: b.description, schema: b.schema,
-  titleField: b.titleField, formLayout: b.formLayout, templates: b.templates ?? [], globalFields: b.globalFields ?? [], version: b.version,
+  titleField: b.titleField, ...(b.singleton && { singleton: true }), formLayout: b.formLayout, templates: b.templates ?? [], globalFields: b.globalFields ?? [], version: b.version,
 });
 
 // The blueprints a project can use: the built-in ones and its team's library.
@@ -96,7 +97,7 @@ export async function installBlueprint(project: ProjectDoc, id: string, actorId:
     const schema = checkContentTypeSchema(withoutBlockSources(bp.schema), bp.titleField!, globalFields, knownTypes, await teamSectionBlocks(project.teamId), NO_SOURCES);
     const formLayout = checkFormLayout(bp.formLayout ?? { steps: [] }, schema);
     templates = bp.templates.map(({ name, ...def }) => ({ name, ...checkTemplate(def, resolveSchema(schema, globalFields)) }));
-    ct = { uid: bp.uid, title: bp.title, description: bp.description, titleField: bp.titleField!, schema, formLayout, version: 1, createdBy: actorId, updatedBy: actorId, createdAt: now, updatedAt: now };
+    ct = { uid: bp.uid, title: bp.title, description: bp.description, titleField: bp.titleField!, ...(bp.singleton && { singleton: true }), schema, formLayout, version: 1, createdBy: actorId, updatedBy: actorId, createdAt: now, updatedAt: now };
   }
 
   await withTransaction(async session => {
@@ -143,7 +144,7 @@ export async function saveToLibrary(project: ProjectDoc, kind: TeamBlueprintDoc[
       repos.globalFields.find({ uid: { $in: referencedGlobalFields(ct.schema) } }).toArray(),
     ]);
     copy = {
-      title: ct.title, description: ct.description, schema: withoutBlockSources(ct.schema), titleField: ct.titleField, formLayout: ct.formLayout ?? { steps: [] },
+      title: ct.title, description: ct.description, schema: withoutBlockSources(ct.schema), titleField: ct.titleField, ...(ct.singleton && { singleton: true }), formLayout: ct.formLayout ?? { steps: [] },
       templates: templates.map(t => ({ name: t.name, layout: t.layout, theme: t.theme, page: t.page })),
       globalFields: globals.map(g => ({ uid: g.uid, title: g.title, description: g.description, schema: g.schema })),
       sourceProjectId: project._id, updatedBy: actorId, updatedAt: now,

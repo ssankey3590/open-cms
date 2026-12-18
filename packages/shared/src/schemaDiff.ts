@@ -85,6 +85,11 @@ function tightened(old: FieldDef, f: FieldDef): string[] {
     if (f.options?.integer && !old.options?.integer) out.push('Now requires whole numbers');
   }
   if (old.type === 'date' && f.type === 'date') {
+    if (!!old.options?.includeTime !== !!f.options?.includeTime) {
+      out.push(f.options?.includeTime
+        ? 'Now includes time (ISO 8601). Existing date-only values may no longer be valid.'
+        : 'Changed to date only (YYYY-MM-DD). Existing date-time values may no longer be valid.');
+    }
     const [om, nm, oM, nM] = [old.options?.min, f.options?.min, old.options?.max, f.options?.max];
     if (nm && (!om || nm > om)) out.push(`Earliest date moved to ${nm}`);
     if (nM && (!oM || nM < oM)) out.push(`Latest date moved to ${nM}`);
