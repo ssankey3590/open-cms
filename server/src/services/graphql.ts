@@ -225,7 +225,7 @@ const filterType = (name: keyof typeof FILTER_OPS, scalar: GraphQLScalarType, de
   }])),
 });
 const FILTERS = {
-  string: filterType('StringFilter', GraphQLString, 'Text, dates (YYYY-MM-DD) and choices'),
+  string: filterType('StringFilter', GraphQLString, 'Text, dates (YYYY-MM-DD or ISO-8601 date-time) and choices'),
   number: filterType('FloatFilter', GraphQLFloat, 'Numbers'),
   boolean: filterType('BooleanFilter', GraphQLBoolean, 'Checkboxes'),
   id: filterType('IdFilter', GraphQLID, 'References, by the linked entry’s id'),
@@ -487,12 +487,19 @@ export function buildSchema(model: Model): { schema: GraphQLSchema; where: Map<s
 
     query[unique(camel(ct.uid), rootNames)] = {
       type,
-      description: `One ${ct.title} entry`,
-      args: { id: { type: nn(GraphQLID) }, locale },
-      resolve: async (_s, args: { id: string; locale?: string | null }, ctx) => {
+      description: ct.singleton ? `The ${ct.title} singleton entry` : `One ${ct.title} entry`,
+      args: { id: { type: ct.singleton ? GraphQLID : nn(GraphQLID) }, locale },
+      resolve: async (_s, args: { id?: string | null; locale?: string | null }, ctx) => {
         const chain = localeChain(ctx, args.locale);
-        if (!ENTRY_ID_PATTERN.test(args.id)) return null;
-        const doc = await ctx.repos.published.findOne({ environment: ctx.environment, contentTypeUid: ct.uid, entryId: new ObjectId(args.id) });
+        let doc: PublishedEntryDoc | null;
+        if (args.id) {
+          if (!ENTRY_ID_PATTERN.test(args.id)) return null;
+          doc = await ctx.repos.published.findOne({ environment: ctx.environment, contentTypeUid: ct.uid, entryId: new ObjectId(args.id) });
+        } else if (ct.singleton) {
+          doc = await ctx.repos.published.findOne({ environment: ctx.environment, contentTypeUid: ct.uid });
+        } else {
+          return null;
+        }
         if (!doc) return null;
         const [entry] = await deliver(ctx, [doc], chain);
         return { entry: entry!, chain };

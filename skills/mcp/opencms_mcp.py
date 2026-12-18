@@ -78,11 +78,11 @@ TOOLS: list[dict] = [
     {"name": "opencms_content_types", "description": "A project's content types, or one content type's full schema and form steps when uid is given.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "uid": S("content type uid (optional)")}, "required": ["project"]}},
     {"name": "opencms_create_content_type",
-     "description": "Create a content type: definition = {title, uid?, description?, titleField?, schema: [fields], formLayout?: {steps}}. "
+     "description": "Create a content type: definition = {title, uid?, description?, titleField?, singleton?, schema: [fields], formLayout?: {steps}}. "
                     "Validation errors come back with paths to fix. Show the user the design first.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "definition": OBJ("the content type")}, "required": ["project", "definition"]}},
     {"name": "opencms_update_content_type",
-     "description": "Save changes to a content type (any of title, description, titleField, schema, formLayout). Changes that affect existing entries "
+     "description": "Save changes to a content type (any of title, description, titleField, singleton, schema, formLayout). Changes that affect existing entries "
                     "are refused (409 breaking_changes) until resent with acknowledge_breaking_changes after the user agrees. Removed fields "
                     "that block templates print are listed in details.templateFields (path, entriesWithValue, templates): ask the user "
                     "whether to also take them out of those templates (remove_from_templates).",

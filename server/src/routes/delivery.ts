@@ -123,7 +123,7 @@ router.get('/content-types', async (req: Request, res: Response) => {
   const [list, globals] = await Promise.all([r.contentTypes.find().sort({ uid: 1 }).toArray(), loadGlobalFieldMap(r)]);
   res.json({
     contentTypes: list.map(ct => ({
-      uid: ct.uid, title: ct.title, description: ct.description, titleField: ct.titleField, version: ct.version,
+      uid: ct.uid, title: ct.title, description: ct.description, titleField: ct.titleField, singleton: ct.singleton === true, version: ct.version,
       schema: resolveSchema(ct.schema, globals),
     })),
   });
@@ -140,7 +140,24 @@ router.get('/types', async (req: Request, res: Response) => {
 // GET /content-types/:uid
 router.get('/content-types/:uid', async (req: Request<{ uid: string }>, res: Response) => {
   const { doc, resolved } = await contextFor(req, req.params.uid);
-  res.json({ uid: doc.uid, title: doc.title, description: doc.description, titleField: doc.titleField, version: doc.version, schema: resolved });
+  res.json({ uid: doc.uid, title: doc.title, description: doc.description, titleField: doc.titleField, singleton: doc.singleton === true, version: doc.version, schema: resolved });
+});
+
+// GET /content-types/:uid/singleton?include=author&locale=fr
+// Returns the single published entry of a singleton content type (404 if not a singleton or not published).
+router.get('/content-types/:uid/singleton', async (req: Request<{ uid: string }>, res: Response) => {
+  const include = await asQueryError(() => parseInclude(listQuery.shape.include.parse(req.query.include)));
+  const ctx = await contextFor(req, req.params.uid);
+  if (!ctx.doc.singleton) throw notFound('This content type is not a singleton');
+  const p = await repos(req).published.findOne({
+    environment: req.delivery!.environment, contentTypeUid: ctx.doc.uid,
+  });
+  if (!p) throw notFound('Entry not found');
+  const chain = await localeChain(req, req.query.locale);
+  const entry = localizedEntry(p, ctx.resolved, chain);
+  await asQueryError(() => resolveIncludes(repos(req), req.delivery!.environment, ctx.resolved, [entry.fields], include, chain));
+  await expandAssets(repos(req), ctx.resolved, [entry.fields]);
+  res.json({ entry });
 });
 
 const listQuery = z.object({

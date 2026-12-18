@@ -92,6 +92,10 @@ export async function planImport(repos: ProjectRepos, ctx: ContentTypeContext, a
   });
 
   const canCreate = entryPermissions(actor.access, ctx.doc.uid).has('entries.create');
+  const singletonTaken = ctx.doc.singleton
+    ? (await repos.entries.countDocuments({ contentTypeUid: ctx.doc.uid, ...notTrashed })) > 0
+    : false;
+  let singletonCreated = false;
   const uniqueRows = new Map<string, number>();   // unique key → the first row holding it
   const rows: PlannedRow[] = [];
   for (const r of read) {
@@ -104,6 +108,12 @@ export async function planImport(repos: ProjectRepos, ctx: ContentTypeContext, a
       else if (!entryActions(current, actor.access, actor.userId).canEdit) problems.push({ column: idHeading, message: 'You can’t edit this entry' });
     } else if (!canCreate) {
       problems.push({ column: null, message: `Your role can’t create ${ctx.doc.title} entries` });
+    } else if (ctx.doc.singleton) {
+      if (singletonTaken || singletonCreated) {
+        problems.push({ column: null, message: `${ctx.doc.title} is a singleton and can only have one entry` });
+      } else {
+        singletonCreated = true;
+      }
     }
     const values = current ? mergeImported(current.fields, r.values) : r.values;
     // As it will be saved; until the values are checked, as the row (and the entry) give it.

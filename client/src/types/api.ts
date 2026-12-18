@@ -160,6 +160,8 @@ export interface SchemaSummary {
   fieldCount: number;
   entryCount?: number;   // content types only
   titleField?: string;   // content types only
+  singleton?: boolean;   // content types only
+  singletonEntryId?: string | null;   // content types only (when singleton)
   version: number;
   updatedAt: string;
 }
@@ -169,6 +171,7 @@ export interface ContentType {
   title: string;
   description: string;
   titleField: string;
+  singleton?: boolean;
   schema: FieldDef[];
   formLayout: FormLayout;
   version: number;
@@ -306,7 +309,7 @@ export interface Entry {
   locales: Locale[];
   defaultLocale: string;
   // The current content type, global fields resolved.
-  contentType: { uid: string; title: string; titleField: string; version: number; schema: FieldDef[]; formLayout: FormLayout };
+  contentType: { uid: string; title: string; titleField: string; singleton?: boolean; version: number; schema: FieldDef[]; formLayout: FormLayout };
   createdBy: Person;
   updatedBy: Person;
   createdAt: string;

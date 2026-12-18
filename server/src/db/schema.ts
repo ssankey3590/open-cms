@@ -84,6 +84,8 @@ export interface ContentTypeDoc {
   title: string;
   description: string;
   titleField: string;      // top-level required text field used as the entry's display name
+  singleton?: boolean;     // true: at most one live entry (e.g. Site Settings, Homepage)
+  singletonVersion?: number; // bumped in singleton create/restore transactions so concurrent creates conflict
   schema: FieldDef[];      // may reference global fields by uid
   formLayout?: FormLayout; // entry form steps; missing (Phase 1 documents) = single page
   version: number;         // bumped on every save, including global field changes it inherits
@@ -543,6 +545,7 @@ export interface TeamBlueprintDoc {
   schema: FieldDef[];
   // Content types only: what's copied along with them.
   titleField?: string;
+  singleton?: boolean;
   formLayout?: FormLayout;
   templates?: { name: string; layout: TemplateBlock[]; theme: TemplateTheme; page: PageSettings }[];
   globalFields?: { uid: string; title: string; description: string; schema: FieldDef[] }[];

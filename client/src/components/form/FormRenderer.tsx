@@ -2,7 +2,7 @@
 // `multiple` fields, nested fieldsets for groups. Values follow the shape that
 // @opencms/shared's initialValues() and buildEntryValidator() use; errors are keyed
 // by dotted path ('contacts.0.email', see entryErrors()).
-import { BLOCK_KEY, idListOf, blockSections, initialBlock, initialItem, initialValues, isMarkdownField, markdownBlocks, sectionOf, sectionsWithProblems, type EntryValues, type FieldDef } from '@opencms/shared';
+import { BLOCK_KEY, SCHEMA_LIMITS, idListOf, blockSections, initialBlock, initialItem, initialValues, isMarkdownField, markdownBlocks, sectionOf, sectionsWithProblems, slugify, type EntryValues, type FieldDef } from '@opencms/shared';
 import { lazy, Suspense, useMemo, useRef, useTransition, useState, type ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -11,15 +11,18 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import FormGroup from '@mui/material/FormGroup';
 import FormLabel from '@mui/material/FormLabel';
 import IconButton from '@mui/material/IconButton';
+import InputAdornment from '@mui/material/InputAdornment';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
+import AutorenewIcon from '@mui/icons-material/Autorenew';
 import CloseIcon from '@mui/icons-material/Close';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import { placeAfter } from '../../utils/reorder';
+import { isoToLocalInput, localInputToIso } from '../../utils/scheduleTime';
 import { dragRowSx, useDragReorder } from '../../utils/useDragReorder';
 import { AssetInput } from './AssetInput';
 import { BlockSectionsNav } from './BlockSectionsNav';
@@ -43,20 +46,45 @@ interface Props {
 }
 
 export function FormRenderer({ fields, values, onChange, errors = {}, disabled, pathPrefix = '' }: Props) {
+  const handleFieldChange = (f: FieldDef, v: unknown) => {
+    const next: EntryValues = { ...values, [f.uid]: v };
+    // Auto-update sibling slug fields that use this field as their slugSource,
+    // while they are empty or still match the previously auto-generated slug.
+    if (f.type === 'text' && !f.multiple && typeof v === 'string') {
+      const prevSource = typeof values[f.uid] === 'string' ? (values[f.uid] as string) : '';
+      for (const s of fields) {
+        if (s.type === 'text' && !s.multiple && s.options?.format === 'slug' && s.options.slugSource === f.uid) {
+          const maxLen = s.options.maxLength ?? SCHEMA_LIMITS.textMaxLength;
+          const currentSlug = typeof values[s.uid] === 'string' ? (values[s.uid] as string) : '';
+          const expectedPrev = prevSource ? slugify(prevSource, maxLen) : '';
+          if (currentSlug === '' || currentSlug === expectedPrev) {
+            next[s.uid] = slugify(v, maxLen);
+          }
+        }
+      }
+    }
+    onChange(next);
+  };
+
   return (
     <Stack spacing={2.5}>
       {fields.map((f, i) => {
         const path = pathPrefix ? `${pathPrefix}.${f.uid}` : f.uid;
         const value = f.uid in values ? values[f.uid] : initialValues([f])[f.uid];
+        const slugSourceField = f.type === 'text' && !f.multiple && f.options?.format === 'slug' && f.options.slugSource
+          ? fields.find(s => s.uid === f.options!.slugSource)
+          : undefined;
+        const slugSourceValue = slugSourceField && typeof values[slugSourceField.uid] === 'string' ? (values[slugSourceField.uid] as string) : undefined;
         return (
           <FieldControl
             key={`${i}:${f.uid}`}   // uids can briefly collide while a schema is being edited
             field={f}
             path={path}
             value={value}
-            onChange={v => onChange({ ...values, [f.uid]: v })}
+            onChange={v => handleFieldChange(f, v)}
             errors={errors}
             disabled={disabled}
+            slugSource={slugSourceField ? { label: slugSourceField.displayName, value: slugSourceValue ?? '' } : undefined}
           />
         );
       })}
@@ -71,6 +99,7 @@ interface ControlProps {
   onChange: (value: unknown) => void;
   errors: Record<string, string>;
   disabled?: boolean;
+  slugSource?: { label: string; value: string };
 }
 
 const inputId = (path: string) => `field-${path.replace(/\./g, '-')}`;
@@ -160,22 +189,43 @@ function WithMarkdownPreview({ field, value, children }: { field: FieldDef; valu
 }
 
 // `label` names an input that has no <label> of its own (a list item).
-function ScalarInput({ field, value, onChange, disabled, id, invalid, label }: ControlProps & { id: string; invalid: boolean; label?: string }) {
+function ScalarInput({ field, value, onChange, disabled, id, invalid, label, slugSource }: ControlProps & { id: string; invalid: boolean; label?: string }) {
   const common = { id, disabled, error: invalid, fullWidth: true };
   const htmlInput = { 'aria-label': label };
   switch (field.type) {
-    case 'text':
+    case 'text': {
+      const generated = slugSource?.value ? slugify(slugSource.value, field.options?.maxLength ?? SCHEMA_LIMITS.textMaxLength) : '';
+      const canRegenerate = !disabled && !!slugSource && !!generated && asString(value) !== generated;
       return (
         <WithMarkdownPreview field={field} value={value}>
           <TextField
             {...common}
             type={field.options?.format === 'email' ? 'email' : field.options?.format === 'url' ? 'url' : 'text'}
-            slotProps={{ htmlInput: { ...htmlInput, maxLength: field.options?.maxLength } }}
+            slotProps={{
+              htmlInput: { ...htmlInput, maxLength: field.options?.maxLength },
+              ...(canRegenerate && {
+                input: {
+                  endAdornment: (
+                    <InputAdornment position="end">
+                      <IconButton
+                        size="small"
+                        aria-label={`Generate from ${slugSource.label}`}
+                        title={`Generate from ${slugSource.label}`}
+                        onClick={() => onChange(generated)}
+                      >
+                        <AutorenewIcon fontSize="small" />
+                      </IconButton>
+                    </InputAdornment>
+                  ),
+                },
+              }),
+            }}
             value={asString(value)}
             onChange={e => onChange(e.target.value)}
           />
         </WithMarkdownPreview>
       );
+    }
     case 'multiline':
       return (
         <WithMarkdownPreview field={field} value={value}>
@@ -193,6 +243,23 @@ function ScalarInput({ field, value, onChange, disabled, id, invalid, label }: C
         />
       );
     case 'date':
+      if (field.options?.includeTime) {
+        return (
+          <TextField
+            {...common}
+            type="datetime-local"
+            slotProps={{
+              htmlInput: {
+                ...htmlInput,
+                min: isoToLocalInput(field.options.min) || undefined,
+                max: isoToLocalInput(field.options.max) || undefined,
+              },
+            }}
+            value={isoToLocalInput(asString(value))}
+            onChange={e => onChange(localInputToIso(e.target.value))}
+          />
+        );
+      }
       return (
         <TextField {...common} type="date" slotProps={{ htmlInput: { ...htmlInput, min: field.options?.min, max: field.options?.max } }} value={asString(value)} onChange={e => onChange(e.target.value)} />
       );

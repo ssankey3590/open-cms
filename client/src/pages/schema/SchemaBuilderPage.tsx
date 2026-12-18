@@ -47,7 +47,7 @@ import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { Card, Dialog, ErrorText, Loading, Muted } from '../../components/ui';
+import { Card, CheckboxField, Dialog, ErrorText, Loading, Muted } from '../../components/ui';
 import type { BlockGroup, BreakingChangesDetails, ContentType, GlobalField, InvalidSchemaDetails, LibraryItem, ProjectAccess, ReusableBlock, SchemaSummary, SchemaVersion, Team, TeamSection } from '../../types/api';
 import { ApiError, api, errorCode, errorMessage } from '../../utils/api';
 import { isUnder, stepPaths } from '../../utils/entrySteps';
@@ -289,6 +289,7 @@ interface Draft {
   title: string;
   description: string;
   titleField?: string;
+  singleton?: boolean;       // content types only: at most one live entry
   schema: FieldDef[];
   formLayout?: FormLayout;   // content types only
   contentType?: string | null;   // block groups only: the content type that owns it (null: every one)
@@ -355,7 +356,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
   const isGroup = kind === 'block-group';
   const initial: Draft = {
     title: saved.title, description: saved.description, titleField: saved.titleField, schema: saved.schema,
-    ...(isContentType && { formLayout: saved.formLayout ?? { steps: [] } }),
+    ...(isContentType && { singleton: ('singleton' in saved && saved.singleton === true) || false, formLayout: saved.formLayout ?? { steps: [] } }),
     ...(isGroup && { contentType: ('contentType' in saved ? saved.contentType : null) ?? null }),
     // Moves take their values along: in a content type's entries; for a global field or a
     // team section, in the entries of the content types using it.
@@ -443,7 +444,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
         }))
         : await api<Doc>(docPath, 'PUT', {
           ...common,
-          ...(isContentType && { titleField: draft.titleField }),
+          ...(isContentType && { titleField: draft.titleField, singleton: !!draft.singleton }),
           schema: draft.schema,
           ...(draft.formLayout && { formLayout: draft.formLayout }),
           ...(draft.moves?.length && { moves: draft.moves }),
@@ -572,6 +573,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
           <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
             <Typography variant="h4" component="h1">{draft.title || saved.title}</Typography>
             <Chip size="small" color="primary" variant="outlined" label={KIND_LABEL[kind]} />
+            {isContentType && draft.singleton && <Chip size="small" color="primary" label="Singleton" />}
             <Chip size="small" label={`v${saved.version}`} />
             {dirty && <Chip size="small" color="warning" label="Unsaved changes" />}
           </Stack>
@@ -635,6 +637,17 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
             </TextField>
           )}
           <TextField label="Description" value={draft.description} disabled={!canEdit} onChange={e => setDraft(d => ({ ...d, description: e.target.value }))} sx={{ gridColumn: { sm: '1 / -1' } }} />
+          {isContentType && (
+            <Stack spacing={0.25} sx={{ gridColumn: { sm: '1 / -1' } }}>
+              <CheckboxField
+                label="Singleton (one entry only)"
+                checked={!!draft.singleton}
+                disabled={!canEdit}
+                onChange={e => setDraft(d => ({ ...d, singleton: e.target.checked }))}
+              />
+              <Muted>For content that exists once, such as Site Settings or Homepage. Opens directly into its single entry and exposes a singleton endpoint in the Delivery API.</Muted>
+            </Stack>
+          )}
         </Box>
       </Card>
 

@@ -216,6 +216,7 @@ export async function entryDto(entry: EntryDoc, ctx: ContentTypeContext, access:
       uid: ctx.doc.uid,
       title: ctx.doc.title,
       titleField: ctx.doc.titleField,
+      singleton: ctx.doc.singleton === true,
       version: ctx.doc.version,
       schema: ctx.resolved,
       formLayout: ctx.doc.formLayout ?? { steps: [] },

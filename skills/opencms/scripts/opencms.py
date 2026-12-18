@@ -278,12 +278,12 @@ class OpenCMS:
         return self.post(f"/projects/{pid}/content-types", definition)
 
     def update_content_type(self, pid: str, uid: str, changes: dict, acknowledge: bool = False, remove_from_templates: bool = False) -> dict:
-        """Saves changes over the current version (title, description, titleField, schema, formLayout). A save that removes
+        """Saves changes over the current version (title, description, titleField, singleton, schema, formLayout). A save that removes
         fields the content type's block templates print lists them in the 409's details.templateFields (path,
         entriesWithValue, templates); remove_from_templates=True (with acknowledge, templates.manage) also takes them out of
         those templates. Ask the user first."""
         cur = self.content_type(pid, uid)
-        body = {k: cur.get(k) for k in ("title", "description", "titleField", "schema", "formLayout")}
+        body = {k: cur.get(k) for k in ("title", "description", "titleField", "singleton", "schema", "formLayout")}
         body.update(changes)
         body["version"] = cur["version"]
         if acknowledge:
@@ -2416,10 +2416,13 @@ def main(argv: list[str] | None = None) -> int:
         "would be deleted", pid, (("--confirm",), {"metavar": "SLUG", "help": "the project's slug, to really delete it"}))
     cmd("content-types", "a project's content types", pid)
     cmd("content-type", "one content type with its schema", pid, (("uid",), {}))
-    cmd("create-content-type", "from JSON {title, uid?, description?, titleField?, schema, formLayout?}", pid, (("definition",), {"help": "JSON, @file or -"}))
-    cmd("update-content-type", "save changes (JSON with any of title, description, titleField, schema, formLayout)", pid, (("uid",), {}),
+    cmd("create-content-type", "from JSON {title, uid?, description?, titleField?, singleton?, schema, formLayout?}", pid, (("definition",), {"help": "JSON, @file or -"}),
+        (("--singleton",), {"action": "store_true", "help": "mark as a singleton content type (one entry only)"}))
+    cmd("update-content-type", "save changes (JSON with any of title, description, titleField, singleton, schema, formLayout)", pid, (("uid",), {}),
         (("changes",), {"help": "JSON, @file or -"}), (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"}),
-        (("--remove-from-templates",), {"action": "store_true", "help": "also take removed fields out of the document templates that print them"}))
+        (("--remove-from-templates",), {"action": "store_true", "help": "also take removed fields out of the document templates that print them"}),
+        (("--singleton",), {"action": "store_true", "default": None, "help": "enable singleton mode (one entry only)"}),
+        (("--no-singleton",), {"dest": "singleton", "action": "store_false", "help": "disable singleton mode"}))
     cmd("delete-content-type", "delete a content type with its templates (none of its entries may be left); can't be undone", pid, (("uid",), {}))
     cmd("content-type-history", "every save of a content type's schema, newest first", pid, (("uid",), {}))
     cmd("delete-global-field", "delete a global field no content type uses", pid, (("uid",), {}))
@@ -2779,8 +2782,16 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "delete-project": result = g.delete_project(project(), args.confirm)
             elif c == "content-types": result = g.content_types(project())
             elif c == "content-type": result = g.content_type(project(), args.uid)
-            elif c == "create-content-type": result = g.create_content_type(project(), read_json(args.definition))
-            elif c == "update-content-type": result = g.update_content_type(project(), args.uid, read_json(args.changes), args.acknowledge, args.remove_from_templates)
+            elif c == "create-content-type":
+                defn = read_json(args.definition)
+                if args.singleton:
+                    defn = {**defn, "singleton": True}
+                result = g.create_content_type(project(), defn)
+            elif c == "update-content-type":
+                changes = read_json(args.changes)
+                if args.singleton is not None:
+                    changes = {**changes, "singleton": args.singleton}
+                result = g.update_content_type(project(), args.uid, changes, args.acknowledge, args.remove_from_templates)
             elif c == "move-field":
                 result = g.move_field(project(), args.content_type, args.field, args.into, args.after, args.acknowledge, args.global_field)
             elif c == "copy-field":
