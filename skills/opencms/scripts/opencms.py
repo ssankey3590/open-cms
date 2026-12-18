@@ -307,6 +307,33 @@ class OpenCMS:
         self.delete(f"/projects/{pid}/global-fields/{uid}")
         return {"deleted": uid}
 
+    # ── Taxonomies: project-scoped hierarchical term vocabularies ──────────────
+
+    def taxonomies(self, pid: str) -> list:
+        """The project's taxonomies: [{uid, name, description, terms, termCount, version}]."""
+        return self.get(f"/projects/{pid}/taxonomies")
+
+    def taxonomy(self, pid: str, uid: str) -> dict:
+        """One taxonomy with its terms and usedBy."""
+        return self.get(f"/projects/{pid}/taxonomies/{uid}")
+
+    def create_taxonomy(self, pid: str, definition: dict) -> dict:
+        """Creates a taxonomy from {name, uid?, description?, terms?: [{uid, name, parentUid?}]}."""
+        return self.post(f"/projects/{pid}/taxonomies", definition)
+
+    def update_taxonomy(self, pid: str, uid: str, changes: dict) -> dict:
+        """Updates a taxonomy (any of name, description, terms) over its current version."""
+        cur = self.taxonomy(pid, uid)
+        body = {k: cur.get(k) for k in ("name", "description", "terms")}
+        body.update(changes)
+        body["version"] = cur["version"]
+        return self.put(f"/projects/{pid}/taxonomies/{uid}", body)
+
+    def delete_taxonomy(self, pid: str, uid: str) -> dict:
+        """Deletes a taxonomy while nothing uses it (409 taxonomy_in_use otherwise)."""
+        self.delete(f"/projects/{pid}/taxonomies/{uid}")
+        return {"deleted": uid}
+
     def global_fields(self, pid: str) -> list:
         return self.get(f"/projects/{pid}/global-fields")
 
@@ -2488,6 +2515,11 @@ def main(argv: list[str] | None = None) -> int:
         (("--content-types",), {"help": "comma-separated uids: every outdated field of those"}),
         (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"}),
         (("--remove-from-templates",), {"action": "store_true", "help": "also take removed fields out of the document templates that print them"}))
+    cmd("taxonomies", "a project's taxonomies and their terms", pid)
+    cmd("taxonomy", "one taxonomy with its terms and where it's used", pid, (("uid",), {}))
+    cmd("create-taxonomy", "from JSON {name, uid?, description?, terms?}", pid, (("definition",), {"help": "JSON, @file or -"}))
+    cmd("update-taxonomy", "save changes (JSON with any of name, description, terms)", pid, (("uid",), {}), (("changes",), {"help": "JSON, @file or -"}))
+    cmd("delete-taxonomy", "delete a taxonomy that nothing uses", pid, (("uid",), {}))
     cmd("create-global-field", "from JSON {title, uid?, description?, schema}", pid, (("definition",), {"help": "JSON, @file or -"}))
     cmd("global-field", "one global field with its schema", pid, (("uid",), {}))
     cmd("update-global-field", "save changes (JSON with any of title, description, schema); content types using it get them too", pid,
@@ -2792,6 +2824,11 @@ def main(argv: list[str] | None = None) -> int:
                 result = g.auto_id_field(project(), args.content_type, args.field, args.prefix, args.digits, args.start, args.recount,
                                          args.parent, args.children, args.acknowledge)
             elif c == "print-as-table": result = g.print_as_table(project(), args.content_type, args.field, not args.off)
+            elif c == "taxonomies": result = g.taxonomies(project())
+            elif c == "taxonomy": result = g.taxonomy(project(), args.uid)
+            elif c == "create-taxonomy": result = g.create_taxonomy(project(), read_json(args.definition))
+            elif c == "update-taxonomy": result = g.update_taxonomy(project(), args.uid, read_json(args.changes))
+            elif c == "delete-taxonomy": result = g.delete_taxonomy(project(), args.uid)
             elif c == "global-fields": result = g.global_fields(project())
             elif c == "create-global-field": result = g.create_global_field(project(), read_json(args.definition))
             elif c == "global-field": result = g.global_field(project(), args.uid)

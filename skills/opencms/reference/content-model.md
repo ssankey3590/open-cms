@@ -36,6 +36,7 @@ Every field has `uid`, `displayName` and `type`; optional on all: `helpText` (�
 | `boolean` | — | `true` / `false` | Can't be `required` or `multiple` |
 | `date` | `options: { min?, max? }` (`"YYYY-MM-DD"`) | `"2026-10-30"` | |
 | `select` | `options: { choices: [{ "value": "live", "label": "Live" }] }` (1–200) | the choice's `value` | `multiple` → list of values, each once |
+| `taxonomy` | `taxonomy: "categories"`, `options?: { minItems?, maxItems? }` | a term `uid` (or list when `multiple`) | terms come from the project's taxonomy (`taxonomies`); `minItems` / `maxItems` only with `multiple` |
 | `reference` | `refTo: ["author"]` (content type uids, 1–10) | an entry id `"6720…"` | must exist in the project |
 | `asset` | `options: { kind?: "image" }` | an asset id (from `upload`), or `{ "assetId": "…", "caption": "…" }` | a caption is printed under the picture; see Captions |
 | `table` | `options: { columns?: ["Item", "Price"], maxRows? (≤ 1000) }` | `{ "header": ["Item", "Price"], "rows": [["Tea", "2.50"]] }` or `null` | can't be `multiple`; see below |

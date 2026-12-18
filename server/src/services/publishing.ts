@@ -10,6 +10,7 @@ import { HttpError, badRequest, forbidden } from '../http/errors';
 import type { ProjectAccess } from './access';
 import { recordAudit, target } from './audit';
 import { checkReferences, entryActions, loadContentTypeContext, staleEntry, validateFields } from './entries';
+import { checkTaxonomyTerms } from './taxonomies';
 import { emitEvent } from './webhooks';
 
 // The shape of a published entry, in the Delivery API and in webhook payloads.
@@ -72,6 +73,7 @@ export async function preparePublish(projectId: ObjectId, entry: EntryDoc, envir
   if (!ctx) throw badRequest('The entry’s content type no longer exists');
   const fields = validateFields(ctx, entry.fields, false);
   await checkReferences(repos, ctx, fields, { full: true });
+  await checkTaxonomyTerms(repos, ctx.resolved, fields, { full: true });
   const now = new Date();
   const copies = environments.map(environment => ({
     projectId, environment, entryId: entry._id, contentTypeUid: entry.contentTypeUid,

@@ -10,6 +10,7 @@ import { HttpError, badRequest, forbidden } from '../http/errors';
 import { entryPermissions, stageRole, type ProjectAccess } from './access';
 import { recordAudit, target } from './audit';
 import { checkReferences, loadContentTypeContext, recordEntryVersion, staleEntry, validateFields } from './entries';
+import { checkTaxonomyTerms } from './taxonomies';
 import { Notifier, notifyWorkflow } from './notifications';
 import { emitEvent } from './webhooks';
 
@@ -47,6 +48,7 @@ export async function moveEntry(entry: EntryDoc, access: ProjectAccess, userId: 
     if (!ctx) throw new HttpError(400, 'The entry’s content type no longer exists');
     validateFields(ctx, entry.fields, false);
     await checkReferences(repos, ctx, entry.fields, { full: true });
+    await checkTaxonomyTerms(repos, ctx.resolved, entry.fields, { full: true });
   }
 
   const next: EntryDoc = { ...entry, workflowStage: to, version: entry.version + 1, updatedBy: userId, updatedAt: new Date() };

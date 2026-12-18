@@ -26,6 +26,7 @@ interface Props {
   issues: SchemaIssue[];                    // issues for this field, paths relative to it
   globalFields: { uid: string; title: string }[];
   contentTypes: { uid: string; title: string }[];   // what a reference may link to
+  taxonomies?: { uid: string; name: string }[];     // what a taxonomy field may use
   canEdit: boolean;
   onChange: (field: FieldDef) => void;
   // The team's sections, when a blocks field here may use them (a content type's top level).
@@ -60,7 +61,7 @@ function withFormat<F extends FieldDef>(f: F, format: TextFormat | undefined): F
   return out;
 }
 
-export function FieldSettings({ field, siblings, placement, uidLocked, isTitleField, isBlockType, isTopLevel, canBeUnique, issues, globalFields, contentTypes, canEdit, onChange, librarySections, reusable, inReusableBlock }: Props) {
+export function FieldSettings({ field, siblings, placement, uidLocked, isTitleField, isBlockType, isTopLevel, canBeUnique, issues, globalFields, contentTypes, taxonomies = [], canEdit, onChange, librarySections, reusable, inReusableBlock }: Props) {
   const disabled = !canEdit;
   const issueFor = (...keys: (string | number)[]) =>
     issues.find(i => keys.every((k, n) => i.path[n] === k))?.message;
@@ -187,7 +188,7 @@ export function FieldSettings({ field, siblings, placement, uidLocked, isTitleFi
         </Stack>
       )}
 
-      {!isBlockType && <TypeOptions field={field} disabled={disabled} onChange={onChange} issueFor={issueFor} globalFields={globalFields} contentTypes={contentTypes} isTitleField={isTitleField} />}
+      {!isBlockType && <TypeOptions field={field} disabled={disabled} onChange={onChange} issueFor={issueFor} globalFields={globalFields} contentTypes={contentTypes} taxonomies={taxonomies} isTitleField={isTitleField} />}
     </Stack>
   );
 }
@@ -261,13 +262,14 @@ function MarkdownOption({ field, disabled, onChange, issue, isTitleField }: {
   );
 }
 
-function TypeOptions({ field, disabled, onChange, issueFor, globalFields, contentTypes, isTitleField }: {
+function TypeOptions({ field, disabled, onChange, issueFor, globalFields, contentTypes, taxonomies, isTitleField }: {
   field: FieldDef;
   disabled: boolean;
   onChange: (f: FieldDef) => void;
   issueFor: (...keys: (string | number)[]) => string | undefined;
   globalFields: { uid: string; title: string }[];
   contentTypes: { uid: string; title: string }[];
+  taxonomies: { uid: string; name: string }[];
   isTitleField: boolean;
 }) {
   switch (field.type) {
@@ -335,6 +337,31 @@ function TypeOptions({ field, disabled, onChange, issueFor, globalFields, conten
       return <Muted>Filled in automatically with the IDs of the items whose parent this item is, in list order. Nobody types it.</Muted>;
     case 'select':
       return <ChoicesEditor field={field} disabled={disabled} onChange={onChange} issueFor={issueFor} />;
+    case 'taxonomy':
+      return (
+        <Stack spacing={1.5}>
+          <TextField select label="Taxonomy" value={field.taxonomy} disabled={disabled} onChange={e => onChange({ ...field, taxonomy: e.target.value })}
+            slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+            <MenuItem value="">Choose…</MenuItem>
+            {taxonomies.map(t => <MenuItem key={t.uid} value={t.uid}>{t.name}</MenuItem>)}
+          </TextField>
+          {taxonomies.length === 0 && <Muted>This project has no taxonomies yet. Create one under Content model → Taxonomies.</Muted>}
+          <ErrorText>{field.taxonomy ? issueFor('taxonomy') : 'Choose a taxonomy'}</ErrorText>
+          {field.multiple && (
+            <>
+              <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1.5 }}>
+                <TextField label="Minimum terms" type="number" value={str(field.options?.minItems)} disabled={disabled}
+                  onChange={e => onChange(withOption(field, 'minItems', num(e.target.value)))}
+                  slotProps={{ htmlInput: { min: 1 } }} />
+                <TextField label="Maximum terms" type="number" value={str(field.options?.maxItems)} disabled={disabled}
+                  onChange={e => onChange(withOption(field, 'maxItems', num(e.target.value)))}
+                  slotProps={{ htmlInput: { min: 1 } }} />
+              </Box>
+              <ErrorText>{issueFor('options', 'minItems') ?? issueFor('options', 'maxItems')}</ErrorText>
+            </>
+          )}
+        </Stack>
+      );
     case 'reference': {
       // Saved links to a content type that's gone still show, so they can be unticked.
       const options = [...contentTypes, ...field.refTo.filter(uid => !contentTypes.some(ct => ct.uid === uid)).map(uid => ({ uid, title: uid }))];

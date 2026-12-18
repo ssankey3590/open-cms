@@ -4,6 +4,7 @@
 // the list can search them with one query and say where it found the words.
 import { BLOCK_KEY, type FieldDef } from './fields';
 import { richTextPlain } from './richText';
+import { termLabel, type TaxonomyMap } from './taxonomies';
 
 export interface SearchPart {
   field: string;            // the field's name, "Group › Field" inside groups and pages
@@ -26,7 +27,7 @@ function tableText(v: unknown): string {
 // The text of each value of the schema's text fields (single-line, multi-line, rich text and
 // tables, and Auto IDs; through groups and blocks), then of each translation's. Numbers, choices, dates,
 // references and files aren't text anyone reads as words, so they aren't searched.
-export function searchParts(schema: FieldDef[], fields: Record<string, unknown>, translations?: Record<string, Record<string, unknown>>): SearchPart[] {
+export function searchParts(schema: FieldDef[], fields: Record<string, unknown>, translations?: Record<string, Record<string, unknown>>, taxonomies: TaxonomyMap = {}): SearchPart[] {
   const parts: SearchPart[] = [];
   let room: number = SEARCH_LIMITS.maxChars;
   const add = (field: string, text: string) => {
@@ -40,6 +41,10 @@ export function searchParts(schema: FieldDef[], fields: Record<string, unknown>,
       const label = `${prefix}${f.displayName}`;
       const value = values[f.uid];
       if (f.type === 'text' || f.type === 'multiline' || f.type === 'auto_id') list(value).forEach(v => typeof v === 'string' && add(label + suffix, v));
+      else if (f.type === 'taxonomy') {
+        const terms = taxonomies[f.taxonomy]?.terms;
+        list(value).forEach(v => typeof v === 'string' && add(label + suffix, termLabel(terms, v)));
+      }
       else if (f.type === 'rich_text') add(label + suffix, richTextPlain(value));
       else if (f.type === 'table') add(label + suffix, tableText(value));
       else if (f.type === 'group') list(value).forEach(v => isObject(v) && walk(f.fields, v, `${label} › `, suffix));
@@ -83,6 +88,7 @@ export function searchSignature(schema: FieldDef[]): string {
     if (f.type === 'group') return `${f.uid}:${f.displayName}{${walk(f.fields)}}`;
     if (f.type === 'blocks') return `${f.uid}:${f.displayName}[${f.blocks.map(b => `${b.uid}:${b.displayName}{${walk(b.fields)}}`).join(';')}]`;
     if (f.type === 'text' || f.type === 'multiline' || f.type === 'rich_text' || f.type === 'table' || f.type === 'auto_id') return `${f.uid}:${f.type}:${f.displayName}${f.localized ? ':l' : ''}`;
+    if (f.type === 'taxonomy') return `${f.uid}:taxonomy:${f.taxonomy}:${f.displayName}${f.localized ? ':l' : ''}`;
     return '';
   }).filter(Boolean).join(',');
   return walk(schema);

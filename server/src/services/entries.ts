@@ -24,6 +24,7 @@ import { loadGlobalFieldMap } from './schemas';
 import { assetDto, assetsByIds } from './assets';
 import { diagramImages } from './diagrams';
 import { projectLocales } from './locales';
+import { loadTaxonomyMap } from './taxonomies';
 
 // Autosaves by the same person within this window update one history snapshot
 // instead of adding a new one for every pause in typing.
@@ -188,13 +189,15 @@ export function entryActions(entry: EntryDoc, access: ProjectAccess, userId: Obj
 }
 
 export async function entryDto(entry: EntryDoc, ctx: ContentTypeContext, access: ProjectAccess, userId: ObjectId) {
-  const [names, published, referenced, assets, project, diagrams] = await Promise.all([
+  const repos = forProject(entry.projectId);
+  const [names, published, referenced, assets, project, diagrams, taxonomies] = await Promise.all([
     userNames([entry.createdBy, entry.updatedBy]),
-    forProject(entry.projectId).published.find({ entryId: entry._id }, { projection: { environment: 1, entryVersion: 1, publishedAt: 1 } }).toArray(),
-    referencedEntries(forProject(entry.projectId), ctx, entry.fields),
-    assetsByIds(forProject(entry.projectId), [entry.fields, ...Object.values(entry.translations ?? {})].flatMap(f => collectAssets(ctx.resolved, f).map(u => u.id))),
+    repos.published.find({ entryId: entry._id }, { projection: { environment: 1, entryVersion: 1, publishedAt: 1 } }).toArray(),
+    referencedEntries(repos, ctx, entry.fields),
+    assetsByIds(repos, [entry.fields, ...Object.values(entry.translations ?? {})].flatMap(f => collectAssets(ctx.resolved, f).map(u => u.id))),
     collections().projects.findOne({ _id: entry.projectId }, { projection: { locales: 1, defaultLocale: 1 } }),
-    diagramImages(forProject(entry.projectId), [entry.fields, ...Object.values(entry.translations ?? {})].flatMap(f => collectDiagrams(ctx.resolved, f).map(d => d.value.id ?? ''))),
+    diagramImages(repos, [entry.fields, ...Object.values(entry.translations ?? {})].flatMap(f => collectDiagrams(ctx.resolved, f).map(d => d.value.id ?? ''))),
+    loadTaxonomyMap(repos),
   ]);
   return {
     id: entry._id.toHexString(),
@@ -212,6 +215,7 @@ export async function entryDto(entry: EntryDoc, ctx: ContentTypeContext, access:
     referenced,
     assets: Object.fromEntries([...assets].map(([id, a]) => [id, assetDto(a)])),
     diagrams,   // its diagrams' pictures, by render id
+    taxonomies, // project taxonomies for term pickers & document view
     contentType: {
       uid: ctx.doc.uid,
       title: ctx.doc.title,

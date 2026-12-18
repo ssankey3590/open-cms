@@ -63,6 +63,7 @@ import { AssetContext, useAssetSource } from '../../components/form/assetContext
 import { DiagramContext, useDiagramSource } from '../../components/form/diagramContext';
 import { IdContext, type IdSource } from '../../components/form/idContext';
 import { ReferenceContext, useReferenceSource } from '../../components/form/referenceContext';
+import { TaxonomyContext } from '../../components/form/taxonomyContext';
 import { RecountIdsDialog } from './RecountIdsDialog';
 import { DocumentEditor } from './DocumentEditor';
 import { DocumentPanel } from './DocumentPanel';
@@ -547,6 +548,7 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
 
   return (
     <IdContext.Provider value={idSource}>
+    <TaxonomyContext.Provider value={saved.taxonomies ?? {}}>
     <ReferenceContext.Provider value={references}>
       <AssetContext.Provider value={assets}><DiagramContext.Provider value={diagrams}>
         <Stack spacing={3}>
@@ -864,6 +866,7 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
         </Stack>
       </DiagramContext.Provider></AssetContext.Provider>
     </ReferenceContext.Provider>
+    </TaxonomyContext.Provider>
     </IdContext.Provider>
   );
 }

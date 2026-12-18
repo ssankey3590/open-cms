@@ -6,7 +6,7 @@ import { RECOUNT_MODES, digitsProblem, prefixProblem, type AutoIdOptions } from 
 import { TABLE_LIMITS } from './tables';
 import { TEXT_PATTERN_LIMITS, textPatternProblem } from './textPattern';
 
-export const FIELD_TYPES = ['text', 'multiline', 'rich_text', 'number', 'boolean', 'date', 'select', 'reference', 'asset', 'table', 'diagram', 'auto_id', 'parent_id', 'child_ids', 'group', 'blocks', 'global_field'] as const;
+export const FIELD_TYPES = ['text', 'multiline', 'rich_text', 'number', 'boolean', 'date', 'select', 'taxonomy', 'reference', 'asset', 'table', 'diagram', 'auto_id', 'parent_id', 'child_ids', 'group', 'blocks', 'global_field'] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
 
 // 'regex' takes the field's own `pattern`, which runs through RE2 (textPattern.ts),
@@ -22,6 +22,7 @@ export const FIELD_TYPE_INFO: Record<FieldType, { label: string; description: st
   boolean: { label: 'Checkbox', description: 'Yes / no' },
   date: { label: 'Date', description: 'A calendar date' },
   select: { label: 'Select', description: 'One (or several) of a fixed list of choices' },
+  taxonomy: { label: 'Taxonomy', description: 'One or more terms from a project taxonomy (categories, tags, topics…)' },
   reference: { label: 'Reference', description: 'A link to another entry, e.g. an author or related pages' },
   asset: { label: 'File / image', description: 'A file from the project’s assets, e.g. a photo or a PDF' },
   table: { label: 'Table', description: 'Rows and columns of text, typed in or imported from a spreadsheet' },
@@ -80,6 +81,12 @@ export interface SelectChoice {
 export interface SelectField extends BaseField {
   type: 'select';
   options: { choices: SelectChoice[] };
+}
+// One or more term uids from a project taxonomy (taxonomies.ts).
+export interface TaxonomyField extends BaseField {
+  type: 'taxonomy';
+  taxonomy: string;             // uid of a project taxonomy
+  options?: { minItems?: number; maxItems?: number };
 }
 // The value is the linked entry's id (a list of ids when `multiple`).
 export interface ReferenceField extends BaseField {
@@ -171,7 +178,7 @@ export interface GlobalFieldRef extends BaseField {
 }
 
 export type FieldDef =
-  | TextField | MultilineField | RichTextField | NumberField | BooleanField | DateField | SelectField | ReferenceField | AssetField | TableField | DiagramField
+  | TextField | MultilineField | RichTextField | NumberField | BooleanField | DateField | SelectField | TaxonomyField | ReferenceField | AssetField | TableField | DiagramField
   | AutoIdField | ParentIdField | ChildIdsField | GroupField | BlocksField | GlobalFieldRef;
 
 // Global fields available to a schema, by uid (only their schema matters here).
@@ -285,6 +292,15 @@ export const fieldDefSchema: z.ZodMiniType<FieldDef> = z.lazy(() =>
       }),
     }),
     z.strictObject({
+      ...base,
+      type: z.literal('taxonomy'),
+      taxonomy: uidSchema,
+      options: z.optional(z.strictObject({
+        minItems: z.optional(count(z.minimum(1), z.maximum(SCHEMA_LIMITS.maxListItems))),
+        maxItems: z.optional(count(z.minimum(1), z.maximum(SCHEMA_LIMITS.maxListItems))),
+      })),
+    }),
+    z.strictObject({
       ...base, type: z.literal('reference'),
       refTo: z.array(uidSchema).check(z.minLength(1, 'Choose at least one content type to link to'), z.maxLength(10)),
     }),
@@ -342,6 +358,8 @@ export interface ValidateSchemaOptions {
   isGlobalField?: boolean;
   // The project's content type uids, to check what references may link to.
   contentTypes?: string[];
+  // The project's taxonomy uids, to check what taxonomy fields may reference.
+  taxonomies?: string[];
   // A section of a team's library (sections.ts): the fields of one block type, used by
   // every project of the team, so nothing that belongs to one project (global fields,
   // references) and no blocks.
@@ -495,6 +513,19 @@ export function validateSchema(input: unknown, opts: ValidateSchemaOptions = {})
             if (seen.has(c.toLowerCase())) issues.push({ path: at('options', 'columns', ci), message: `"${c}" is listed twice` });
             seen.add(c.toLowerCase());
           });
+          break;
+        }
+        case 'taxonomy': {
+          if (opts.isSection) { issues.push({ path: at('type'), message: 'A section is shared by the team’s projects, so it can’t use one project’s taxonomies' }); break; }
+          if (opts.taxonomies && !opts.taxonomies.includes(f.taxonomy)) {
+            issues.push({ path: at('taxonomy'), message: `There's no taxonomy "${f.taxonomy}"` });
+          }
+          const { minItems, maxItems } = f.options ?? {};
+          if (!f.multiple && (minItems !== undefined || maxItems !== undefined)) {
+            issues.push({ path: at('options', minItems !== undefined ? 'minItems' : 'maxItems'), message: 'Minimum and maximum items only apply when multiple values are allowed' });
+          } else if (minItems !== undefined && maxItems !== undefined && minItems > maxItems) {
+            issues.push({ path: at('options', 'minItems'), message: 'Minimum items is greater than maximum items' });
+          }
           break;
         }
         case 'reference': {

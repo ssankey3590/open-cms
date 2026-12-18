@@ -22,6 +22,7 @@ import { oneScheduledDto, scheduleAction } from '../services/scheduling';
 import { loadTrashedEntry, restoreAs, trashAs } from '../services/trash';
 import { uniqueKeysOf } from '../services/uniqueValues';
 import { searchFilter, searchOf, setSearch } from '../services/search';
+import { checkTaxonomyTerms, loadTaxonomyMap, taxonomyEntryFilter, taxonomyTermKeys } from '../services/taxonomies';
 import { compareVersions } from '../services/versionCompare';
 import { createEntryAs, entryAudit, saveEntryAs, type Actor } from '../services/entrySaves';
 import { recountIdsAs } from '../services/autoIds';
@@ -76,6 +77,8 @@ const listQuery = z.object({
   stage: workflowStage.optional(),
   mine: z.enum(['true', 'false']).optional(),
   q: z.string().trim().max(100).optional(),
+  taxonomy: z.string().regex(UID_PATTERN).optional(),
+  term: z.string().regex(UID_PATTERN).optional(),
   limit: z.coerce.number().int().min(1).max(ENTRY_LIST_MAX).default(25),
   offset: z.coerce.number().int().min(0).max(100_000).default(0),
 });
@@ -97,11 +100,15 @@ function listFilter(req: Request, q: { stage?: WorkflowStage | undefined; mine?:
 router.get('/', canRead, async (req: Request, res: Response) => {
   const query = listQuery.parse(req.query);
   const repos = forProject(req.project!._id);
-  const filter = {
+  const baseFilter: Filter<EntryDoc> = {
     ...(query.contentType && { contentTypeUid: { $in: query.contentType.split(',') } }),
     ...(query.ids && { _id: { $in: query.ids.split(',').map(id => new ObjectId(id)) } }),
     ...listFilter(req, query),
   };
+  const taxFilter = query.taxonomy && query.term
+    ? await taxonomyEntryFilter(repos, query.taxonomy, query.term, query.contentType?.split(','), await loadGlobalFieldMap(repos))
+    : null;
+  const filter: Filter<EntryDoc> = taxFilter ? { $and: [baseFilter, taxFilter] } : baseFilter;
 
   const [entries, total, contentTypes] = await Promise.all([
     repos.entries.find(filter, { projection: { fields: 0, translations: 0 } }).sort({ updatedAt: -1, _id: -1 }).skip(query.offset).limit(query.limit).toArray(),
@@ -436,6 +443,7 @@ async function saveTranslation(req: Request<{ entryId: string; locale: string }>
     const saved = current.translations?.[locale];
     const parsed = validateFields(only, values, true, saved);
     await checkReferences(repos, only, parsed, { kept: referenceIds(only, saved) });
+    await checkTaxonomyTerms(repos, only.resolved, parsed, { kept: taxonomyTermKeys(only.resolved, saved) });
     await attachDiagrams(repos, only.resolved, parsed);
     await checkAssets(repos, only, parsed);
     translations[locale] = keepTranslated(ctx.resolved, parsed);
@@ -446,7 +454,7 @@ async function saveTranslation(req: Request<{ entryId: string; locale: string }>
     ...current, translations, assetIds: assetIdsOf(ctx, current.fields, translations),
     workflowStage: stageAfterEdit(current.workflowStage), version: current.version + 1, updatedBy: req.user!.id, updatedAt: new Date(),
   };
-  const search = setSearch(searchOf(ctx.resolved, next));
+  const search = setSearch(searchOf(ctx.resolved, next, await loadTaxonomyMap(repos)));
   await withTransaction(async session => {
     const result = await repos.entries.updateOne(
       { _id: current._id, version },

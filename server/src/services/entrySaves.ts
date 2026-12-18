@@ -17,6 +17,7 @@ import {
   type ContentTypeContext,
 } from './entries';
 import { searchOf, setSearch } from './search';
+import { checkTaxonomyTerms, loadTaxonomyMap, taxonomyTermKeys } from './taxonomies';
 import { savingUniqueKeys, setUniqueKeys, uniqueKeysOf } from './uniqueValues';
 
 export interface Actor { access: ProjectAccess; userId: ObjectId }
@@ -39,10 +40,12 @@ export async function createEntryAs(repos: ProjectRepos, projectId: ObjectId, ct
   const numbered = assignEntryIds(ctx.resolved, values);
   const fields = validateFields(ctx, numbered.values, true);
   await checkReferences(repos, ctx, fields);
+  await checkTaxonomyTerms(repos, ctx.resolved, fields);
   await attachDiagrams(repos, ctx.resolved, fields);
   const assetIds = await checkAssets(repos, ctx, fields);
   const uniqueKeys = uniqueKeysOf(ctx, fields);
-  const search = searchOf(ctx.resolved, { fields });
+  const taxonomies = await loadTaxonomyMap(repos);
+  const search = searchOf(ctx.resolved, { fields }, taxonomies);
 
   const now = new Date();
   const entry: EntryDoc = {
@@ -91,8 +94,10 @@ export async function saveEntryAs(repos: ProjectRepos, ctx: ContentTypeContext, 
   const numbered = assignEntryIds(ctx.resolved, values, opts.idCounters ?? current.idCounters);
   const parsed = validateFields(ctx, numbered.values, true, saved);
   await checkReferences(repos, ctx, parsed, { kept: new Set(saved.flatMap(f => [...referenceIds(ctx, f)])) });
+  await checkTaxonomyTerms(repos, ctx.resolved, parsed, { kept: new Set(saved.flatMap(f => [...taxonomyTermKeys(ctx.resolved, f)])) });
   await attachDiagrams(repos, ctx.resolved, parsed);
   await checkAssets(repos, ctx, parsed);
+  const taxonomies = await loadTaxonomyMap(repos);
   const fields = withHiddenFields(current.fields, parsed, ctx);
   const assetIds = assetIdsOf(ctx, fields, current.translations);
   const uniqueKeys = uniqueKeysOf(ctx, fields);
@@ -116,7 +121,7 @@ export async function saveEntryAs(repos: ProjectRepos, ctx: ContentTypeContext, 
   await savingUniqueKeys(repos, ctx, uniqueKeys, current._id, () => withTransaction(async session => {
     const { title, contentTypeVersion, workflowStage, updatedBy, updatedAt } = next;
     const keys = setUniqueKeys(uniqueKeys);
-    const search = setSearch(searchOf(ctx.resolved, { fields, translations: current.translations }));
+    const search = setSearch(searchOf(ctx.resolved, { fields, translations: current.translations }, taxonomies));
     const unset = { ...keys.$unset, ...search.$unset, ...(!hasCounters && current.idCounters && { idCounters: '' as const }) };
     const result = await repos.entries.updateOne(
       { _id: current._id, version: opts.version },

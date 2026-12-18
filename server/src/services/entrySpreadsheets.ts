@@ -17,6 +17,7 @@ import { badRequest } from '../http/errors';
 import { notTrashed, type ContentTypeContext } from './entries';
 import { chainFor } from './locales';
 import { publishedStatus } from './publishing';
+import { loadTaxonomyMap } from './taxonomies';
 
 export interface EntrySpreadsheetOptions {
   entryIds?: ObjectId[];   // these entries (all of the content type); default: every entry of it
@@ -59,11 +60,12 @@ export async function entrySpreadsheet(repos: ProjectRepos, project: ProjectDoc,
   const values = entries.map(e => localizedValues(ctx.resolved, e.fields, e.translations, chain));
 
   const refIds = [...new Set(values.flatMap(v => collectReferences(ctx.resolved, v).map(r => r.id)))];
-  const [linked, published] = await Promise.all([
+  const [linked, published, taxonomies] = await Promise.all([
     refIds.length
       ? repos.entries.find({ _id: { $in: refIds.map(id => new ObjectId(id)) }, ...notTrashed }, { projection: { title: 1 } }).toArray()
       : Promise.resolve([]),
     publishedStatus(repos, entries.map(e => e._id)),
+    loadTaxonomyMap(repos),
   ]);
   const refs = Object.fromEntries(linked.map(d => [d._id.toHexString(), d.title || 'Untitled']));
 
@@ -74,7 +76,7 @@ export async function entrySpreadsheet(repos: ProjectRepos, project: ProjectDoc,
     stageName: stageLabel(e.workflowStage, project.workflowStages),
     publishedIn: (published.get(e._id.toHexString()) ?? []).map(p => p.environment),
     updatedAt: e.updatedAt,
-  })), columns, refs);
+  })), columns, refs, taxonomies);
 
   return {
     data: Buffer.from(tableToSpreadsheet(table, opts.format, ctx.doc.title)),

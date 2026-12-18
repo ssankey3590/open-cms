@@ -379,6 +379,16 @@ TOOLS: list[dict] = [
      "description": "Create a project in a team (team admins); you become its owner, and it gets the default environments.",
      "inputSchema": {"type": "object", "properties": {"team": S("team id, slug or name"), "name": S("project name"),
                      "description": S("optional")}, "required": ["team", "name"]}},
+    {"name": "opencms_taxonomies",
+     "description": "Project taxonomies: named vocabularies of hierarchical terms (categories, tags, topics…) referenced by taxonomy fields. "
+                    "action list, get (uid: its terms and usedBy), create (definition = {name, uid?, description?, terms?: [{uid, name, parentUid?}]}), "
+                    "update (uid, changes = any of name, description, terms) and delete (uid; refused with 409 taxonomy_in_use while any schema uses it).",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "get", "create", "update", "delete"]),
+                     "uid": S("taxonomy uid (get, update, delete; or read one when action is omitted)"),
+                     "definition": OBJ("create: {name, uid?, description?, terms?}"),
+                     "changes": OBJ("update: any of name, description, terms")},
+                     "required": ["project"]}},
     {"name": "opencms_global_fields",
      "description": "A project's global fields (reusable groups of fields), one with its schema (uid), or change them: action create "
                     "(definition = {title, uid?, description?, schema}) or update (changes = any of title, description, schema; every "
@@ -788,6 +798,13 @@ def call_tool(name: str, a: dict):
         return g.languages(p)
     if name == "opencms_create_project":
         return g.create_project(a["team"], a["name"], a.get("description") or "")
+    if name == "opencms_taxonomies":
+        action, p = a.get("action") or ("get" if a.get("uid") else "list"), pid()
+        if action == "create": return g.create_taxonomy(p, a["definition"])
+        if action == "update": return g.update_taxonomy(p, a["uid"], a["changes"])
+        if action == "delete": return g.delete_taxonomy(p, a["uid"])
+        if action == "get": return g.taxonomy(p, a["uid"])
+        return g.taxonomies(p)
     if name == "opencms_global_fields":
         action, p = a.get("action") or "list", pid()
         if action == "create": return g.create_global_field(p, a["definition"])

@@ -29,6 +29,7 @@ import { IdItemContext, useAssignIds } from './idContext';
 import { ReferenceInput } from './ReferenceInput';
 import { RichTextView } from './RichTextView';
 import { TableInput } from './TableInput';
+import { TaxonomyInput } from './TaxonomyInput';
 
 // The rich text editor is a separate chunk, loaded when a form has a rich text field.
 const RichTextEditor = lazy(() => import('./RichTextEditor'));
@@ -81,7 +82,7 @@ const groupBox = { border: 1, borderColor: 'divider', borderRadius: 1, p: 2 } as
 function FieldControl(props: ControlProps) {
   const { field, path, errors } = props;
   const error = errors[path];
-  const isFieldset = field.type === 'group' || field.type === 'blocks' || field.type === 'rich_text' || field.type === 'asset' || field.type === 'table' || field.type === 'diagram' || (field.multiple && field.type !== 'reference') || field.type === 'boolean';
+  const isFieldset = field.type === 'group' || field.type === 'blocks' || field.type === 'rich_text' || field.type === 'asset' || field.type === 'table' || field.type === 'diagram' || (field.multiple && field.type !== 'reference' && field.type !== 'taxonomy') || field.type === 'boolean';
 
   return (
     <Stack spacing={0.75}>
@@ -100,6 +101,8 @@ function FieldControl(props: ControlProps) {
         <DiagramInput field={field} value={props.value} onChange={props.onChange} disabled={props.disabled} />
       ) : field.type === 'asset' ? (
         <AssetInput field={field} value={props.value} onChange={props.onChange} disabled={props.disabled} />
+      ) : field.type === 'taxonomy' ? (
+        <TaxonomyInput field={field} value={props.value} onChange={props.onChange} disabled={props.disabled} id={inputId(path)} invalid={!!error} />
       ) : field.type === 'reference' ? (
         <ReferenceInput field={field} value={props.value} onChange={props.onChange} disabled={props.disabled} id={inputId(path)} invalid={!!error} />
       ) : field.type === 'auto_id' ? (

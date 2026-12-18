@@ -1667,6 +1667,39 @@ Feature: Claude Desktop's connector
       { "status": 401 }
       """
 
+  Scenario: Managing project taxonomies with a tool
+    When Claude Desktop calls the tool "opencms_taxonomies" with:
+      """
+      { "project": "Harbor Site", "action": "create", "definition": { "name": "Topics", "terms": [{ "uid": "harbor", "name": "Harbor" }, { "uid": "ferries", "name": "Ferries", "parentUid": "harbor" }] } }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "uid": "topics", "name": "Topics", "version": 1 }
+      """
+    When Claude Desktop calls the tool "opencms_taxonomies" with:
+      """
+      { "project": "Harbor Site", "action": "update", "uid": "topics", "changes": { "name": "Harbor Topics" } }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "uid": "topics", "name": "Harbor Topics", "version": 2 }
+      """
+    When Claude Desktop calls the tool "opencms_taxonomies" with:
+      """
+      { "project": "Harbor Site", "uid": "topics" }
+      """
+    Then the tool's result contains:
+      """
+      { "uid": "topics", "name": "Harbor Topics", "version": 2 }
+      """
+    When Claude Desktop calls the tool "opencms_taxonomies" with:
+      """
+      { "project": "Harbor Site", "action": "delete", "uid": "topics" }
+      """
+    Then the tool call succeeds
+
   Scenario: A revoked token stops working at once
     Given "Olive Owner" has revoked Claude's token
     When Claude Desktop calls the tool "opencms_whoami"

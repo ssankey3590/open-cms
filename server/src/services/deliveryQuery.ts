@@ -5,20 +5,20 @@
 // and the Mongo filter is built here. There is no regex operator: $contains and
 // $startsWith match literal text, so a client can't run an expensive pattern.
 import type { Document, Sort } from 'mongodb';
-import type { FieldDef } from '@opencms/shared';
+import { termSubtreeUids, type FieldDef, type TaxonomyMap } from '@opencms/shared';
 
 export class QueryError extends Error {}
 
 export const QUERY_LIMITS = { maxConditions: 50, maxDepth: 4, maxInValues: 100, maxText: 200, maxJson: 4000 } as const;
 
 const COMPARISON = ['$eq', '$ne', '$lt', '$lte', '$gt', '$gte'] as const;
-const OPERATORS = [...COMPARISON, '$in', '$nin', '$exists', '$contains', '$startsWith'] as const;
+const OPERATORS = [...COMPARISON, '$in', '$nin', '$exists', '$contains', '$startsWith', '$under'] as const;
 type Operator = (typeof OPERATORS)[number];
 
 type Primitive = string | number | boolean | null;
 type ValueKind = 'string' | 'number' | 'boolean';
 
-interface Target { key: string; kind: ValueKind; label: string }
+interface Target { key: string; kind: ValueKind; label: string; taxonomy?: string }
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -26,7 +26,7 @@ function kindOf(f: FieldDef): ValueKind | null {
   switch (f.type) {
     case 'number': return 'number';
     case 'boolean': return 'boolean';
-    case 'text': case 'multiline': case 'select': case 'date': case 'reference': return 'string';   // a reference is its entry id
+    case 'text': case 'multiline': case 'select': case 'taxonomy': case 'date': case 'reference': return 'string';
     case 'auto_id': case 'parent_id': case 'child_ids': return 'string';   // Child IDs match when one of them does
     default: return null;   // groups and blocks aren't comparable
   }
@@ -55,7 +55,7 @@ export function resolvePath(path: string, schema: FieldDef[], forSort = false): 
   if (!kind && field!.type === 'table') throw new QueryError(`"${path}" is a table, which can't be queried`);
   if (!kind && field!.type === 'diagram') throw new QueryError(`"${path}" is a diagram, which can't be queried`);
   if (!kind) throw new QueryError(`"${path}" is a ${field!.type === 'blocks' ? 'blocks field' : 'group'}; query one of its fields`);
-  return { key: `fields.${path}`, kind, label: path };
+  return { key: `fields.${path}`, kind, label: path, ...(field!.type === 'taxonomy' && { taxonomy: field!.taxonomy }) };
 }
 
 function checkValue(v: unknown, t: Target, op: string): Primitive {
@@ -66,7 +66,7 @@ function checkValue(v: unknown, t: Target, op: string): Primitive {
   return v as Primitive;
 }
 
-function condition(t: Target, spec: unknown): Document {
+function condition(t: Target, spec: unknown, taxonomies: TaxonomyMap): Document {
   if (spec === null || typeof spec !== 'object' || Array.isArray(spec)) return { [t.key]: checkValue(spec, t, '$eq') };
 
   const out: Document = {};
@@ -77,6 +77,13 @@ function condition(t: Target, spec: unknown): Document {
         if (!Array.isArray(v) || v.length > QUERY_LIMITS.maxInValues) throw new QueryError(`${op} needs a list of at most ${QUERY_LIMITS.maxInValues} values`);
         out[op] = v.map(x => checkValue(x, t, op));
         break;
+      case '$under': {
+        if (!t.taxonomy) throw new QueryError('$under only works on taxonomy fields');
+        const termUid = checkValue(v, t, op) as string;
+        const terms = taxonomies[t.taxonomy]?.terms ?? [];
+        out.$in = termSubtreeUids(terms, termUid);
+        break;
+      }
       case '$exists':
         if (typeof v !== 'boolean') throw new QueryError('$exists needs true or false');
         // Empty text counts as not filled in, as in the editor.
@@ -98,7 +105,7 @@ function condition(t: Target, spec: unknown): Document {
   return { [t.key]: out };
 }
 
-export function buildFilter(where: unknown, schema: FieldDef[]): Document {
+export function buildFilter(where: unknown, schema: FieldDef[], taxonomies: TaxonomyMap = {}): Document {
   let count = 0;
   const walk = (node: unknown, depth: number): Document => {
     if (depth > QUERY_LIMITS.maxDepth) throw new QueryError(`$and / $or can be nested at most ${QUERY_LIMITS.maxDepth} deep`);
@@ -110,7 +117,7 @@ export function buildFilter(where: unknown, schema: FieldDef[]): Document {
         if (!Array.isArray(value) || value.length === 0) throw new QueryError(`${key} needs a non-empty list of queries`);
         parts.push({ [key]: value.map(v => walk(v, depth + 1)) });
       } else {
-        parts.push(condition(resolvePath(key, schema), value));
+        parts.push(condition(resolvePath(key, schema), value, taxonomies));
       }
     }
     return parts.length === 1 ? parts[0]! : { $and: parts };
@@ -119,13 +126,13 @@ export function buildFilter(where: unknown, schema: FieldDef[]): Document {
 }
 
 // `where` as sent in the query string.
-export function parseWhere(raw: string | undefined, schema: FieldDef[]): Document {
+export function parseWhere(raw: string | undefined, schema: FieldDef[], taxonomies: TaxonomyMap = {}): Document {
   if (!raw) return {};
   if (raw.length > QUERY_LIMITS.maxJson) throw new QueryError(`The query can be at most ${QUERY_LIMITS.maxJson} characters`);
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw new QueryError('`where` must be JSON'); }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new QueryError('A query is a JSON object');
-  return buildFilter(parsed, schema);
+  return buildFilter(parsed, schema, taxonomies);
 }
 
 // `order=-published_at,title`: up to three keys, "-" for descending.

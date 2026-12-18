@@ -98,6 +98,11 @@ function tightened(old: FieldDef, f: FieldDef): string[] {
     const removed = old.options.choices.filter(c => !kept.has(c.value)).map(c => c.value);
     if (removed.length) out.push(`Choices removed: ${removed.join(', ')}`);
   }
+  if (old.type === 'taxonomy' && f.type === 'taxonomy') {
+    if (old.taxonomy !== f.taxonomy) out.push(`Now uses taxonomy "${f.taxonomy}" instead of "${old.taxonomy}"`);
+    lower('Minimum items', old.options?.minItems, f.options?.minItems);
+    upper('Maximum items', old.options?.maxItems, f.options?.maxItems);
+  }
   if (old.type === 'table' && f.type === 'table') {
     upper('Maximum rows', old.options?.maxRows, f.options?.maxRows);
     const [oc, nc] = [old.options?.columns, f.options?.columns];

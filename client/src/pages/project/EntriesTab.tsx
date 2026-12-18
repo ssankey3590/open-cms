@@ -1,6 +1,6 @@
 import { useState, type SubmitEvent } from 'react';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
-import { BULK_LIMIT, ENTRY_LIST_MAX, ENTRY_PAGE_SIZES, type EntryPageSize, type Locale, type Permission, type WorkflowStage } from '@opencms/shared';
+import { BULK_LIMIT, ENTRY_LIST_MAX, ENTRY_PAGE_SIZES, flattenTaxonomyTerms, type EntryPageSize, type Locale, type Permission, type WorkflowStage } from '@opencms/shared';
 import AddIcon from '@mui/icons-material/Add';
 import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlined';
@@ -29,7 +29,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { Card, CheckboxField, Dialog, EmptyState, ErrorText, Loading } from '../../components/ui';
 import { useAuth } from '../../contexts/AuthContext';
-import type { Entry, EntryList, ProjectAccess, SchemaSummary, WorkflowPage } from '../../types/api';
+import type { Entry, EntryList, ProjectAccess, SchemaSummary, Taxonomy, WorkflowPage } from '../../types/api';
 import { api, errorMessage } from '../../utils/api';
 import { pageOffset, pageRange } from '../../utils/paging';
 import { useApi } from '../../utils/useApi';
@@ -96,8 +96,11 @@ export function EntriesTab(props: EntriesTabProps) {
 
 function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: EntriesTabProps & { onOpen: (view: 'trash' | 'scheduled' | 'releases') => void }) {
   const contentTypes = useApi<SchemaSummary[]>(`/projects/${projectId}/content-types`);
+  const taxonomies = useApi<Taxonomy[]>(`/projects/${projectId}/taxonomies`);
   const [contentType, setContentType] = useState('');
   const [stage, setStage] = useState<WorkflowStage | ''>('');
+  const [taxonomyUid, setTaxonomyUid] = useState('');
+  const [termUid, setTermUid] = useState('');
   const [mine, setMine] = useState(false);
   const [search, setSearch] = useState('');
   const [offset, setOffset] = useState(0);
@@ -136,6 +139,7 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
   const query = new URLSearchParams({
     ...(contentType && { contentType }),
     ...(stage && { stage }),
+    ...(taxonomyUid && termUid && { taxonomy: taxonomyUid, term: termUid }),
     ...(mine && { mine: 'true' }),
     ...(q && { q }),
     limit: String(limit),
@@ -195,6 +199,24 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
             <MenuItem value="">All</MenuItem>
             {(workflow.data?.workflow ?? []).map(s => <MenuItem key={s.stage} value={s.stage}>{s.name}</MenuItem>)}
           </TextField>
+          {(taxonomies.data?.length ?? 0) > 0 && (
+            <>
+              <TextField select label="Taxonomy" value={taxonomyUid} onChange={e => { setTaxonomyUid(e.target.value); setTermUid(''); setOffset(0); }} sx={{ minWidth: 150, bgcolor: 'background.paper', borderRadius: 1 }}
+                slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+                <MenuItem value="">All</MenuItem>
+                {taxonomies.data!.map(t => <MenuItem key={t.uid} value={t.uid}>{t.name}</MenuItem>)}
+              </TextField>
+              {taxonomyUid && (
+                <TextField select label="Term" value={termUid} onChange={e => filter(setTermUid)(e.target.value)} sx={{ minWidth: 160, bgcolor: 'background.paper', borderRadius: 1 }}
+                  slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+                  <MenuItem value="">Any</MenuItem>
+                  {flattenTaxonomyTerms(taxonomies.data!.find(t => t.uid === taxonomyUid)?.terms ?? []).map(x => (
+                    <MenuItem key={x.term.uid} value={x.term.uid} sx={{ pl: 2 + x.depth * 2 }}>{x.term.name}</MenuItem>
+                  ))}
+                </TextField>
+              )}
+            </>
+          )}
           <TextField
             type="search"
             label="Search"

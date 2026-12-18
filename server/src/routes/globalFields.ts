@@ -13,6 +13,7 @@ import { requireAnyPermission, requirePermission } from '../middleware/access';
 import { recordAudit, target } from '../services/audit';
 import { moveEntryValues } from '../services/fieldMoves';
 import { rebuildSearch } from '../services/search';
+import { loadTaxonomyUids } from '../services/taxonomies';
 import {
   mayRemoveFromTemplates, removeFieldsFromTemplates, templateFieldUsesIn, type ContentTypeRemoval, type TemplateFieldUse,
 } from '../services/templateFieldRemoval';
@@ -65,8 +66,8 @@ const createBody = z.object({
 router.post('/', canManage, async (req: Request, res: Response) => {
   const body = parseBody(createBody, req.body);
   const uid = body.uid ?? toUid(body.title);
-  const schema = checkGlobalFieldSchema(body.schema ?? DEFAULT_SCHEMA, await loadContentTypeUids(forProject(req.project!._id)));
   const repos = forProject(req.project!._id);
+  const schema = checkGlobalFieldSchema(body.schema ?? DEFAULT_SCHEMA, await loadContentTypeUids(repos), await loadTaxonomyUids(repos));
   if (await repos.globalFields.findOne({ uid })) throw conflict(`A global field with uid "${uid}" already exists`);
 
   const now = new Date();
@@ -115,7 +116,7 @@ router.put('/:uid', canManage, async (req: Request<{ uid: string }>, res: Respon
   if (!current) throw notFound('Global field not found');
   if (current.version !== body.version) throw stale('This global field was changed by someone else. Reload and try again.');
 
-  const schema = checkGlobalFieldSchema(body.schema, await loadContentTypeUids(forProject(req.project!._id)));
+  const schema = checkGlobalFieldSchema(body.schema, await loadContentTypeUids(repos), await loadTaxonomyUids(repos));
   const affected = await usedBy(repos, uid);
   // A global field holds no global fields, so its schema is already resolved.
   const moveProblems = checkMoves(body.moves, current.schema, schema);

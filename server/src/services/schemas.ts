@@ -84,9 +84,9 @@ export async function loadSchemaSources(repos: ProjectRepos, schema: unknown, co
 // whatever block types the request sent; one that uses a block group gets that version's
 // options, and a block type that uses a reusable block that version's fields (`sources`,
 // from loadSchemaSources).
-export function checkContentTypeSchema(schema: unknown, titleField: string, globalFields: GlobalFieldMap, contentTypes: string[], sections: BlockDef[], sources: SchemaSources): FieldDef[] {
+export function checkContentTypeSchema(schema: unknown, titleField: string, globalFields: GlobalFieldMap, contentTypes: string[], sections: BlockDef[], sources: SchemaSources, taxonomies?: string[]): FieldDef[] {
   const resolved = withReusableBlocks(withBlockGroups(withLibrarySections(schema, sections), sources.groups), sources.reusable);
-  const result = validateSchema(resolved, { globalFields, contentTypes });
+  const result = validateSchema(resolved, { globalFields, contentTypes, ...(taxonomies && { taxonomies }) });
   const issues = result.schema
     ? [...blockGroupIssues(result.schema, sources.groups, sources.contentType), ...reusableBlockIssues(result.schema, sources.reusable), ...validateTitleField(result.schema, titleField)]
     : result.issues;
@@ -101,8 +101,8 @@ export function checkFormLayout(layout: unknown, schema: FieldDef[]): FormLayout
   return result.layout;
 }
 
-export function checkGlobalFieldSchema(schema: unknown, contentTypes: string[]): FieldDef[] {
-  const result = validateSchema(schema, { isGlobalField: true, contentTypes });
+export function checkGlobalFieldSchema(schema: unknown, contentTypes: string[], taxonomies?: string[]): FieldDef[] {
+  const result = validateSchema(schema, { isGlobalField: true, contentTypes, ...(taxonomies && { taxonomies }) });
   if (!result.schema) throw badRequest('Invalid schema', { code: 'invalid_schema', issues: result.issues });
   return result.schema;
 }

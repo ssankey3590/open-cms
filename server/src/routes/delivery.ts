@@ -26,6 +26,7 @@ import { projectTypes } from '../services/types';
 import { runGraphQL } from '../services/graphql';
 import { assetsByIds, deliveryAsset, expandAssets } from '../services/assets';
 import { chainFor, projectLocales } from '../services/locales';
+import { loadTaxonomyMap } from '../services/taxonomies';
 
 export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
@@ -167,8 +168,9 @@ async function asQueryError<T>(fn: () => Promise<T> | T): Promise<T> {
 router.get('/content-types/:uid/entries', async (req: Request<{ uid: string }>, res: Response) => {
   const query = listQuery.parse(req.query);
   const ctx = await contextFor(req, req.params.uid);
+  const taxonomies = query.where ? await loadTaxonomyMap(repos(req)) : {};
   const { filter, sort, include } = await asQueryError(() => ({
-    filter: parseWhere(query.where, ctx.resolved),
+    filter: parseWhere(query.where, ctx.resolved, taxonomies),
     sort: parseOrder(query.order, ctx.resolved),
     include: parseInclude(query.include),
   }));
@@ -213,6 +215,21 @@ router.post('/graphql', async (req: Request, res: Response) => {
   if (!parsed.success) throw badRequest('Send JSON: { "query": "…", "variables": { … } }');
   const { status, body } = await runGraphQL(req.delivery!.projectId, req.delivery!.environment, parsed.data);
   res.status(status).json(body);
+});
+
+// GET /taxonomies — the project's taxonomies and hierarchical terms
+router.get('/taxonomies', async (req: Request, res: Response) => {
+  const list = await repos(req).taxonomies.find().sort({ name: 1 }).toArray();
+  res.json({
+    taxonomies: list.map(t => ({ uid: t.uid, name: t.name, description: t.description, terms: t.terms })),
+  });
+});
+
+// GET /taxonomies/:uid — one taxonomy with its terms
+router.get('/taxonomies/:uid', async (req: Request<{ uid: string }>, res: Response) => {
+  const t = await repos(req).taxonomies.findOne({ uid: uidParam(req.params.uid) });
+  if (!t) throw notFound('Taxonomy not found');
+  res.json({ taxonomy: { uid: t.uid, name: t.name, description: t.description, terms: t.terms } });
 });
 
 // GET /locales — the project's locales, for ?locale=

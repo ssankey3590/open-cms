@@ -19,6 +19,7 @@ import {
   snapshotContentType,
 } from '../services/schemas';
 import { teamSectionBlocks } from '../services/sections';
+import { loadTaxonomyUids } from '../services/taxonomies';
 import { contentTypeReach, planContentTypeSave, saveContentType, staleContentType } from '../services/contentTypeSaves';
 import { notTrashed } from '../services/entries';
 import { mayRemoveFromTemplates, removalOf, removeFieldsFromTemplates, templateFieldUses } from '../services/templateFieldRemoval';
@@ -70,7 +71,7 @@ router.post('/', canManage, async (req: Request, res: Response) => {
   const titleField = body.titleField ?? 'title';
   // It may link to itself (e.g. related articles).
   const schema = checkContentTypeSchema(body.schema ?? DEFAULT_SCHEMA, titleField, globalFields, [...await loadContentTypeUids(repos), uid], await teamSectionBlocks(req.project!.teamId),
-    await loadSchemaSources(repos, body.schema, uid));
+    await loadSchemaSources(repos, body.schema, uid), await loadTaxonomyUids(repos));
   const formLayout = checkFormLayout(body.formLayout ?? { steps: [] }, schema);
   if (await repos.contentTypes.findOne({ uid })) throw conflict(`A content type with uid "${uid}" already exists`);
 
@@ -128,7 +129,7 @@ router.put('/:uid', canManage, async (req: Request<{ uid: string }>, res: Respon
 
   const globalFields = await loadGlobalFieldMap(repos);
   const sources = await loadSchemaSources(repos, body.schema, uid);
-  const schema = checkContentTypeSchema(body.schema, body.titleField, globalFields, await loadContentTypeUids(repos), await teamSectionBlocks(req.project!.teamId), sources);
+  const schema = checkContentTypeSchema(body.schema, body.titleField, globalFields, await loadContentTypeUids(repos), await teamSectionBlocks(req.project!.teamId), sources, await loadTaxonomyUids(repos));
   const formLayout = checkFormLayout(body.formLayout ?? current.formLayout ?? { steps: [] }, schema);
   const plan = await planContentTypeSave(repos, current, { title: body.title, description: body.description, titleField: body.titleField, schema, formLayout }, body.moves, globalFields);
   const canEditTemplates = mayRemoveFromTemplates(req.access!.permissions, body.removeFromTemplates);

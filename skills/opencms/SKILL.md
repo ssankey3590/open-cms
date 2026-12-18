@@ -39,6 +39,9 @@ python3 scripts/opencms.py content-type "Demo Project" meeting_notes        # sc
 python3 scripts/opencms.py create-content-type "Demo Project" @press_release.json
 python3 scripts/opencms.py create-project "Demo Team" "Intranet"           # team admins; you own it
 python3 scripts/opencms.py update-global-field "Demo Project" address @address.json   # content types using it get it too
+python3 scripts/opencms.py taxonomies "Demo Project"                       # project taxonomies and hierarchical terms
+python3 scripts/opencms.py create-taxonomy "Demo Project" '{"name": "Categories", "terms": [{"uid": "engineering", "name": "Engineering"}]}'
+python3 scripts/opencms.py update-taxonomy "Demo Project" categories '{"terms": [...]}'   # also delete-taxonomy
 python3 scripts/opencms.py add-reusable-block "Demo Project" article body media_panel   # a reusable block as a block type of a blocks field
 python3 scripts/opencms.py reusable-block-updates "Demo Project" media_panel   # what its latest version would change; then apply-reusable-block
 python3 scripts/opencms.py create-block-group "Demo Project" '{"title": "Content blocks", "contentType": "report", "blocks": [...]}'   # a set of block options

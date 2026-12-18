@@ -51,7 +51,7 @@ export function ProjectPage() {
   // Leaving the project or a role change can change what the caller may see.
   const refreshAccess = () => { access.reload(); project.reload(); };
 
-  const canReadSchemas = can('entries.read') || can('content_types.manage') || can('global_fields.manage');
+  const canReadSchemas = can('entries.read') || can('content_types.manage') || can('global_fields.manage') || can('taxonomies.manage');
   const tabs: { id: TabId; label: string; icon: ReactElement }[] = [
     { id: 'overview', label: 'Overview', icon: <DashboardOutlinedIcon fontSize="small" /> },
     ...(can('entries.read') ? [{ id: 'entries' as const, label: 'Entries', icon: <ArticleOutlinedIcon fontSize="small" /> }] : []),

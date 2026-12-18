@@ -13,7 +13,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { Card, ErrorText, Loading, Muted } from '../../components/ui';
 import { visuallyHidden } from '../../theme';
-import type { BlueprintSummary, InvalidDocxDetails, ProjectAccess, SchemaSummary, TemplateSummary } from '../../types/api';
+import type { BlueprintSummary, InvalidDocxDetails, ProjectAccess, SchemaSummary, Taxonomy, TemplateSummary } from '../../types/api';
 import { ApiError, api, errorCode, errorMessage, uploadFile } from '../../utils/api';
 import { useApi } from '../../utils/useApi';
 
@@ -54,6 +54,7 @@ export function ContentModelTab({ projectId, access }: { projectId: string; acce
         empty="No block groups yet. A block group is a set of block options (text, image, table…) saved once, which many modular blocks fields offer: the steps of one content type, or content types across the project. Save one from a blocks field in the content type builder, or create one here."
         canCreate={can('reusable_blocks.manage')}
       />
+      <TaxonomyList projectId={projectId} canCreate={can('taxonomies.manage')} />
       <TemplateList projectId={projectId} canCreate={can('templates.manage')} />
       {(can('content_types.manage') || can('global_fields.manage')) && <Blueprints projectId={projectId} can={can} />}
     </Stack>
@@ -198,6 +199,55 @@ function Blueprints({ projectId, can }: { projectId: string; can: (p: string) =>
           );
         })}
       </List>
+    </Card>
+  );
+}
+
+function TaxonomyList({ projectId, canCreate }: { projectId: string; canCreate: boolean }) {
+  const navigate = useNavigate();
+  const list = useApi<Taxonomy[]>(`/projects/${projectId}/taxonomies`);
+  const [name, setName] = useState('');
+  const [error, setError] = useState('');
+
+  async function handleCreate(e: SubmitEvent) {
+    e.preventDefault();
+    setError('');
+    try {
+      const created = await api<{ uid: string }>(`/projects/${projectId}/taxonomies`, 'POST', { name });
+      navigate(`/projects/${projectId}/taxonomies/${created.uid}`);
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
+
+  return (
+    <Card title="Taxonomies">
+      {list.loading && <Loading />}
+      <ErrorText>{list.error}</ErrorText>
+      {list.data?.length === 0 && (
+        <Muted>No taxonomies yet. A taxonomy is a shared hierarchy of terms (categories, tags, topics…) that content types can reference through taxonomy fields.</Muted>
+      )}
+      <List disablePadding>
+        {list.data?.map(t => (
+          <ListItem key={t.uid} divider disableGutters sx={row}>
+            <Box>
+              <Link component={RouterLink} to={`/projects/${projectId}/taxonomies/${t.uid}`} underline="hover" sx={{ fontWeight: 600 }}>{t.name}</Link>
+              <Typography component="code" variant="caption" color="text.secondary" sx={{ ml: 1, px: 0.75, py: 0.15, borderRadius: 1, bgcolor: 'action.hover', fontFamily: 'monospace' }}>{t.uid}</Typography>
+              {t.description && <Typography variant="body2" color="text.secondary">{t.description}</Typography>}
+            </Box>
+            <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>
+              {t.termCount} term{t.termCount === 1 ? '' : 's'} · v{t.version}
+            </Typography>
+          </ListItem>
+        ))}
+      </List>
+      {canCreate && (
+        <Stack component="form" onSubmit={e => void handleCreate(e)} direction="row" spacing={2} sx={formBelow}>
+          <TextField label="New taxonomy" value={name} onChange={e => setName(e.target.value)} placeholder="Name" required />
+          <Button type="submit" variant="contained" disabled={!name.trim()}>Create</Button>
+          <ErrorText>{error}</ErrorText>
+        </Stack>
+      )}
     </Card>
   );
 }

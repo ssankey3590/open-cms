@@ -284,6 +284,14 @@ const MIGRATIONS: Migration[] = [
       await c.blockGroupVersions.createIndex({ projectId: 1, groupUid: 1, version: 1 }, { unique: true });
     },
   },
+  {
+    id: '026-taxonomies',
+    async up(db) {
+      const c = collections(db);
+      // A project's taxonomies by uid (routes/taxonomies.ts).
+      await c.taxonomies.createIndex({ projectId: 1, uid: 1 }, { unique: true });
+    },
+  },
 ];
 
 // Not safe to run from two processes at once; the stack runs a single app container.
