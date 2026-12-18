@@ -39,7 +39,7 @@ export function resetRateLimits() {
   windows.clear();
 }
 
-function rateLimit(tokenId: string, res: Response) {
+export function rateLimit(tokenId: string, res: Response) {
   const now = Date.now();
   let w = windows.get(tokenId);
   if (!w || now - w.start >= WINDOW_MS) {
@@ -66,7 +66,7 @@ async function authenticate(req: Request, res: Response, next: NextFunction) {
   if (!token?.startsWith(DELIVERY_TOKEN_PREFIX)) throw unauthorized('Send a delivery token: Authorization: Bearer gdt_…');
 
   const doc = await collections().deliveryTokens.findOne({ hash: hashToken(token) });
-  if (!doc) throw unauthorized('Unknown or revoked delivery token');
+  if (!doc || doc.preview) throw unauthorized('Unknown or revoked delivery token');
   if (doc.expiresAt && doc.expiresAt < new Date()) throw unauthorized('This delivery token has expired');
 
   rateLimit(doc._id.toHexString(), res);

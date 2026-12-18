@@ -34,8 +34,8 @@ export const MAX_PERSONAL_TOKENS = 20;
 export const COLOR_SCHEMES = ['system', 'light', 'dark'] as const;
 export type ColorScheme = (typeof COLOR_SCHEMES)[number];
 
-// How the entry editor opens entries: the form, or the document (edited by clicking on it).
-export const ENTRY_VIEWS = ['form', 'document'] as const;
+// How the entry editor opens entries: the form, the document, or the live frontend site.
+export const ENTRY_VIEWS = ['form', 'document', 'frontend'] as const;
 export type EntryView = (typeof ENTRY_VIEWS)[number];
 
 // How many entries the entries list shows on a page. 'all' shows up to ENTRY_LIST_MAX.

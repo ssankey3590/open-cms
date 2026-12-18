@@ -21,6 +21,7 @@ export interface ContentTypeChanges {
   title: string;
   description: string;
   titleField: string;
+  urlPattern?: string | null;   // undefined: keep current; null: clear
   schema: FieldDef[];
   formLayout: FormLayout;
 }
@@ -95,9 +96,14 @@ export async function saveContentType(
   const { current, next, moves, before, after, changes, globalFields } = plan;
   const { uid } = current;
   const version = current.version + 1;
+  const { urlPattern, ...restNext } = next;
+  const $set: Record<string, unknown> = { ...restNext, updatedBy: actorId, updatedAt: new Date() };
+  const $unset: Record<string, ''> = {};
+  if (urlPattern === null) $unset.urlPattern = '';
+  else if (urlPattern !== undefined) $set.urlPattern = urlPattern;
   const result = await repos.contentTypes.updateOne(
     { uid, version: current.version },
-    { $set: { ...next, updatedBy: actorId, updatedAt: new Date() }, $inc: { version: 1 } },
+    { $set, ...(Object.keys($unset).length && { $unset }), $inc: { version: 1 } },
     { session },
   );
   if (result.matchedCount === 0) throw staleContentType();

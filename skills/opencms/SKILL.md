@@ -135,8 +135,8 @@ python3 scripts/opencms.py roles "Demo Project"                           # what
 python3 scripts/opencms.py set-role "Demo Project" editor --revoke entries.delete.any --grant templates.manage   # or --reset
 python3 scripts/opencms.py limit-role "Demo Project" author press_release blog_post   # or --all, or --none (read only)
 python3 scripts/opencms.py create-role "Demo Project" "Legal reviewer" --from editor   # rename-role, delete-role
-python3 scripts/opencms.py environments "Demo Project"                     # add-environment, rename-environment, delete-environment (--confirm)
-python3 scripts/opencms.py create-delivery-token "Demo Project" "Website" --env production   # shown once: only when asked
+python3 scripts/opencms.py environments "Demo Project"                     # add-environment [--base-url], rename-environment, set-environment-url [--clear], delete-environment (--confirm)
+python3 scripts/opencms.py create-delivery-token "Demo Project" "Website" --env production [--preview]   # shown once; --preview mints gpt_ for /v1/preview drafts
 python3 scripts/opencms.py create-webhook "Demo Project" "Search" https://example.com/hook --events entry.published   # secret shown once
 python3 scripts/opencms.py test-webhook "Demo Project" Search               # then webhook-deliveries; update-webhook, delete-webhook
 python3 scripts/opencms.py types "Demo Project" --out ./                    # the Delivery API's TypeScript types

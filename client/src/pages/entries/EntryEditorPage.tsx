@@ -10,6 +10,7 @@ import {
   initialValues,
   libraryField,
   pageTitle,
+  resolveEntryUrl,
   sectionBlock,
   stageLabel,
   type BlocksField,
@@ -39,6 +40,7 @@ import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import CloseIcon from '@mui/icons-material/Close';
 import MenuIcon from '@mui/icons-material/Menu';
 import MenuOpenIcon from '@mui/icons-material/MenuOpen';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import type { Theme } from '@mui/material/styles';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
@@ -50,7 +52,7 @@ import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import { Card, Dialog, ErrorText, Loading, Muted, Tabs } from '../../components/ui';
 import { useAuth } from '../../contexts/AuthContext';
-import type { DocumentExport, Entry, EntryActions, EntryVersion, EntryVersionDetail, InvalidEntryDetails, Project, ProjectAccess, ScheduledAction, ScheduledList, TeamSection, WorkflowPage } from '../../types/api';
+import type { DocumentExport, Entry, EntryActions, EntryVersion, EntryVersionDetail, Environment, InvalidEntryDetails, Project, ProjectAccess, ScheduledAction, ScheduledList, TeamSection, WorkflowPage } from '../../types/api';
 import { ApiError, api, errorCode, errorMessage } from '../../utils/api';
 import { Autosaver, type SaveStatus } from '../../utils/autosaver';
 import { EntrySavers, hasConflict, hasUnsavedChanges, shownStatus } from '../../utils/entrySavers';
@@ -66,6 +68,7 @@ import { ReferenceContext, useReferenceSource } from '../../components/form/refe
 import { RecountIdsDialog } from './RecountIdsDialog';
 import { DocumentEditor } from './DocumentEditor';
 import { DocumentPanel } from './DocumentPanel';
+import { FrontendEditor } from './FrontendEditor';
 import { pickTemplate, useTemplateChoice } from './documentPreview';
 import { ExportList, ExportMenu, ExportNotice } from './EntryExports';
 import { useEntryExports } from './useEntryExports';
@@ -132,6 +135,8 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
   const { user, savePreferences } = useAuth();
   const base = `/projects/${projectId}/entries/${saved.id}`;
   const schema = saved.contentType.schema;
+  const environments = useApi<Environment[]>(`/projects/${projectId}/environments`);
+  const previewEnvs = useMemo(() => (environments.data ?? []).filter(e => !!e.baseUrl), [environments.data]);
   const scheduled = useApi<ScheduledList>(`/projects/${projectId}/scheduled?entry=${saved.id}`);
   const upcoming = scheduled.data?.upcoming ?? [];
   // A flexible document's pages (a blocks field using the team's sections) are navigated
@@ -197,8 +202,9 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
   const unsaved = hasUnsavedChanges(saveStatuses);
   // The form, or the document to click on (each person's last choice, kept in their
   // settings). Translations are edited in the form.
+  const canUseFrontend = !!saved.contentType.urlPattern && previewEnvs.length > 0;
   const [preferredView, setPreferredView] = useState<EntryView>(user?.preferences.entryView ?? 'form');
-  const view: EntryView = translating ? 'form' : preferredView;
+  const view: EntryView = translating ? 'form' : preferredView === 'frontend' && !canUseFrontend ? 'form' : preferredView;
   // A step to scroll the document view to (a new `seq` for each request): the paths it covers.
   // Cleared on leaving the view, so it isn't made again when the view comes back.
   const [jump, setJump] = useState<{ paths: string[]; seq: number } | null>(null);
@@ -496,6 +502,10 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
   }
 
   const title = (values[saved.contentType.titleField] as string | undefined)?.trim() || 'Untitled';
+  const siteUrl = useMemo(
+    () => (canUseFrontend ? resolveEntryUrl(previewEnvs[0]?.baseUrl, saved.contentType.urlPattern, { id: saved.id, uid: saved.contentType.uid, locale, fields: values }) : null),
+    [canUseFrontend, previewEnvs, saved.contentType.urlPattern, saved.id, saved.contentType.uid, locale, values],
+  );
   const current = steps[Math.min(shown, steps.length - 1)]!;
   const showNav = (steps.length > 1 || !!library) && !translating;
   const viewTitle = (i: number) => (i < steps.length ? steps[i]!.title : pageTitle(library!, pages[i - steps.length]));
@@ -584,7 +594,15 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
               <ToggleButtonGroup size="small" exclusive value={view} aria-label="View" onChange={(_, v: EntryView | null) => v && chooseView(v)}>
                 <ToggleButton value="form">Form</ToggleButton>
                 <ToggleButton value="document" disabled={translating} title={translating ? 'Translations are edited in the form' : undefined}>Document</ToggleButton>
+                {canUseFrontend && (
+                  <ToggleButton value="frontend" disabled={translating} title={translating ? 'Translations are edited in the form' : undefined}>Frontend</ToggleButton>
+                )}
               </ToggleButtonGroup>
+              {siteUrl && view !== 'frontend' && (
+                <Button variant="outlined" component="a" href={siteUrl} target="_blank" rel="noopener noreferrer" endIcon={<OpenInNewIcon />}>
+                  Open on site
+                </Button>
+              )}
               {saved.locales.length > 1 && (
                 <TextField
                   select
@@ -659,8 +677,8 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
               </Box>
             )}
 
-            {/* The form keeps a readable width; the document takes all there is. */}
-            <Stack spacing={3} sx={{ flex: 1, minWidth: 0, maxWidth: view === 'document' ? undefined : 1200 }}>
+            {/* The form keeps a readable width; the document and frontend views take all there is. */}
+            <Stack spacing={3} sx={{ flex: 1, minWidth: 0, maxWidth: view === 'form' ? 1200 : undefined }}>
               {translating ? (
                 <TranslationEditor
                   key={locale}
@@ -691,6 +709,23 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
                   formKey={formKey}
                   jump={jump}
                   onScrolledTo={scrolledTo}
+                />
+              ) : view === 'frontend' && saved.contentType.urlPattern ? (
+                <FrontendEditor
+                  entryId={saved.id}
+                  contentTypeUid={saved.contentType.uid}
+                  version={meta.version}
+                  locale={locale}
+                  urlPattern={saved.contentType.urlPattern}
+                  environments={previewEnvs}
+                  schema={schema}
+                  values={values}
+                  onChange={change}
+                  errors={errors}
+                  showRequired={showRequired}
+                  disabled={!canEdit}
+                  title={title}
+                  formKey={formKey}
                 />
               ) : (
               <Box aria-busy={switching || undefined} sx={{ opacity: switching ? 0.6 : 1, transition: 'opacity 150ms' }}>

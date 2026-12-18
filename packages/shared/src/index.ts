@@ -28,6 +28,7 @@ export * from './document';
 export * from './contextDiagram';
 export * from './renderHtml';
 export * from './delivery';
+export * from './preview';
 export * from './richText';
 export * from './tables';
 export * from './diagrams';

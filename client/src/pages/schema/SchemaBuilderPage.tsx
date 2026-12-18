@@ -12,6 +12,7 @@ import {
   resolveSchema,
   reusableBlockType,
   toUid,
+  urlPatternProblem,
   validateBlockGroup,
   validateFormLayout,
   validateReusableBlock,
@@ -289,6 +290,7 @@ interface Draft {
   title: string;
   description: string;
   titleField?: string;
+  urlPattern?: string;       // content types only: preview/site URL pattern
   schema: FieldDef[];
   formLayout?: FormLayout;   // content types only
   contentType?: string | null;   // block groups only: the content type that owns it (null: every one)
@@ -355,7 +357,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
   const isGroup = kind === 'block-group';
   const initial: Draft = {
     title: saved.title, description: saved.description, titleField: saved.titleField, schema: saved.schema,
-    ...(isContentType && { formLayout: saved.formLayout ?? { steps: [] } }),
+    ...(isContentType && { urlPattern: ('urlPattern' in saved ? saved.urlPattern : null) ?? '', formLayout: saved.formLayout ?? { steps: [] } }),
     ...(isGroup && { contentType: ('contentType' in saved ? saved.contentType : null) ?? null }),
     // Moves take their values along: in a content type's entries; for a global field or a
     // team section, in the entries of the content types using it.
@@ -396,6 +398,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
     () => (draft.formLayout ? validateFormLayout(draft.formLayout, draft.schema).issues : []),
     [draft.formLayout, draft.schema],
   );
+  const urlPatternError = isContentType ? urlPatternProblem(draft.urlPattern ?? '') : null;
 
   const issuesByField = useMemo(() => {
     const map = new Map<string, SchemaIssue[]>();
@@ -443,7 +446,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
         }))
         : await api<Doc>(docPath, 'PUT', {
           ...common,
-          ...(isContentType && { titleField: draft.titleField }),
+          ...(isContentType && { titleField: draft.titleField, urlPattern: draft.urlPattern?.trim() || null }),
           schema: draft.schema,
           ...(draft.formLayout && { formLayout: draft.formLayout }),
           ...(draft.moves?.length && { moves: draft.moves }),
@@ -587,7 +590,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
             <>
               <Button variant="outlined" color="error" onClick={remove}>Delete</Button>
               <Button variant="outlined" disabled={!dirty || saving} onClick={() => { setDraft(initial); setServerIssues([]); }}>Discard</Button>
-              <Button variant="contained" disabled={!dirty || saving || issues.length > 0 || layoutIssues.length > 0} onClick={() => save()}>{saving ? 'Saving…' : 'Save'}</Button>
+              <Button variant="contained" disabled={!dirty || saving || issues.length > 0 || layoutIssues.length > 0 || !!urlPatternError} onClick={() => save()}>{saving ? 'Saving…' : 'Save'}</Button>
             </>
           )}
         </Stack>
@@ -635,6 +638,18 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
             </TextField>
           )}
           <TextField label="Description" value={draft.description} disabled={!canEdit} onChange={e => setDraft(d => ({ ...d, description: e.target.value }))} sx={{ gridColumn: { sm: '1 / -1' } }} />
+          {isContentType && (
+            <TextField
+              label="Preview URL pattern (optional)"
+              value={draft.urlPattern ?? ''}
+              disabled={!canEdit}
+              placeholder="/articles/{{slug}}"
+              error={!!urlPatternError}
+              helperText={urlPatternError ?? 'Path on an environment’s Site URL for “Open on site” and Frontend preview. Supports {{field}}, {{$id}}, {{$uid}}, {{$locale}}.'}
+              onChange={e => setDraft(d => ({ ...d, urlPattern: e.target.value }))}
+              sx={{ gridColumn: { sm: '1 / -1' } }}
+            />
+          )}
         </Box>
       </Card>
 

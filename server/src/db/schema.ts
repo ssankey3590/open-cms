@@ -84,6 +84,7 @@ export interface ContentTypeDoc {
   title: string;
   description: string;
   titleField: string;      // top-level required text field used as the entry's display name
+  urlPattern?: string;     // optional preview/site URL pattern, e.g. /articles/{{slug}}
   schema: FieldDef[];      // may reference global fields by uid
   formLayout?: FormLayout; // entry form steps; missing (Phase 1 documents) = single page
   version: number;         // bumped on every save, including global field changes it inherits
@@ -320,6 +321,7 @@ export interface EnvironmentDoc {
   projectId: ObjectId;
   uid: string;                  // in delivery URLs; immutable
   name: string;
+  baseUrl?: string;             // optional site URL for "Open on site" and Frontend preview
   createdAt: Date;
 }
 
@@ -440,6 +442,7 @@ export interface DeliveryTokenDoc {
   projectId: ObjectId;
   environment: string;
   name: string;
+  preview?: boolean;            // true: gpt_ token for /v1/preview drafts; false/absent: gdt_ for /v1/delivery
   hash: string;                 // sha256, hex
   display: string;              // the first characters, to tell tokens apart
   createdBy: ObjectId;

@@ -1793,6 +1793,20 @@ Feature: Claude's command line
     When "Olive Owner" sends GET "/api/projects/{project}"
     Then the request is refused with status 404
 
+  Scenario: Configuring an environment Site URL and minting a preview token
+    When Claude runs `opencms.py set-environment-url "Harbor Site" staging https://staging.example.com/`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "uid": "staging", "baseUrl": "https://staging.example.com" }
+      """
+    When Claude runs `opencms.py create-delivery-token "Harbor Site" "Staging Preview" --env staging --preview`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "name": "Staging Preview", "environment": "staging", "preview": true }
+      """
+
   Scenario: A revoked token stops working at once
     Given "Olive Owner" has revoked Claude's token
     When Claude runs `opencms.py whoami`

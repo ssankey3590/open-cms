@@ -154,6 +154,7 @@ export function contentTypeDto(ct: ContentTypeDoc) {
     title: ct.title,
     description: ct.description,
     titleField: ct.titleField,
+    urlPattern: ct.urlPattern ?? null,
     schema: ct.schema,
     formLayout: ct.formLayout ?? { steps: [] },
     version: ct.version,

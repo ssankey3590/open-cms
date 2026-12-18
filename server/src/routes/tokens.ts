@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
-import { DELIVERY_TOKEN_PREFIX, TOKEN_DISPLAY_LENGTH } from '@opencms/shared';
+import { DELIVERY_TOKEN_PREFIX, PREVIEW_TOKEN_PREFIX, TOKEN_DISPLAY_LENGTH } from '@opencms/shared';
 import { withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import type { DeliveryTokenDoc } from '../db/schema';
@@ -23,6 +23,7 @@ function tokenDto(t: DeliveryTokenDoc, names: Map<string, string>) {
     id: t._id.toHexString(),
     name: t.name,
     environment: t.environment,
+    preview: !!t.preview,
     display: `${t.display}…`,
     createdBy: { id: t.createdBy.toHexString(), name: names.get(t.createdBy.toHexString()) ?? null },
     createdAt: t.createdAt,
@@ -41,6 +42,7 @@ router.get('/', async (req: Request, res: Response) => {
 const createBody = z.object({
   name: z.string().trim().min(1).max(80),
   environment: z.string(),
+  preview: z.boolean().default(false),
   expiresAt: z.coerce.date().optional(),
 });
 
@@ -51,15 +53,17 @@ router.post('/', async (req: Request, res: Response) => {
   if (!(await repos.environments.findOne({ uid: body.environment }))) throw badRequest(`No such environment: ${body.environment}`);
   if (body.expiresAt && body.expiresAt <= new Date()) throw badRequest('The expiry date must be in the future');
 
-  const token = `${DELIVERY_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`;
+  const prefix = body.preview ? PREVIEW_TOKEN_PREFIX : DELIVERY_TOKEN_PREFIX;
+  const token = `${prefix}${randomBytes(32).toString('base64url')}`;
   const doc: DeliveryTokenDoc = {
     _id: new ObjectId(), projectId: req.project!._id, environment: body.environment, name: body.name,
+    ...(body.preview && { preview: true }),
     hash: hashToken(token), display: token.slice(0, TOKEN_DISPLAY_LENGTH),
     createdBy: req.user!.id, createdAt: new Date(), ...(body.expiresAt && { expiresAt: body.expiresAt }),
   };
   await withTransaction(async session => {
     await repos.tokens.insertOne(doc, { session });
-    await recordAudit({ projectId: req.project!._id, actorId: req.user!.id, action: 'token.created', target: target('token', doc._id), details: { name: doc.name, environment: doc.environment } }, session);
+    await recordAudit({ projectId: req.project!._id, actorId: req.user!.id, action: 'token.created', target: target('token', doc._id), details: { name: doc.name, environment: doc.environment, ...(doc.preview && { preview: true }) } }, session);
   });
   res.status(201).json({ ...tokenDto(doc, await userNames([doc.createdBy])), token });
 });
