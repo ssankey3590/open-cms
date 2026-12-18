@@ -17,7 +17,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import CloseIcon from '@mui/icons-material/Close';
-import { Card, CheckboxField, ErrorText, Loading, Muted } from '../../components/ui';
+import { Card, CheckboxField, Dialog, ErrorText, Loading, Muted } from '../../components/ui';
 import type { DeliveryToken, Environment, ProjectAccess, Webhook, WebhookDelivery } from '../../types/api';
 import { api, errorMessage } from '../../utils/api';
 import { reloadAfterEnvironmentDeleted, webhookCaption } from '../../utils/delivery';
@@ -72,6 +72,9 @@ const when = (iso?: string) => (iso ? new Date(iso).toLocaleString() : '—');
 function EnvironmentsCard({ projectId, environments, canManage, onDeleted }: { projectId: string; environments: ReturnType<typeof useApi<Environment[]>>; canManage: boolean; onDeleted: () => void }) {
   const [name, setName] = useState('');
   const [uid, setUid] = useState('');
+  const [baseUrl, setBaseUrl] = useState('');
+  const [editing, setEditing] = useState<{ uid: string; name: string; baseUrl: string } | null>(null);
+  const [editError, setEditError] = useState('');
   const [error, setError] = useState('');
   const suggestedUid = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
 
@@ -79,12 +82,29 @@ function EnvironmentsCard({ projectId, environments, canManage, onDeleted }: { p
     e.preventDefault();
     setError('');
     try {
-      await api(`/projects/${projectId}/environments`, 'POST', { name, uid: uid || suggestedUid });
+      await api(`/projects/${projectId}/environments`, 'POST', { name, uid: uid || suggestedUid, ...(baseUrl.trim() && { baseUrl: baseUrl.trim() }) });
       setName('');
       setUid('');
+      setBaseUrl('');
       environments.reload();
     } catch (err) {
       setError(errorMessage(err));
+    }
+  }
+
+  async function saveEdit(e: SubmitEvent) {
+    e.preventDefault();
+    if (!editing) return;
+    setEditError('');
+    try {
+      await api(`/projects/${projectId}/environments/${editing.uid}`, 'PATCH', {
+        name: editing.name,
+        baseUrl: editing.baseUrl.trim() || null,
+      });
+      setEditing(null);
+      environments.reload();
+    } catch (err) {
+      setEditError(errorMessage(err));
     }
   }
 
@@ -101,22 +121,34 @@ function EnvironmentsCard({ projectId, environments, canManage, onDeleted }: { p
 
   return (
     <Card title="Environments">
-      <Muted>Entries are published to environments. Each delivery token reads one environment.</Muted>
+      <Muted>Entries are published to environments. Add a Site URL to enable “Open on site” links and live Frontend preview in the entry editor.</Muted>
       {environments.loading && <Loading />}
       <ErrorText>{environments.error}</ErrorText>
       <List disablePadding sx={{ mt: 1 }}>
         {environments.data?.map(env => (
           <ListItem key={env.uid} divider disableGutters sx={{ justifyContent: 'space-between', gap: 2 }}>
-            <span>
-              <Typography component="span" sx={{ fontWeight: 500 }}>{env.name}</Typography>
-              <Typography component="code" variant="caption" color="text.secondary" sx={{ ml: 1, fontFamily: 'monospace' }}>{env.uid}</Typography>
-            </span>
-            <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+            <Box sx={{ minWidth: 0 }}>
+              <Box>
+                <Typography component="span" sx={{ fontWeight: 500 }}>{env.name}</Typography>
+                <Typography component="code" variant="caption" color="text.secondary" sx={{ ml: 1, fontFamily: 'monospace' }}>{env.uid}</Typography>
+              </Box>
+              {env.baseUrl && (
+                <Typography variant="caption" color="text.secondary" component="p" sx={{ wordBreak: 'break-all' }}>
+                  {env.baseUrl}
+                </Typography>
+              )}
+            </Box>
+            <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', flexShrink: 0 }}>
               <Typography variant="body2" color="text.secondary">{env.publishedCount} published</Typography>
               {canManage && (
-                <IconButton size="small" color="error" aria-label={`Delete environment ${env.name}`} title={`Delete environment ${env.name}`} onClick={() => void remove(env)}>
-                  <CloseIcon fontSize="small" />
-                </IconButton>
+                <>
+                  <Button size="small" variant="outlined" onClick={() => { setEditError(''); setEditing({ uid: env.uid, name: env.name, baseUrl: env.baseUrl ?? '' }); }}>
+                    Edit
+                  </Button>
+                  <IconButton size="small" color="error" aria-label={`Delete environment ${env.name}`} title={`Delete environment ${env.name}`} onClick={() => void remove(env)}>
+                    <CloseIcon fontSize="small" />
+                  </IconButton>
+                </>
               )}
             </Stack>
           </ListItem>
@@ -127,10 +159,30 @@ function EnvironmentsCard({ projectId, environments, canManage, onDeleted }: { p
           <TextField label="New environment" value={name} onChange={e => setName(e.target.value)} placeholder="Name, e.g. QA" required />
           <TextField label="uid (in URLs)" value={uid} onChange={e => setUid(e.target.value)} placeholder={suggestedUid || 'qa'}
             slotProps={{ htmlInput: { pattern: ENVIRONMENT_UID_PATTERN.source } }} />
+          <TextField type="url" label="Site URL (optional)" value={baseUrl} onChange={e => setBaseUrl(e.target.value)} placeholder="https://staging.example.com" sx={{ minWidth: 240 }} />
           <Button type="submit" variant="contained" disabled={!name.trim()}>Add</Button>
           <ErrorText>{error}</ErrorText>
         </Stack>
       )}
+      <Dialog
+        open={!!editing}
+        onClose={() => setEditing(null)}
+        title={editing ? `Edit ${editing.uid}` : ''}
+        actions={
+          <>
+            <Button variant="outlined" onClick={() => setEditing(null)}>Cancel</Button>
+            <Button type="submit" form="edit-environment-form" variant="contained" disabled={!editing?.name.trim()}>Save</Button>
+          </>
+        }
+      >
+        {editing && (
+          <Stack id="edit-environment-form" component="form" onSubmit={e => void saveEdit(e)} spacing={2} sx={{ pt: 1 }}>
+            <TextField label="Name" value={editing.name} onChange={e => setEditing({ ...editing, name: e.target.value })} required fullWidth />
+            <TextField type="url" label="Site URL (optional)" value={editing.baseUrl} onChange={e => setEditing({ ...editing, baseUrl: e.target.value })} placeholder="https://staging.example.com" helperText="Leave blank to remove the Site URL." fullWidth />
+            <ErrorText>{editError}</ErrorText>
+          </Stack>
+        )}
+      </Dialog>
     </Card>
   );
 }
@@ -138,6 +190,7 @@ function EnvironmentsCard({ projectId, environments, canManage, onDeleted }: { p
 function TokensCard({ projectId, environments, tokens }: { projectId: string; environments: Environment[]; tokens: ReturnType<typeof useApi<DeliveryToken[]>> }) {
   const [name, setName] = useState('');
   const [environment, setEnvironment] = useState('');
+  const [tokenKind, setTokenKind] = useState<'delivery' | 'preview'>('delivery');
   const [expiresAt, setExpiresAt] = useState('');
   const [created, setCreated] = useState<DeliveryToken | null>(null);
   const [error, setError] = useState('');
@@ -148,7 +201,10 @@ function TokensCard({ projectId, environments, tokens }: { projectId: string; en
     setError('');
     try {
       setCreated(await api<DeliveryToken>(`/projects/${projectId}/tokens`, 'POST', {
-        name, environment: env, ...(expiresAt && { expiresAt: new Date(`${expiresAt}T23:59:59`).toISOString() }),
+        name,
+        environment: env,
+        ...(tokenKind === 'preview' && { preview: true }),
+        ...(expiresAt && { expiresAt: new Date(`${expiresAt}T23:59:59`).toISOString() }),
       }));
       setName('');
       setExpiresAt('');
@@ -169,18 +225,17 @@ function TokensCard({ projectId, environments, tokens }: { projectId: string; en
   }
 
   return (
-    <Card title="Delivery tokens">
+    <Card title="Delivery & preview tokens">
       <Muted>
-        A delivery token lets a website or app read one environment’s published content through the Delivery API, as REST
-        or GraphQL (<code>POST /v1/delivery/graphql</code>).
+        Delivery tokens (<code>gdt_…</code>) read published content at <code>/v1/delivery</code>. Preview tokens (<code>gpt_…</code>) read live unpublished drafts at <code>/v1/preview</code> (REST and GraphQL).
       </Muted>
       {created?.token && (
         <Alert severity="warning" role="status" sx={{ mt: 2 }}>
-          <AlertTitle>Copy the token for “{created.name}” now. It won’t be shown again.</AlertTitle>
+          <AlertTitle>Copy the {created.preview ? 'preview' : 'delivery'} token for “{created.name}” now. It won’t be shown again.</AlertTitle>
           <Box component="code" aria-label="New delivery token" sx={{ ...codeBlock, bgcolor: 'background.paper' }}>{created.token}</Box>
           <Typography variant="body2" sx={{ mt: 1 }}>Try it:</Typography>
           <Box component="code" sx={{ ...codeBlock, bgcolor: 'background.paper', mt: 0.5, fontSize: 'caption.fontSize' }}>
-            {`curl -H "Authorization: Bearer ${created.token}" ${window.location.origin}/v1/delivery/content-types`}
+            {`curl -H "Authorization: Bearer ${created.token}" ${window.location.origin}/v1/${created.preview ? 'preview' : 'delivery'}/content-types`}
           </Box>
           <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
             <Button type="button" variant="outlined" color="inherit" onClick={() => void navigator.clipboard?.writeText(created.token!)}>Copy token</Button>
@@ -195,9 +250,10 @@ function TokensCard({ projectId, environments, tokens }: { projectId: string; en
         {tokens.data?.map(t => (
           <ListItem key={t.id} divider disableGutters sx={{ justifyContent: 'space-between', gap: 2 }}>
             <Box>
-              <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
                 <Typography component="span" variant="body2" sx={{ fontWeight: 500 }}>{t.name}</Typography>
                 <Chip size="small" label={t.environment} />
+                {t.preview && <Chip size="small" color="info" label="Preview (drafts)" />}
                 <Typography component="code" variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace' }}>{t.display}</Typography>
               </Stack>
               <Typography variant="caption" color="text.secondary" component="p">
@@ -210,6 +266,10 @@ function TokensCard({ projectId, environments, tokens }: { projectId: string; en
       </List>
       <Stack component="form" onSubmit={e => void create(e)} direction="row" spacing={2} useFlexGap sx={formBelow}>
         <TextField label="Token name" value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Public website" required />
+        <TextField select label="Token type" value={tokenKind} onChange={e => setTokenKind(e.target.value as 'delivery' | 'preview')} sx={{ minWidth: 180 }}>
+          <MenuItem value="delivery">Delivery (published)</MenuItem>
+          <MenuItem value="preview">Preview (drafts)</MenuItem>
+        </TextField>
         <TextField select label="Environment" value={env} onChange={e => setEnvironment(e.target.value)} sx={{ minWidth: 160 }}>
           {environments.map(e => <MenuItem key={e.uid} value={e.uid}>{e.name}</MenuItem>)}
         </TextField>

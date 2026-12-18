@@ -41,7 +41,7 @@ export function securityHeaders(clientDist?: string): RequestHandler {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self' data:",   // Vite inlines small font files (the bundled Roboto) as data: URLs
-    "frame-src 'self'",
+    "frame-src 'self' https: http:",
     "connect-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",

@@ -38,12 +38,13 @@ import { ObjectId } from 'mongodb';
 import { BLOCK_KEY, ENTRY_ID_PATTERN, isTableValue, localizedValues, resolveSchema, type FieldDef, type TableValue } from '@opencms/shared';
 import { collections } from '../db/mongo';
 import { forProject, type ProjectRepos } from '../db/projectScope';
-import type { ContentTypeDoc, GlobalFieldDoc, ProjectDoc, PublishedEntryDoc } from '../db/schema';
+import type { ContentTypeDoc, EntryDoc, GlobalFieldDoc, ProjectDoc, PublishedEntryDoc } from '../db/schema';
 import { HttpError } from '../http/errors';
 import { assetsByIds, deliveryAsset, expandAssets } from './assets';
 import { QueryError, buildFilter, parseOrder } from './deliveryQuery';
+import { notTrashed } from './entries';
 import { chainFor, projectLocales } from './locales';
-import { deliveryEntry } from './publishing';
+import { deliveryEntry, draftDeliveryEntry } from './publishing';
 
 export const GRAPHQL_LIMITS = { maxQueryLength: 20_000, maxTokens: 5_000, maxDepth: 15, maxFields: 1_000, maxRootFields: 20, maxLimit: 100, maxSkip: 10_000 } as const;
 
@@ -57,6 +58,7 @@ interface ValuesNode { v: Values; chain: string[] }
 interface Context {
   repos: ProjectRepos;
   environment: string;
+  preview: boolean;
   project: ProjectDoc;
   model: Model;
   load: (id: string, chain: string[]) => Promise<Delivered | null>;
@@ -83,11 +85,13 @@ function userError(err: unknown): never {
   throw err;
 }
 
-// Published copies in a locale, with assets expanded (as the REST endpoints return them).
-async function deliver(ctx: Pick<Context, 'repos' | 'model'>, docs: PublishedEntryDoc[], chain: string[]): Promise<Delivered[]> {
-  const out = docs.map(p => {
-    const schema = ctx.model.resolved.get(p.contentTypeUid) ?? [];
-    return { ...deliveryEntry(p), locale: chain[0]!, fields: chain.length > 1 ? localizedValues(schema, p.fields, p.translations, chain) : p.fields };
+// Published (or draft in preview mode) copies in a locale, with assets expanded.
+async function deliver(ctx: Pick<Context, 'repos' | 'model'>, docs: (PublishedEntryDoc | EntryDoc)[], chain: string[], preview = false): Promise<Delivered[]> {
+  const out = docs.map(d => {
+    const schema = ctx.model.resolved.get(d.contentTypeUid) ?? [];
+    const base = preview ? draftDeliveryEntry(d as EntryDoc) : deliveryEntry(d as PublishedEntryDoc);
+    const values = chain.length > 1 ? localizedValues(schema, d.fields, d.translations, chain) : structuredClone(d.fields);
+    return { ...base, locale: chain[0]!, fields: values };
   });
   for (const uid of new Set(out.map(e => e.contentType))) {
     await expandAssets(ctx.repos, ctx.model.resolved.get(uid) ?? [], out.filter(e => e.contentType === uid).map(e => e.fields));
@@ -108,8 +112,10 @@ function entryLoader(ctx: Omit<Context, 'load'>): Context['load'] {
     for (const items of byChain.values()) {
       try {
         const ids = [...new Set(items.map(i => i.id))].map(id => new ObjectId(id));
-        const docs = await ctx.repos.published.find({ environment: ctx.environment, entryId: { $in: ids } }).toArray();
-        const found = new Map((await deliver(ctx, docs, items[0]!.chain)).map(e => [e.id, e]));
+        const docs = ctx.preview
+          ? await ctx.repos.entries.find({ _id: { $in: ids }, ...notTrashed }).toArray()
+          : await ctx.repos.published.find({ environment: ctx.environment, entryId: { $in: ids } }).toArray();
+        const found = new Map((await deliver(ctx, docs, items[0]!.chain, ctx.preview)).map(e => [e.id, e]));
         items.forEach(i => i.resolve(found.get(i.id) ?? null));
       } catch (err) {
         items.forEach(i => i.reject(err));
@@ -492,9 +498,11 @@ export function buildSchema(model: Model): { schema: GraphQLSchema; where: Map<s
       resolve: async (_s, args: { id: string; locale?: string | null }, ctx) => {
         const chain = localeChain(ctx, args.locale);
         if (!ENTRY_ID_PATTERN.test(args.id)) return null;
-        const doc = await ctx.repos.published.findOne({ environment: ctx.environment, contentTypeUid: ct.uid, entryId: new ObjectId(args.id) });
+        const doc = ctx.preview
+          ? await ctx.repos.entries.findOne({ contentTypeUid: ct.uid, _id: new ObjectId(args.id), ...notTrashed })
+          : await ctx.repos.published.findOne({ environment: ctx.environment, contentTypeUid: ct.uid, entryId: new ObjectId(args.id) });
         if (!doc) return null;
-        const [entry] = await deliver(ctx, [doc], chain);
+        const [entry] = await deliver(ctx, [doc], chain, ctx.preview);
         return { entry: entry!, chain };
       },
     };
@@ -512,12 +520,19 @@ export function buildSchema(model: Model): { schema: GraphQLSchema; where: Map<s
         if (args.limit < 1 || args.limit > GRAPHQL_LIMITS.maxLimit) throw new GraphQLError(`limit must be 1 to ${GRAPHQL_LIMITS.maxLimit}`, { extensions: { code: 'BAD_USER_INPUT' } });
         if (args.skip < 0 || args.skip > GRAPHQL_LIMITS.maxSkip) throw new GraphQLError(`skip must be 0 to ${GRAPHQL_LIMITS.maxSkip}`, { extensions: { code: 'BAD_USER_INPUT' } });
         const chain = localeChain(ctx, args.locale);
+        const queryOpts = { preview: ctx.preview };
         let filter, sort;
         try {
-          filter = buildFilter(args.where ? toRestWhere(args.where, whereType.name, where) : {}, resolved);
-          sort = parseOrder(args.order?.map(o => `${o.direction === 'DESC' ? '-' : ''}${o.field}`).join(','), resolved);
+          filter = buildFilter(args.where ? toRestWhere(args.where, whereType.name, where) : {}, resolved, queryOpts);
+          sort = parseOrder(args.order?.map(o => `${o.direction === 'DESC' ? '-' : ''}${o.field}`).join(','), resolved, queryOpts);
         } catch (err) {
           userError(err);
+        }
+        if (ctx.preview) {
+          const q = { $and: [{ contentTypeUid: ct.uid, ...notTrashed }, filter] };
+          const docs = await ctx.repos.entries.find(q).sort(sort).skip(args.skip).limit(args.limit).toArray();
+          const entries = await deliver(ctx, docs, chain, true);
+          return { items: entries.map(entry => ({ entry, chain })), total: () => ctx.repos.entries.countDocuments(q) };
         }
         const q = { $and: [{ environment: ctx.environment, contentTypeUid: ct.uid }, filter] };
         const docs = await ctx.repos.published.find(q).sort(sort).skip(args.skip).limit(args.limit).toArray();
@@ -626,7 +641,7 @@ export interface GraphQLRequest {
 
 // Returns the HTTP status and body: 400 when the query can't run, 200 otherwise (field
 // errors are in `errors`, next to the `data` that could be read).
-export async function runGraphQL(projectId: ObjectId, environment: string, request: GraphQLRequest): Promise<{ status: number; body: object }> {
+export async function runGraphQL(projectId: ObjectId, environment: string, request: GraphQLRequest, opts: { preview?: boolean } = {}): Promise<{ status: number; body: object }> {
   const fail = (message: string) => ({ status: 400, body: { errors: [{ message }] } });
   if (request.query.length > GRAPHQL_LIMITS.maxQueryLength) return fail(`A query can be at most ${GRAPHQL_LIMITS.maxQueryLength} characters`);
   const project = await collections().projects.findOne({ _id: projectId });
@@ -646,7 +661,7 @@ export async function runGraphQL(projectId: ObjectId, environment: string, reque
   const tooBig = checkCost(document, request.operationName);
   if (tooBig) return fail(tooBig);
 
-  const base = { repos, environment, project, model };
+  const base = { repos, environment, preview: !!opts.preview, project, model };
   const result = await execute({
     schema, document, variableValues: request.variables ?? undefined, operationName: request.operationName ?? undefined,
     contextValue: { ...base, load: entryLoader(base) } satisfies Context,

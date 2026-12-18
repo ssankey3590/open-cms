@@ -1,9 +1,9 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { CUSTOMIZABLE_ROLES, MAX_FIELD_MOVES, UID_PATTERN, toUid, type FieldDef } from '@opencms/shared';
+import { CUSTOMIZABLE_ROLES, MAX_FIELD_MOVES, UID_PATTERN, toUid, urlPatternProblem, type FieldDef } from '@opencms/shared';
 import { collections, withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
-import { HttpError, conflict, notFound } from '../http/errors';
+import { HttpError, badRequest, conflict, notFound } from '../http/errors';
 import { parseBody } from '../http/validate';
 import { requireAnyPermission, requirePermission } from '../middleware/access';
 import { recordAudit, target } from '../services/audit';
@@ -44,6 +44,7 @@ router.get('/', canRead, async (req: Request, res: Response) => {
     title: ct.title,
     description: ct.description,
     titleField: ct.titleField,
+    urlPattern: ct.urlPattern ?? null,
     fieldCount: ct.schema.length,
     entryCount: entryCounts.get(ct.uid) ?? 0,
     version: ct.version,
@@ -51,18 +52,30 @@ router.get('/', canRead, async (req: Request, res: Response) => {
   })));
 });
 
+function parseUrlPattern(raw: string | null | undefined): string | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const problem = urlPatternProblem(trimmed);
+  if (problem) throw badRequest(problem);
+  return trimmed;
+}
+
 const createBody = z.object({
   title: z.string().trim().min(1).max(120),
   uid: z.string().regex(UID_PATTERN, 'Use lowercase letters, numbers and underscores, starting with a letter').optional(),
   description: z.string().trim().max(2000).default(''),
   schema: z.unknown().optional(),     // validated by checkContentTypeSchema
   titleField: z.string().optional(),
+  urlPattern: z.string().nullable().optional(),
   formLayout: z.unknown().optional(), // validated by checkFormLayout
 });
 
 // POST /content-types — starts with a single required "Title" field unless a schema is given.
 router.post('/', canManage, async (req: Request, res: Response) => {
   const body = parseBody(createBody, req.body);
+  const urlPattern = parseUrlPattern(body.urlPattern);
   const uid = body.uid ?? toUid(body.title);
   const repos = forProject(req.project!._id);
   const globalFields = await loadGlobalFieldMap(repos);
@@ -76,7 +89,7 @@ router.post('/', canManage, async (req: Request, res: Response) => {
 
   const now = new Date();
   const doc = {
-    uid, title: body.title, description: body.description, titleField, schema, formLayout, version: 1,
+    uid, title: body.title, description: body.description, titleField, ...(urlPattern && { urlPattern }), schema, formLayout, version: 1,
     createdBy: req.user!.id, updatedBy: req.user!.id, createdAt: now, updatedAt: now,
   };
 
@@ -101,6 +114,7 @@ const updateBody = z.object({
   title: z.string().trim().min(1).max(120),
   description: z.string().trim().max(2000).default(''),
   titleField: z.string().min(1),
+  urlPattern: z.string().nullable().optional(),
   schema: z.unknown(),
   formLayout: z.unknown().optional(),     // omitted: keep the current steps
   version: z.number().int().positive(),   // the version being edited; stale → 409
@@ -129,8 +143,9 @@ router.put('/:uid', canManage, async (req: Request<{ uid: string }>, res: Respon
   const globalFields = await loadGlobalFieldMap(repos);
   const sources = await loadSchemaSources(repos, body.schema, uid);
   const schema = checkContentTypeSchema(body.schema, body.titleField, globalFields, await loadContentTypeUids(repos), await teamSectionBlocks(req.project!.teamId), sources);
+  const urlPattern = parseUrlPattern(body.urlPattern);
   const formLayout = checkFormLayout(body.formLayout ?? current.formLayout ?? { steps: [] }, schema);
-  const plan = await planContentTypeSave(repos, current, { title: body.title, description: body.description, titleField: body.titleField, schema, formLayout }, body.moves, globalFields);
+  const plan = await planContentTypeSave(repos, current, { title: body.title, description: body.description, titleField: body.titleField, ...(urlPattern !== undefined && { urlPattern }), schema, formLayout }, body.moves, globalFields);
   const canEditTemplates = mayRemoveFromTemplates(req.access!.permissions, body.removeFromTemplates);
   if (plan.changes.some(c => c.breaking) && !body.acknowledgeBreakingChanges) {
     // Removed fields the templates print, which the confirmation can take out of them.

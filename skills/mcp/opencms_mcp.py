@@ -601,21 +601,23 @@ TOOLS: list[dict] = [
                      "changes": OBJ("update: the changes"), "out_dir": S("download_file: where to save it"), "path": S("replace_file: the new file")},
                      "required": ["project", "template"]}},
     {"name": "opencms_environments",
-     "description": "Where a project's entries can be published (uid, name, how many entries are published there), or change "
-                    "them: action create (uid like preview, name), rename, or delete. Deleting unpublishes everything in it and revokes "
+     "description": "Where a project's entries can be published (uid, name, optional baseUrl, how many entries are published there), or change "
+                    "them: action create (uid like preview, name, optional base_url), update (name and/or base_url; empty string clears base_url), rename, or delete. Deleting unpublishes everything in it and revokes "
                     "its delivery tokens, so it takes two calls: without confirm it only says what would go; show that to the user and "
                     "call again with confirm = its uid once they agree.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT,
-                     "action": S("default list", enum=["list", "create", "rename", "delete"]), "uid": S("the environment"),
-                     "name": S("create, rename"), "confirm": S("delete: its uid, as the user confirmed it")},
+                     "action": S("default list", enum=["list", "create", "update", "rename", "delete"]), "uid": S("the environment"),
+                     "name": S("create, update, rename"), "base_url": S("create, update: optional Site URL (empty string clears it)"),
+                     "confirm": S("delete: its uid, as the user confirmed it")},
                      "required": ["project"]}},
     {"name": "opencms_delivery_tokens",
-     "description": "A project's Delivery API tokens (only their first characters), or create one (name, environment, optional "
-                    "expires_at date) or revoke one (token: id or name; websites using it stop at once). A new token is shown only "
+     "description": "A project's Delivery (gdt_) and Preview (gpt_) API tokens (only their first characters), or create one (name, environment, optional "
+                    "preview=true for /v1/preview drafts, optional expires_at date) or revoke one (token: id or name; websites using it stop at once). A new token is shown only "
                     "once: create one only when the user asks, give it to them, and don't repeat it later.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT,
                      "action": S("default list", enum=["list", "create", "revoke"]), "name": S("create"),
-                     "environment": S("create (default production)"), "expires_at": S("create: e.g. 2027-12-31"),
+                     "environment": S("create (default production)"), "preview": {"type": "boolean", "description": "create: true for a gpt_ preview token (/v1/preview drafts)"},
+                     "expires_at": S("create: e.g. 2027-12-31"),
                      "token": S("revoke: id or name")}, "required": ["project"]}},
     {"name": "opencms_webhooks",
      "description": "A project's webhooks, or change them: action create (name, url, events such as entry.published, optional "
@@ -963,13 +965,16 @@ def call_tool(name: str, a: dict):
         return g.template(p, ref)
     if name == "opencms_environments":
         action, p = a.get("action") or "list", pid()
-        if action == "create": return g.create_environment(p, a["uid"], a["name"])
+        if action == "create": return g.create_environment(p, a["uid"], a["name"], a.get("base_url"))
+        if action == "update":
+            bu = a.get("base_url")
+            return g.update_environment(p, a["uid"], name=a.get("name"), base_url=bu if bu else None, clear_base_url=("base_url" in a and not bu))
         if action == "rename": return g.rename_environment(p, a["uid"], a["name"])
         if action == "delete": return g.delete_environment(p, a["uid"], a.get("confirm"))
         return g.environments(p)
     if name == "opencms_delivery_tokens":
         action, p = a.get("action") or "list", pid()
-        if action == "create": return g.create_delivery_token(p, a["name"], a.get("environment") or "production", a.get("expires_at"))
+        if action == "create": return g.create_delivery_token(p, a["name"], a.get("environment") or "production", a.get("expires_at"), bool(a.get("preview")))
         if action == "revoke": return g.revoke_delivery_token(p, a["token"])
         return g.delivery_tokens(p)
     if name == "opencms_webhooks":

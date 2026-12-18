@@ -142,7 +142,7 @@ export function DocumentEditor({ projectId, contentTypeUid, schema, values, onCh
 const asObject = (v: unknown): EntryValues => (v && typeof v === 'object' && !Array.isArray(v) ? (v as EntryValues) : {});
 
 // The field (or list item) at `path`, with the way to it: each step opens that part.
-function FieldPanel({ schema, values, path, onChange, errors, disabled, onSelect, onClose }: {
+export function FieldPanel({ schema, values, path, onChange, errors, disabled, onSelect, onClose }: {
   schema: FieldDef[];
   values: EntryValues;
   path: string;
@@ -196,7 +196,7 @@ function FieldPanel({ schema, values, path, onChange, errors, disabled, onSelect
 }
 
 // Paths as links named by their way through the fields ("Contacts › 2 › Email").
-function PathList({ schema, values, paths, onSelect, detail }: {
+export function PathList({ schema, values, paths, onSelect, detail }: {
   schema: FieldDef[];
   values: EntryValues;
   paths: string[];

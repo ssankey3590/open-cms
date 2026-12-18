@@ -724,12 +724,26 @@ class OpenCMS:
         """[{uid, name, publishedCount, createdAt}]: where entries can be published."""
         return self.get(f"/projects/{pid}/environments")
 
-    def create_environment(self, pid: str, uid: str, name: str) -> dict:
-        """A new environment (settings.manage): uid like preview (lowercase letters, numbers, hyphens), name like Preview."""
-        return self.post(f"/projects/{pid}/environments", {"uid": uid, "name": name})
+    def create_environment(self, pid: str, uid: str, name: str, base_url: str | None = None) -> dict:
+        """A new environment (environments.manage): uid like preview (lowercase letters, numbers, hyphens), name like Preview, optional base_url."""
+        body: dict = {"uid": uid, "name": name}
+        if base_url is not None:
+            body["baseUrl"] = base_url
+        return self.post(f"/projects/{pid}/environments", body)
 
     def rename_environment(self, pid: str, uid: str, name: str) -> dict:
         return self.patch(f"/projects/{pid}/environments/{uid}", {"name": name})
+
+    def update_environment(self, pid: str, uid: str, name: str | None = None, base_url: str | None = None, clear_base_url: bool = False) -> dict:
+        """Update an environment's name and/or Site URL (baseUrl)."""
+        body: dict = {}
+        if name is not None:
+            body["name"] = name
+        if clear_base_url:
+            body["baseUrl"] = None
+        elif base_url is not None:
+            body["baseUrl"] = base_url
+        return self.patch(f"/projects/{pid}/environments/{uid}", body)
 
     def delete_environment(self, pid: str, uid: str, confirm: str | None = None) -> dict:
         """Deletes an environment, which unpublishes everything in it and revokes its delivery tokens (websites using it
@@ -753,10 +767,15 @@ class OpenCMS:
         published content with (display: the token's first characters only)."""
         return self.get(f"/projects/{pid}/tokens")
 
-    def create_delivery_token(self, pid: str, name: str, environment: str = "production", expires_at: str | None = None) -> dict:
-        """A Delivery API token for one environment (settings.manage). The response's token is shown only this once: create
-        one only when the user asks, give it to them, and don't repeat it elsewhere."""
-        return self.post(f"/projects/{pid}/tokens", {"name": name, "environment": environment, **({"expiresAt": expires_at} if expires_at else {})})
+    def create_delivery_token(self, pid: str, name: str, environment: str = "production", expires_at: str | None = None, preview: bool = False) -> dict:
+        """A Delivery API (gdt_…) or Preview API (gpt_…) token for one environment (tokens.manage). The response's token is
+        shown only this once: create one only when the user asks, give it to them, and don't repeat it elsewhere."""
+        body: dict = {"name": name, "environment": environment}
+        if preview:
+            body["preview"] = True
+        if expires_at:
+            body["expiresAt"] = expires_at
+        return self.post(f"/projects/{pid}/tokens", body)
 
     def revoke_delivery_token(self, pid: str, ref: str) -> dict:
         """Revokes a delivery token (id or name) at once: websites using it stop getting content."""
@@ -2548,13 +2567,18 @@ def main(argv: list[str] | None = None) -> int:
     cmd("end-session", "sign out of one browser", (("session",), {"help": "its id, or its device (e.g. \"Chrome on Windows\") when only one has it"}))
     cmd("end-other-sessions", "sign out of every browser (tokens keep working)")
     cmd("environments", "where a project's entries can be published", pid)
-    cmd("add-environment", "a new environment", pid, (("uid",), {"help": "e.g. preview"}), (("name",), {"help": "e.g. Preview"}))
+    cmd("add-environment", "a new environment", pid, (("uid",), {"help": "e.g. preview"}), (("name",), {"help": "e.g. Preview"}),
+        (("--base-url",), {"help": "optional Site URL, e.g. https://staging.example.com"}))
     cmd("rename-environment", "rename an environment", pid, (("uid",), {}), (("name",), {}))
+    cmd("set-environment-url", "set or clear an environment's Site URL (baseUrl)", pid, (("uid",), {}),
+        (("site_url",), {"nargs": "?", "help": "http(s) URL, e.g. https://staging.example.com"}),
+        (("--clear",), {"action": "store_true", "help": "remove the Site URL"}))
     cmd("delete-environment", "delete an environment, unpublishing its content and revoking its tokens. Without --confirm, only says "
         "what would go", pid, (("uid",), {}), (("--confirm",), {"metavar": "UID"}))
-    cmd("delivery-tokens", "a project's Delivery API tokens (first characters only)", pid)
-    cmd("create-delivery-token", "a Delivery API token (shown once: only when the user asks)", pid, (("name",), {}),
-        (("--env",), {"default": "production"}), (("--expires",), {"help": "date, e.g. 2027-12-31"}))
+    cmd("delivery-tokens", "a project's Delivery & Preview API tokens (first characters only)", pid)
+    cmd("create-delivery-token", "a Delivery (gdt_) or Preview (gpt_) API token (shown once: only when the user asks)", pid, (("name",), {}),
+        (("--env",), {"default": "production"}), (("--expires",), {"help": "date, e.g. 2027-12-31"}),
+        (("--preview",), {"action": "store_true", "help": "mint a read-only preview token (gpt_) for /v1/preview drafts"}))
     # Not "token" / "url": those are the global --token and --url.
     cmd("revoke-delivery-token", "revoke a delivery token at once", pid, (("delivery_token",), {"metavar": "token", "help": "id or name"}))
     cmd("webhooks", "a project's webhooks", pid)
@@ -2856,11 +2880,12 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "end-session": result = g.end_session(args.session)
             elif c == "end-other-sessions": result = g.end_other_sessions()
             elif c == "environments": result = g.environments(project())
-            elif c == "add-environment": result = g.create_environment(project(), args.uid, args.name)
+            elif c == "add-environment": result = g.create_environment(project(), args.uid, args.name, args.base_url)
             elif c == "rename-environment": result = g.rename_environment(project(), args.uid, args.name)
+            elif c == "set-environment-url": result = g.update_environment(project(), args.uid, base_url=args.site_url, clear_base_url=args.clear)
             elif c == "delete-environment": result = g.delete_environment(project(), args.uid, args.confirm)
             elif c == "delivery-tokens": result = g.delivery_tokens(project())
-            elif c == "create-delivery-token": result = g.create_delivery_token(project(), args.name, args.env, args.expires)
+            elif c == "create-delivery-token": result = g.create_delivery_token(project(), args.name, args.env, args.expires, args.preview)
             elif c == "revoke-delivery-token": result = g.revoke_delivery_token(project(), args.delivery_token)
             elif c == "webhooks": result = g.webhooks(project())
             elif c == "create-webhook":

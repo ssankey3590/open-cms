@@ -24,6 +24,21 @@ export function deliveryEntry(p: Omit<PublishedEntryDoc, '_id'>) {
   };
 }
 
+// The shape of a live draft entry in the Preview Delivery API (/v1/preview).
+export function draftDeliveryEntry(e: EntryDoc) {
+  return {
+    id: e._id.toHexString(),
+    contentType: e.contentTypeUid,
+    title: e.title,
+    version: e.version,
+    workflowStage: e.workflowStage,
+    updatedAt: e.updatedAt,
+    publishedAt: e.updatedAt,
+    draft: true as const,
+    fields: e.fields,
+  };
+}
+
 // 400 unless every uid is an environment of the project.
 export async function checkEnvironments(repos: ProjectRepos, uids: string[]): Promise<string[]> {
   const unique = [...new Set(uids)];

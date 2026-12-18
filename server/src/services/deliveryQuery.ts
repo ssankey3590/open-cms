@@ -35,9 +35,10 @@ function kindOf(f: FieldDef): ValueKind | null {
 // A queryable path: `title`, or a field path through groups and modular blocks (into
 // lists too: a list matches when any item does). `forSort` refuses paths through lists.
 // Inside blocks, a uid must mean the same type of field in every block type that has it.
-export function resolvePath(path: string, schema: FieldDef[], forSort = false): Target {
+export function resolvePath(path: string, schema: FieldDef[], forSort = false, opts: { preview?: boolean } = {}): Target {
   if (path === 'title') return { key: 'title', kind: 'string', label: path };
-  if (path === 'published_at') return { key: 'publishedAt', kind: 'string', label: path };
+  if (path === 'updated_at') return { key: 'updatedAt', kind: 'string', label: path };
+  if (path === 'published_at') return { key: opts.preview ? 'updatedAt' : 'publishedAt', kind: 'string', label: path };
   if (!/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/.test(path)) throw new QueryError(`"${path}" isn't a field path`);
   let candidates: FieldDef[][] = [schema];   // one list per block type when inside blocks
   let field: FieldDef | undefined;
@@ -98,7 +99,7 @@ function condition(t: Target, spec: unknown): Document {
   return { [t.key]: out };
 }
 
-export function buildFilter(where: unknown, schema: FieldDef[]): Document {
+export function buildFilter(where: unknown, schema: FieldDef[], opts: { preview?: boolean } = {}): Document {
   let count = 0;
   const walk = (node: unknown, depth: number): Document => {
     if (depth > QUERY_LIMITS.maxDepth) throw new QueryError(`$and / $or can be nested at most ${QUERY_LIMITS.maxDepth} deep`);
@@ -110,7 +111,7 @@ export function buildFilter(where: unknown, schema: FieldDef[]): Document {
         if (!Array.isArray(value) || value.length === 0) throw new QueryError(`${key} needs a non-empty list of queries`);
         parts.push({ [key]: value.map(v => walk(v, depth + 1)) });
       } else {
-        parts.push(condition(resolvePath(key, schema), value));
+        parts.push(condition(resolvePath(key, schema, false, opts), value));
       }
     }
     return parts.length === 1 ? parts[0]! : { $and: parts };
@@ -119,23 +120,23 @@ export function buildFilter(where: unknown, schema: FieldDef[]): Document {
 }
 
 // `where` as sent in the query string.
-export function parseWhere(raw: string | undefined, schema: FieldDef[]): Document {
+export function parseWhere(raw: string | undefined, schema: FieldDef[], opts: { preview?: boolean } = {}): Document {
   if (!raw) return {};
   if (raw.length > QUERY_LIMITS.maxJson) throw new QueryError(`The query can be at most ${QUERY_LIMITS.maxJson} characters`);
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw new QueryError('`where` must be JSON'); }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new QueryError('A query is a JSON object');
-  return buildFilter(parsed, schema);
+  return buildFilter(parsed, schema, opts);
 }
 
 // `order=-published_at,title`: up to three keys, "-" for descending.
-export function parseOrder(raw: string | undefined, schema: FieldDef[]): Sort {
-  const keys = (raw || '-published_at').split(',').map(s => s.trim()).filter(Boolean);
+export function parseOrder(raw: string | undefined, schema: FieldDef[], opts: { preview?: boolean } = {}): Sort {
+  const keys = (raw || (opts.preview ? '-updated_at' : '-published_at')).split(',').map(s => s.trim()).filter(Boolean);
   if (keys.length > 3) throw new QueryError('Order by at most three fields');
   const sort: Record<string, 1 | -1> = {};
   for (const k of keys) {
     const desc = k.startsWith('-');
-    sort[resolvePath(desc ? k.slice(1) : k, schema, true).key] = desc ? -1 : 1;
+    sort[resolvePath(desc ? k.slice(1) : k, schema, true, opts).key] = desc ? -1 : 1;
   }
   sort._id = 1;   // a stable order for paging
   return sort;

@@ -1686,6 +1686,26 @@ Feature: Claude Desktop's connector
       """
     And Claude waited about 2 seconds for OpenCMS
 
+  Scenario: Configuring an environment Site URL and minting a preview token via MCP
+    When Claude Desktop calls the tool "opencms_environments" with:
+      """
+      { "project": "Harbor Site", "action": "update", "uid": "staging", "base_url": "https://staging.example.com/" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "uid": "staging", "baseUrl": "https://staging.example.com" }
+      """
+    When Claude Desktop calls the tool "opencms_delivery_tokens" with:
+      """
+      { "project": "Harbor Site", "action": "create", "name": "Staging Preview", "environment": "staging", "preview": true }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "name": "Staging Preview", "environment": "staging", "preview": true }
+      """
+
   Scenario: Before setup, Claude is told how to get a token
     Given Claude has no token
     When Claude Desktop calls the tool "opencms_whoami"

@@ -160,6 +160,7 @@ export interface SchemaSummary {
   fieldCount: number;
   entryCount?: number;   // content types only
   titleField?: string;   // content types only
+  urlPattern?: string | null;   // content types only
   version: number;
   updatedAt: string;
 }
@@ -169,6 +170,7 @@ export interface ContentType {
   title: string;
   description: string;
   titleField: string;
+  urlPattern: string | null;
   schema: FieldDef[];
   formLayout: FormLayout;
   version: number;
@@ -306,7 +308,7 @@ export interface Entry {
   locales: Locale[];
   defaultLocale: string;
   // The current content type, global fields resolved.
-  contentType: { uid: string; title: string; titleField: string; version: number; schema: FieldDef[]; formLayout: FormLayout };
+  contentType: { uid: string; title: string; titleField: string; urlPattern: string | null; version: number; schema: FieldDef[]; formLayout: FormLayout };
   createdBy: Person;
   updatedBy: Person;
   createdAt: string;
@@ -491,13 +493,14 @@ export interface LibraryImportPreview { team: string | null; exportedAt: string 
 // error.details for 400 invalid_library_file
 export interface InvalidLibraryFileDetails { code: 'invalid_library_file'; errors: { item: string; message: string }[] }
 
-export interface Environment { uid: string; name: string; publishedCount: number; createdAt: string }
+export interface Environment { uid: string; name: string; baseUrl: string | null; publishedCount: number; createdAt: string }
 
 export interface DeliveryToken {
   id: string;
   name: string;
   environment: string;
-  display: string;          // the first characters, e.g. "gdt_AbCdEfGh…"
+  preview: boolean;         // true: gpt_ preview token for /v1/preview drafts
+  display: string;          // the first characters, e.g. "gdt_AbCdEfGh…" or "gpt_…"
   createdBy: Person;
   createdAt: string;
   lastUsedAt?: string;

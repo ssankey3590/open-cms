@@ -142,5 +142,5 @@ others). An `md` export that shows no pictures is the Markdown file alone (`text
 | `GET`/`POST P/tokens {name, environment, expiresAt?}` · `DELETE P/tokens/:id` | delivery tokens (for websites) |
 | `GET`/`POST P/webhooks` · `PUT`/`DELETE P/webhooks/:id` · `POST …/test` · `POST …/rotate-secret` · `GET …/deliveries` | webhooks |
 
-The public Delivery API (`/v1/delivery/…`, read-only, delivery tokens `gdt_…`) is separate; see
+The public Delivery API (`/v1/delivery/…`, read-only, delivery tokens `gdt_…`) and Preview Delivery API (`/v1/preview/…`, read-only live drafts, preview tokens `gpt_…`) are separate; see
 the app's README.

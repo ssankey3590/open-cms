@@ -1,10 +1,10 @@
 import { Router, type Request, type Response } from 'express';
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
-import { ENVIRONMENT_UID_PATTERN } from '@opencms/shared';
+import { ENVIRONMENT_UID_PATTERN, baseUrlProblem, normalizeBaseUrl } from '@opencms/shared';
 import { withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
-import { conflict, notFound } from '../http/errors';
+import { badRequest, conflict, notFound } from '../http/errors';
 import { parseBody } from '../http/validate';
 import { requirePermission } from '../middleware/access';
 import { recordAudit, target } from '../services/audit';
@@ -14,7 +14,23 @@ const router = Router({ mergeParams: true });
 
 const canManage = requirePermission('environments.manage');
 
-const envDto = (e: { uid: string; name: string; createdAt: Date }, published: number) => ({ uid: e.uid, name: e.name, publishedCount: published, createdAt: e.createdAt });
+const envDto = (e: { uid: string; name: string; baseUrl?: string; createdAt: Date }, published: number) => ({
+  uid: e.uid,
+  name: e.name,
+  baseUrl: e.baseUrl ?? null,
+  publishedCount: published,
+  createdAt: e.createdAt,
+});
+
+function parseBaseUrl(raw: string | null | undefined): string | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const problem = baseUrlProblem(trimmed);
+  if (problem) throw badRequest(problem);
+  return normalizeBaseUrl(trimmed);
+}
 
 // GET /environments — anyone who reads entries sees where they can be published
 router.get('/', requirePermission('entries.read'), async (req: Request, res: Response) => {
@@ -30,26 +46,42 @@ router.get('/', requirePermission('entries.read'), async (req: Request, res: Res
 const createBody = z.object({
   uid: z.string().regex(ENVIRONMENT_UID_PATTERN, 'Use lowercase letters, numbers and hyphens, starting with a letter'),
   name: z.string().trim().min(1).max(80),
+  baseUrl: z.string().nullable().optional(),
 });
 
 // POST /environments
 router.post('/', canManage, async (req: Request, res: Response) => {
   const body = parseBody(createBody, req.body);
+  const baseUrl = parseBaseUrl(body.baseUrl);
   const repos = forProject(req.project!._id);
   if (await repos.environments.findOne({ uid: body.uid })) throw conflict(`There's already an environment "${body.uid}"`);
-  const env = { _id: new ObjectId(), uid: body.uid, name: body.name, createdAt: new Date() };
+  const env = { _id: new ObjectId(), uid: body.uid, name: body.name, ...(baseUrl && { baseUrl }), createdAt: new Date() };
   await withTransaction(async session => {
     await repos.environments.insertOne(env, { session });
-    await recordAudit({ projectId: req.project!._id, actorId: req.user!.id, action: 'environment.created', target: target('environment', env.uid), details: { name: env.name } }, session);
+    await recordAudit({ projectId: req.project!._id, actorId: req.user!.id, action: 'environment.created', target: target('environment', env.uid), details: { name: env.name, ...(baseUrl && { baseUrl }) } }, session);
   });
   res.status(201).json(envDto(env, 0));
 });
 
-// PATCH /environments/:uid — the uid is in delivery URLs and tokens, so only the name changes
+const patchBody = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  baseUrl: z.string().nullable().optional(),
+}).refine(b => b.name !== undefined || b.baseUrl !== undefined, { message: 'Send a name or baseUrl to update' });
+
+// PATCH /environments/:uid — the uid is in delivery URLs and tokens, so only name and baseUrl change
 router.patch('/:uid', canManage, async (req: Request<{ uid: string }>, res: Response) => {
-  const { name } = parseBody(createBody.pick({ name: true }), req.body);
+  const body = parseBody(patchBody, req.body);
+  const baseUrl = parseBaseUrl(body.baseUrl);
   const repos = forProject(req.project!._id);
-  const result = await repos.environments.updateOne({ uid: req.params.uid }, { $set: { name } });
+  const $set: Record<string, unknown> = {};
+  const $unset: Record<string, ''> = {};
+  if (body.name !== undefined) $set.name = body.name;
+  if (baseUrl === null) $unset.baseUrl = '';
+  else if (baseUrl !== undefined) $set.baseUrl = baseUrl;
+  const update: Record<string, unknown> = {};
+  if (Object.keys($set).length) update.$set = $set;
+  if (Object.keys($unset).length) update.$unset = $unset;
+  const result = await repos.environments.updateOne({ uid: req.params.uid }, update);
   if (result.matchedCount === 0) throw notFound('Environment not found');
   res.json(envDto((await repos.environments.findOne({ uid: req.params.uid }))!, await repos.published.countDocuments({ environment: req.params.uid })));
 });
