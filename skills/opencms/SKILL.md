@@ -260,6 +260,13 @@ The `api` command reaches every endpoint the app uses (see `reference/api.md`). 
   `set-caption` (or `import-diagram --caption`) rather than typing it as a paragraph; see
   "Captions" in `reference/content-model.md`.
 
+- **Governance, overview, and audit logs.** Use `overview` (`opencms_overview`) for a live summary
+  of workflow stage counts, items waiting for the user's review, stale published entries, scheduled
+  actions, and open releases. Use `audit` / `export-audit` (`opencms_audit`) and `org-audit` /
+  `export-org-audit` (`opencms_org_audit`, org admins) to filter and export audit trails as CSV or
+  JSON. `entries` (`opencms_list_entries`) supports `--sort` and `--publish-status` (`published`,
+  `unpublished`, `stale`).
+
 ## Reference
 
 - `reference/content-model.md`: field types, schema rules and the value each field takes in an

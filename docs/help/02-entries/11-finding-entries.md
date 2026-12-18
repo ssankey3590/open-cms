@@ -4,11 +4,15 @@ The project's **Entries** tab lists its entries, the most recently changed first
 filters above the list to narrow it down:
 
 - **Content type**: only entries of one content type.
-- **Stage**: only drafts, entries in review, or approved entries.
+- **Stage**: only drafts, entries in review, custom stages, or approved entries.
+- **Publish status**: only **Published**, **Unpublished**, or entries with **Has unpublished changes** (edited after their last publish). Entries with unpublished changes also show an **Unpublished changes** badge in the **Live in** column.
+- **Sort by**: order by recently updated, oldest updated, title (A–Z or Z–A), or creation date.
 - **Only mine**: only entries you created.
 - **Search**: only entries containing some text.
 
-The filters combine, and **Rows per page** sets how many entries each page shows.
+The filters combine, and **Rows per page** sets how many entries each page shows. The project's
+**Overview** tab also links directly into pre-filtered views (such as entries waiting for your
+review or entries with unpublished changes).
 
 ## Searching
 

@@ -284,6 +284,21 @@ const MIGRATIONS: Migration[] = [
       await c.blockGroupVersions.createIndex({ projectId: 1, groupUid: 1, version: 1 }, { unique: true });
     },
   },
+  {
+    id: '026-governance-indexes',
+    async up(db) {
+      const c = collections(db);
+      // Filtered project & org audit log queries (services/auditQuery.ts).
+      await c.auditLog.createIndex({ projectId: 1, action: 1, createdAt: -1 });
+      await c.auditLog.createIndex({ projectId: 1, actorId: 1, createdAt: -1 });
+      await c.auditLog.createIndex({ projectId: 1, 'target.type': 1, createdAt: -1 });
+      await c.auditLog.createIndex({ createdAt: -1, _id: -1 });
+      await c.auditLog.createIndex({ action: 1, createdAt: -1 });
+      // Entries list sorting by createdAt and title (routes/entries.ts).
+      await c.entries.createIndex({ projectId: 1, createdAt: -1 });
+      await c.entries.createIndex({ projectId: 1, title: 1 });
+    },
+  },
 ];
 
 // Not safe to run from two processes at once; the stack runs a single app container.

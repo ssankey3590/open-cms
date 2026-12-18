@@ -67,7 +67,10 @@ export function ProjectPage() {
 
   const requested = params.get('tab') as TabId | null;
   const tab: TabId = tabs.some(t => t.id === requested) ? requested! : 'overview';
-  const setTab = (id: TabId) => setParams(id === 'overview' ? {} : { tab: id }, { replace: true });
+  const setTab = (id: TabId, extra?: Record<string, string>) => setParams(
+    id === 'overview' ? {} : { tab: id, ...extra },
+    { replace: true },
+  );
 
   return (
     <AppShell breadcrumbs={[{ label: 'Teams', to: '/' }, ...(p.team ? [{ label: p.team.name, to: `/teams/${p.team.id}` }] : [])]}>
