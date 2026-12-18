@@ -1793,6 +1793,51 @@ Feature: Claude's command line
     When "Olive Owner" sends GET "/api/projects/{project}"
     Then the request is refused with status 404
 
+  Scenario: Duplicating an entry, checking where it is used, and publishing with references
+    Given the project has a content type "Author" with fields:
+      | uid   | name | type | required |
+      | title | Name | text | yes      |
+    And the project has a content type "Story" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "slug", "displayName": "Slug", "type": "text", "unique": true },
+        { "uid": "author", "displayName": "Author", "type": "reference", "refTo": ["author"] }
+      ]
+      """
+    When "Olive Owner" starts an "Author" entry with:
+      """
+      { "title": "Ada" }
+      """
+    And "Olive Owner" starts a "Story" entry with:
+      """
+      { "title": "Engines", "slug": "engines", "author": "{entry:Ada}" }
+      """
+    And Claude runs `opencms.py duplicate-entry "Harbor Site" {entry:Engines}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "title": "Engines (copy)", "clearedUniqueFields": ["slug"] }
+      """
+    When Claude runs `opencms.py where-used "Harbor Site" {entry:Ada}`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "total": 2 }
+      """
+    When Claude runs `opencms.py publish-check "Harbor Site" {entry:Engines} --env production`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "environment": "production", "summary": { "unpublished": 1, "publishable": 1 } }
+      """
+    When Claude runs `opencms.py publish "Harbor Site" {entry:Engines} --env production --with-references`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "publishedReferences": [{ "title": "Ada" }] }
+      """
+
   Scenario: A revoked token stops working at once
     Given "Olive Owner" has revoked Claude's token
     When Claude runs `opencms.py whoami`

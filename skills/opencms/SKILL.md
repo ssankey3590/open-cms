@@ -68,7 +68,10 @@ python3 scripts/opencms.py restore-entry "Demo Project" <entry id>         # bac
 python3 scripts/opencms.py delete-entry "Demo Project" <entry id> --forever   # for good, with its history (entries.delete.any)
 python3 scripts/opencms.py empty-trash "Demo Project"                      # everything in the Trash, for good
 python3 scripts/opencms.py exports "Demo Project" <entry id>               # recent exports; download-export <id> --out ./
-python3 scripts/opencms.py publish "Demo Project" <entry id> --env staging,production
+python3 scripts/opencms.py duplicate-entry "Demo Project" <entry id> [--title "New draft"] [--no-translations]
+python3 scripts/opencms.py where-used "Demo Project" <entry id>            # live entries referencing this entry
+python3 scripts/opencms.py publish-check "Demo Project" <entry id> --env production   # check unpublished/outdated references
+python3 scripts/opencms.py publish "Demo Project" <entry id> --env staging,production [--with-references]
 python3 scripts/opencms.py schedule-publish "Demo Project" <entry id> --at 2026-12-24T09:00 --env production   # later, as saved then
 python3 scripts/opencms.py schedule-unpublish "Demo Project" <entry id> --at 2027-01-01T00:00Z   # --at: no zone = this computer's
 python3 scripts/opencms.py scheduled "Demo Project"                        # upcoming and recent (--entry <id>); failed ones say why

@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   BLOCK_KEY,
   TRASH_RETENTION_DAYS,
@@ -50,7 +50,7 @@ import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import { Card, Dialog, ErrorText, Loading, Muted, Tabs } from '../../components/ui';
 import { useAuth } from '../../contexts/AuthContext';
-import type { DocumentExport, Entry, EntryActions, EntryVersion, EntryVersionDetail, InvalidEntryDetails, Project, ProjectAccess, ScheduledAction, ScheduledList, TeamSection, WorkflowPage } from '../../types/api';
+import type { DocumentExport, DuplicateEntryResponse, Entry, EntryActions, EntryVersion, EntryVersionDetail, IncomingReferencesResponse, InvalidEntryDetails, Project, ProjectAccess, PublishEntryResponse, ScheduledAction, ScheduledList, TeamSection, WorkflowPage } from '../../types/api';
 import { ApiError, api, errorCode, errorMessage } from '../../utils/api';
 import { Autosaver, type SaveStatus } from '../../utils/autosaver';
 import { EntrySavers, hasConflict, hasUnsavedChanges, shownStatus } from '../../utils/entrySavers';
@@ -74,6 +74,7 @@ import { FixedContentTypeDialog, type FixedContentTypeRequest } from './FixedCon
 import { AddToReleaseDialog } from './AddToReleaseDialog';
 import { PublishDialog } from './PublishDialog';
 import { EntryComments } from './EntryComments';
+import { EntryReferencesDrawer, TrashReferenceWarningDialog } from './EntryReferencesDrawer';
 import { EditWarning, PresenceList } from './EntryPresence';
 import { usePresence } from './usePresence';
 import { formatWhen, scheduledActionLabel } from '../../utils/scheduleTime';
@@ -129,10 +130,18 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
   canManageReleases: boolean;
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, savePreferences } = useAuth();
   const base = `/projects/${projectId}/entries/${saved.id}`;
   const schema = saved.contentType.schema;
   const scheduled = useApi<ScheduledList>(`/projects/${projectId}/scheduled?entry=${saved.id}`);
+  const incomingRefs = useApi<IncomingReferencesResponse>(`${base}/references`);
+  const dupNoticeState = (location.state as { duplicated?: { clearedUniqueFields?: string[]; droppedReferences?: number } } | null)?.duplicated;
+  const [dupNotice, setDupNotice] = useState(dupNoticeState ?? null);
+  const [showReferences, setShowReferences] = useState(false);
+  const [confirmTrashRefs, setConfirmTrashRefs] = useState(false);
+  const [trashing, setTrashing] = useState(false);
+  const [duplicating, setDuplicating] = useState(false);
   const upcoming = scheduled.data?.upcoming ?? [];
   // A flexible document's pages (a blocks field using the team's sections) are navigated
   // one by one after the steps, so that field leaves its step (and a step it empties).
@@ -356,14 +365,38 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
   }
 
   // Publishes what's saved, so pending changes are saved first.
-  async function publish(environments: string[]) {
+  async function publish(environments: string[], referenceIds?: string[]) {
     if (firstStepWithErrors !== -1) {
       setShowRequired(true);
       goTo(firstStepWithErrors);
       throw new Error('Fill in the required fields before publishing.');
     }
     if (!(await saveAll())) throw new Error('Your latest changes couldn’t be saved, so nothing was published.');
-    applyEntry(await api<Entry>(`${base}/publish`, 'POST', { environments, version: versionRef.current }));
+    const res = await api<PublishEntryResponse>(`${base}/publish`, 'POST', {
+      environments,
+      version: versionRef.current,
+      ...(referenceIds?.length ? { referenceIds } : {}),
+    });
+    applyEntry(res);
+  }
+
+  async function duplicate() {
+    setActionError('');
+    if (!(await saveAll())) {
+      setActionError('Your latest changes couldn’t be saved, so the entry wasn’t duplicated.');
+      return;
+    }
+    setDuplicating(true);
+    try {
+      const dup = await api<DuplicateEntryResponse>(`${base}/duplicate`, 'POST', {});
+      navigate(`/projects/${projectId}/entries/${dup.id}`, {
+        state: { duplicated: { clearedUniqueFields: dup.clearedUniqueFields, droppedReferences: dup.droppedReferences } },
+      });
+    } catch (err) {
+      setActionError(errorMessage(err));
+    } finally {
+      setDuplicating(false);
+    }
   }
 
   // Exports the saved entry, so pending changes are saved first. The notice follows it.
@@ -441,14 +474,25 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
     }
   }
 
-  async function remove() {
-    if (!confirm(`Move "${meta.title || 'Untitled'}" to the Trash? It leaves every environment now, and can be restored from the Trash for ${TRASH_RETENTION_DAYS} days before it's deleted for good.`)) return;
+  async function doTrash() {
+    setTrashing(true);
     try {
       await api(base, 'DELETE');
       navigate(`/projects/${projectId}?tab=entries`);
     } catch (err) {
       setActionError(errorMessage(err));
+      setTrashing(false);
+      setConfirmTrashRefs(false);
     }
+  }
+
+  async function remove() {
+    if ((incomingRefs.data?.total ?? 0) > 0) {
+      setConfirmTrashRefs(true);
+      return;
+    }
+    if (!confirm(`Move "${meta.title || 'Untitled'}" to the Trash? It leaves every environment now, and can be restored from the Trash for ${TRASH_RETENTION_DAYS} days before it's deleted for good.`)) return;
+    await doTrash();
   }
 
   function setPages(next: EntryValues[], show?: number) {
@@ -620,6 +664,14 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
               )}
               {view === 'form' && <Button variant="outlined" onClick={() => setShowDocument(d => !d)}>{showDocument ? 'Hide document' : 'Preview'}</Button>}
               <Button variant="outlined" aria-haspopup="dialog" onClick={() => setShowHistory(true)}>History</Button>
+              <Button variant="outlined" aria-haspopup="dialog" onClick={() => { incomingRefs.reload(); setShowReferences(true); }}>
+                Where used{incomingRefs.data && incomingRefs.data.total > 0 ? ` (${incomingRefs.data.total})` : ''}
+              </Button>
+              {meta.actions.canDuplicate && (
+                <Button variant="outlined" disabled={conflict || duplicating} onClick={() => void duplicate()}>
+                  {duplicating ? 'Duplicating…' : 'Duplicate'}
+                </Button>
+              )}
               <EntryComments projectId={projectId} entryId={saved.id} fields={schema} initiallyOpen={searchParams.get('comments') === 'open'} />
               {library && meta.actions.canManageContentTypes && (
                 <Button variant="outlined" disabled={conflict} onClick={() => setMakingType(true)}>Make content type…</Button>
@@ -633,6 +685,13 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
           {conflict && (
             <Alert severity="warning" action={<Button variant="outlined" color="inherit" onClick={() => onReload({ locale })}>Load their version</Button>} sx={{ alignItems: 'center' }}>
               Someone else saved this entry while you were editing, so your latest changes weren’t saved.
+            </Alert>
+          )}
+          {dupNotice && (
+            <Alert severity="info" onClose={() => setDupNotice(null)}>
+              Duplicated as a new draft.
+              {dupNotice.clearedUniqueFields && dupNotice.clearedUniqueFields.length > 0 && ` Unique fields cleared: ${dupNotice.clearedUniqueFields.join(', ')}.`}
+              {dupNotice.droppedReferences ? ` ${dupNotice.droppedReferences} broken reference${dupNotice.droppedReferences === 1 ? ' was' : 's were'} removed.` : ''}
             </Alert>
           )}
           <ErrorText>{actionError}</ErrorText>
@@ -776,9 +835,31 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
             </Box>
           </Drawer>
 
+          <EntryReferencesDrawer
+            open={showReferences}
+            projectId={projectId}
+            data={incomingRefs.data}
+            loading={incomingRefs.loading}
+            error={incomingRefs.error}
+            onClose={() => setShowReferences(false)}
+          />
+
+          {incomingRefs.data && (
+            <TrashReferenceWarningDialog
+              open={confirmTrashRefs}
+              projectId={projectId}
+              title={meta.title}
+              references={incomingRefs.data}
+              busy={trashing}
+              onCancel={() => setConfirmTrashRefs(false)}
+              onConfirm={() => void doTrash()}
+            />
+          )}
+
           <PublishDialog
             open={publishing}
             projectId={projectId}
+            entryId={saved.id}
             version={meta.version}
             published={meta.published}
             canPublish={meta.actions.canPublish}
@@ -954,6 +1035,7 @@ function describeVersion(v: EntryVersion, stages: readonly CustomStage[]): strin
     case 'ids_recounted': return 'IDs recounted';
     case 'ids_assigned': return 'IDs numbered by a content model change';
     case 'restored_from_trash': return 'Restored from the Trash';
+    case 'duplicated': return 'Duplicated from another entry';
   }
 }
 

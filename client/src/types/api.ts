@@ -1,6 +1,6 @@
 // Response shapes from the API (see server/src/services/dto.ts and the routes).
 import type {
-  AssetKind, BlockDef, NotificationType, ReleaseAction, ReleaseItemState, ReleaseProblem, ReleaseStatus,
+  AssetKind, BlockDef, IncomingReferenceItem, NotificationType, PublishCheckItem, PublishCheckSummary, ReleaseAction, ReleaseItemState, ReleaseProblem, ReleaseStatus,
   DocumentTemplateDef, EntryValues, FieldDef, FormLayout, LayoutIssue, MemberRole, OrgRole, OutputFormat, Permission, SchemaChange, SchemaIssue, TemplateKind,
   CustomStage, IdCounters, Locale, ScheduleAction, ScheduledStatus, SearchPart, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
@@ -278,6 +278,7 @@ export interface Person { id: string; name: string | null }
 export interface EntryActions {
   canEdit: boolean;
   canDelete: boolean;
+  canDuplicate: boolean;
   transitions: { to: WorkflowStage; label: string; requiresValid: boolean }[];
   canExport: boolean;
   canPublish: boolean;
@@ -335,6 +336,26 @@ export interface EntrySummary {
 
 export interface EntryList { items: EntrySummary[]; total: number }
 
+export interface DuplicateEntryResponse extends Entry {
+  clearedUniqueFields: string[];
+  droppedReferences: number;
+}
+
+export interface IncomingReferencesResponse {
+  total: number;
+  items: IncomingReferenceItem[];
+}
+
+export interface PublishCheckResponse {
+  environment: string;
+  items: PublishCheckItem[];
+  summary: PublishCheckSummary;
+}
+
+export interface PublishEntryResponse extends Entry {
+  publishedReferences?: { id: string; title: string; version: number }[];
+}
+
 // GET /projects/:id/workflow: the project's own stages, and every stage in order.
 export interface WorkflowStageInfo extends CustomStage { enterNames: string[]; leaveNames: string[]; entries: number }
 export interface WorkflowPage {
@@ -377,10 +398,11 @@ export interface ScheduledList { upcoming: ScheduledAction[]; recent: ScheduledA
 
 export interface EntryVersion {
   version: number;
-  reason: 'created' | 'updated' | 'restored' | 'workflow' | 'moved' | 'restored_from_trash' | 'ids_recounted' | 'ids_assigned';
+  reason: 'created' | 'updated' | 'restored' | 'workflow' | 'moved' | 'restored_from_trash' | 'ids_recounted' | 'ids_assigned' | 'duplicated';
   title: string;
   workflowStage: WorkflowStage;
   restoredFrom?: number;
+  duplicatedFrom?: string;
   transition?: { from: WorkflowStage; to: WorkflowStage };
   comment?: string;
   createdBy: Person;

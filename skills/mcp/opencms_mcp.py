@@ -480,12 +480,34 @@ TOOLS: list[dict] = [
                      "environments": {"type": "array", "items": {"type": "string"}, "description": "publish / unpublish: environment uids"},
                      "at": S("publish / unpublish later, e.g. 2026-12-24T15:00Z")},
                      "required": ["project", "action"]}},
+    {"name": "opencms_duplicate_entry",
+     "description": "Duplicate a live entry as a new draft of the same content type (appends ' (copy)' unless title is given, clears "
+                    "unique fields, copies translations unless copy_translations is false, and drops broken references).",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
+                     "title": S("optional title override for the duplicate"),
+                     "copy_translations": {"type": "boolean", "description": "copy translations (default true)"}},
+                     "required": ["project", "entry_id"]}},
+    {"name": "opencms_where_used",
+     "description": "List live entries in the project that reference this entry (\"Where used\"), with their content type, "
+                    "workflow stage, published environments, and field paths.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id")},
+                     "required": ["project", "entry_id"]}},
+    {"name": "opencms_publish_check",
+     "description": "Check an entry's outgoing references (up to 3 hops, cycle-safe) before publishing to an environment, "
+                    "reporting unpublished, outdated, missing, or trashed references and whether each can be published.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
+                     "environment": S("target environment uid (default production)")},
+                     "required": ["project", "entry_id"]}},
     {"name": "opencms_publish_entry",
      "description": "Publish an entry's saved version to environments (it must pass full validation), so websites get it from the "
-                    "Delivery API, or with unpublish true take it off them.",
+                    "Delivery API, or with unpublish true take it off them. Set with_references true (or pass reference_ids) to "
+                    "also publish unpublished or outdated referenced entries atomically in one transaction.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
                      "environments": {"type": "array", "items": {"type": "string"}, "description": "environment uids (default [production])"},
-                     "unpublish": {"type": "boolean"}}, "required": ["project", "entry_id"]}},
+                     "unpublish": {"type": "boolean"},
+                     "with_references": {"type": "boolean", "description": "also publish unpublished/outdated referenced entries atomically"},
+                     "reference_ids": {"type": "array", "items": {"type": "string"}, "description": "specific referenced entry ids to publish alongside"}},
+                     "required": ["project", "entry_id"]}},
     {"name": "opencms_scheduled",
      "description": "Scheduled publishing. With no action, lists the project's (or with entry_id, one entry's) scheduled actions: "
                     "upcoming (soonest first) and recent (done, failed with the reason in error, or cancelled). action publish or "
@@ -841,9 +863,18 @@ def call_tool(name: str, a: dict):
             raise OpenCMSError(400, "Give entry_ids, or content_type to pick the entries")
         return g.bulk(pid(), a["action"], a.get("entry_ids"), a.get("content_type"), a.get("stage"), bool(a.get("mine")),
                       a.get("environments"), a.get("at"), a.get("to"))
+    if name == "opencms_duplicate_entry":
+        return g.duplicate_entry(pid(), a["entry_id"], a.get("title"), copy_translations=a.get("copy_translations", True))
+    if name == "opencms_where_used":
+        return g.where_used(pid(), a["entry_id"])
+    if name == "opencms_publish_check":
+        return g.publish_check(pid(), a["entry_id"], a.get("environment") or "production")
     if name == "opencms_publish_entry":
         envs = a.get("environments") or ["production"]
-        return (g.unpublish if a.get("unpublish") else g.publish)(pid(), a["entry_id"], envs)
+        if a.get("unpublish"):
+            return g.unpublish(pid(), a["entry_id"], envs)
+        return g.publish(pid(), a["entry_id"], envs, include_references=bool(a.get("with_references")),
+                         reference_ids=a.get("reference_ids"))
     if name == "opencms_scheduled":
         p, action = pid(), a.get("action") or "list"
         if action == "list": return g.scheduled(p, a.get("entry_id"))

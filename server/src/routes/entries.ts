@@ -11,7 +11,8 @@ import { requireAnyPermission, requirePermission } from '../middleware/access';
 import { entryPermissions } from '../services/access';
 import { recordAudit, target } from '../services/audit';
 import { runBulk } from '../services/bulk';
-import { checkEnvironments, publishAs, publishedStatus, unpublishAs } from '../services/publishing';
+import { checkEnvironments, publishedStatus, unpublishAs } from '../services/publishing';
+import { checkPublishReferences, duplicateEntryAs, incomingReferences, publishWithReferencesAs } from '../services/entryReferences';
 import { assetIdsOf, checkAssets } from '../services/assets';
 import { attachDiagrams } from '../services/diagrams';
 import { projectLocales, requireLocale } from '../services/locales';
@@ -42,6 +43,7 @@ import {
   staleEntry,
   checkReferences,
   referenceIds,
+  referencedIdsOf,
   userNames,
   validateFields,
   type ContentTypeContext,
@@ -353,6 +355,7 @@ router.post('/:entryId/content-type', canRead, requirePermission('content_types.
       _id: new ObjectId(), projectId: req.project!._id, contentTypeUid: uid, contentTypeVersion: 1, title: entryTitle(fields, ctx), fields,
       ...(uniqueKeys.length && { uniqueKeys }),
       ...(Object.keys(translations).length && { translations }), assetIds: assetIdsOf(ctx, fields, translations),
+      referencedIds: referencedIdsOf(ctx.resolved, fields, translations),
       ...(search.length && { search }),
       version: 1, workflowStage: 'draft', createdBy: req.user!.id, updatedBy: req.user!.id, createdAt: now, updatedAt: now,
     };
@@ -444,6 +447,7 @@ async function saveTranslation(req: Request<{ entryId: string; locale: string }>
 
   const next: EntryDoc = {
     ...current, translations, assetIds: assetIdsOf(ctx, current.fields, translations),
+    referencedIds: referencedIdsOf(ctx.resolved, current.fields, translations),
     workflowStage: stageAfterEdit(current.workflowStage), version: current.version + 1, updatedBy: req.user!.id, updatedAt: new Date(),
   };
   const search = setSearch(searchOf(ctx.resolved, next));
@@ -451,7 +455,7 @@ async function saveTranslation(req: Request<{ entryId: string; locale: string }>
     const result = await repos.entries.updateOne(
       { _id: current._id, version },
       {
-        $set: { translations, assetIds: next.assetIds, workflowStage: next.workflowStage, updatedBy: next.updatedBy, updatedAt: next.updatedAt, ...search.$set },
+        $set: { translations, assetIds: next.assetIds, referencedIds: next.referencedIds, workflowStage: next.workflowStage, updatedBy: next.updatedBy, updatedAt: next.updatedAt, ...search.$set },
         ...(search.$unset && { $unset: search.$unset }), $inc: { version: 1 },
       },
       { session },
@@ -477,18 +481,69 @@ router.delete('/:entryId/translations/:locale', canRead, async (req: Request<{ e
   res.json(await saveTranslation(req, null, version));
 });
 
+const duplicateBody = z.object({
+  title: z.string().trim().max(500).optional(),
+  copyTranslations: z.boolean().optional(),
+}).strict();
+
+// POST /entries/:entryId/duplicate — creates a new draft copy of a live entry.
+router.post('/:entryId/duplicate', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
+  const body = parseBody(duplicateBody, req.body ?? {});
+  const repos = forProject(req.project!._id);
+  const source = await loadEntry(repos, parseId(req.params.entryId));
+  const ctx = await contextFor(req, source.contentTypeUid);
+  const result = await duplicateEntryAs(repos, req.project!._id, ctx, source, actor(req), body);
+  res.status(201).json({
+    ...await entryDto(result.entry, ctx, req.access!, req.user!.id),
+    clearedUniqueFields: result.clearedUniqueFields,
+    droppedReferences: result.droppedReferences,
+  });
+});
+
+// GET /entries/:entryId/references — live entries in the project that reference this entry ("Where used").
+router.get('/:entryId/references', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
+  const repos = forProject(req.project!._id);
+  const entry = await loadEntry(repos, parseId(req.params.entryId));
+  res.json(await incomingReferences(repos, entry._id, req.access!));
+});
+
+const publishCheckQuery = z.object({
+  environment: z.string().min(1).max(100),
+});
+
+// GET /entries/:entryId/publish-check?environment=<env> — inspects outgoing references (up to
+// 3 hops, cycle-safe) and reports which are unpublished, outdated, or blocked for publishing.
+router.get('/:entryId/publish-check', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
+  const query = publishCheckQuery.parse(req.query);
+  const repos = forProject(req.project!._id);
+  const entry = await loadEntry(repos, parseId(req.params.entryId));
+  res.json(await checkPublishReferences(repos, entry, query.environment, req.access!, req.user!.id));
+});
+
 const publishBody = z.object({
   environments: z.array(z.string()).min(1).max(20),
   version: z.number().int().positive(),   // the version the user saw; stale → 409
+  includeReferences: z.boolean().optional(),
+  referenceIds: z.array(z.string().regex(ENTRY_ID_PATTERN)).max(100).optional(),
 });
 
-// POST /entries/:entryId/publish — copies the saved version into each environment.
+// POST /entries/:entryId/publish — copies the saved version into each environment,
+// optionally publishing unpublished/outdated referenced entries atomically in one transaction.
 router.post('/:entryId/publish', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
   const body = parseBody(publishBody, req.body);
   const repos = forProject(req.project!._id);
   const entry = await loadEntry(repos, parseId(req.params.entryId));
-  await publishAs(entry, req.access!, req.user!.id, await checkEnvironments(repos, body.environments), { version: body.version });
-  res.json(await entryDto(entry, await contextFor(req, entry.contentTypeUid), req.access!, req.user!.id));
+  const envs = await checkEnvironments(repos, body.environments);
+  const { publishedReferences } = await publishWithReferencesAs(entry, req.access!, req.user!.id, envs, {
+    version: body.version,
+    includeReferences: body.includeReferences,
+    referenceIds: body.referenceIds,
+  });
+  const dto = await entryDto(entry, await contextFor(req, entry.contentTypeUid), req.access!, req.user!.id);
+  res.json({
+    ...dto,
+    ...(body.includeReferences || body.referenceIds?.length ? { publishedReferences } : {}),
+  });
 });
 
 const unpublishBody = z.object({ environments: z.array(z.string()).min(1).max(20) });

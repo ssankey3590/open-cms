@@ -202,6 +202,7 @@ export interface EntryDoc {
   fields: Record<string, unknown>;      // in the project's default locale
   translations?: Translations;          // other locales' translatable fields (only what's translated)
   assetIds?: ObjectId[];        // assets its fields (and translations) use (for "where is this asset used?")
+  referencedIds?: ObjectId[];   // entries its reference fields (and translations) link to (for "where is this entry used?")
   version: number;              // bumped on every save and workflow change; stale → 409
   workflowStage: WorkflowStage;
   createdBy: ObjectId;
@@ -239,8 +240,9 @@ export interface EntryVersionDoc {
   workflowStage: WorkflowStage;
   // moved: a content type save moved fields, and their values; restored_from_trash: back from the Trash, as a draft;
   // ids_assigned: a content type save numbered (or rewrote) its lists' Auto IDs; ids_recounted: Recount IDs on request
-  reason: 'created' | 'updated' | 'restored' | 'workflow' | 'moved' | 'restored_from_trash' | 'ids_assigned' | 'ids_recounted';
+  reason: 'created' | 'updated' | 'restored' | 'workflow' | 'moved' | 'restored_from_trash' | 'ids_assigned' | 'ids_recounted' | 'duplicated';
   restoredFrom?: number;
+  duplicatedFrom?: ObjectId;
   transition?: { from: WorkflowStage; to: WorkflowStage };
   comment?: string;
   createdBy: ObjectId;
