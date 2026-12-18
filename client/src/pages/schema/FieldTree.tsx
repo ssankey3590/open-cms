@@ -224,7 +224,7 @@ function AddReusableBlock({ blocks, onAdd }: { blocks: { uid: string; title: str
 function AddField({ onAdd, allowGlobalFields, allowBlocks, allowReferences, idTypes, into }: { onAdd: (t: FieldType) => void; allowGlobalFields: boolean; allowBlocks: boolean; allowReferences: boolean; idTypes?: readonly FieldType[]; into: 'group' | 'block' | null }) {
   const [type, setType] = useState<FieldType>('text');
   const types = FIELD_TYPES.filter(t =>
-    (t !== 'global_field' || allowGlobalFields) && (t !== 'blocks' || allowBlocks) && (t !== 'reference' || allowReferences)
+    (t !== 'global_field' || allowGlobalFields) && (t !== 'blocks' || allowBlocks) && ((t !== 'reference' && t !== 'taxonomy') || allowReferences)
     && (!ID_FIELD_TYPES.includes(t) || idTypes?.includes(t)));
   // A type that stops being offered (the list's one Auto ID was added) falls back to Text.
   const shown = types.includes(type) ? type : 'text';

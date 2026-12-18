@@ -1422,6 +1422,129 @@ describe.skipIf(!hasPython)('Claude skills', { timeout: 60_000 + MAX_RATE_LIMIT_
     expect(await readFile(path.join(work, 'mcp-tables', 'Budget plan.csv'), 'utf8')).toBe('\uFEFFTitle\r\nQ4\r\n');
   });
 
+  it('cover Release 11 abilities (preview, references, modeling, taxonomies, governance) via CLI and MCP', async () => {
+    // Pillar 1: Environment Site URL and preview token (CLI + MCP)
+    const setUrl = opencms('set-environment-url', 'Demo Project', 'staging', 'https://staging.example.com/');
+    expect(setUrl.code, setUrl.stderr).toBe(0);
+    expect(setUrl.out).toMatchObject({ uid: 'staging', baseUrl: 'https://staging.example.com' });
+    const prevTok = opencms('create-delivery-token', 'Demo Project', 'R11 Preview', '--env', 'staging', '--preview');
+    expect(prevTok.code, prevTok.stderr).toBe(0);
+    expect(prevTok.out).toMatchObject({ name: 'R11 Preview', environment: 'staging', preview: true });
+    expect(prevTok.out.token).toMatch(/^gpt_/);
+
+    // Pillar 4: Taxonomies (CLI)
+    const tax = opencms('create-taxonomy', 'Demo Project', JSON.stringify({
+      name: 'R11 Topics',
+      terms: [{ uid: 'harbor', name: 'Harbor' }, { uid: 'ferries', name: 'Ferries', parentUid: 'harbor' }],
+    }));
+    expect(tax.code, tax.stderr).toBe(0);
+    expect(tax.out).toMatchObject({ uid: 'r11_topics', termCount: 2 });
+
+    // Pillar 3: Singleton, defaults, auto-slug, date-time + Pillar 2: references & duplication
+    const authorCt = opencms('create-content-type', 'Demo Project', JSON.stringify({
+      title: 'R11 Author',
+      titleField: 'name',
+      schema: [{ uid: 'name', displayName: 'Name', type: 'text', required: true }],
+    }));
+    expect(authorCt.code, authorCt.stderr).toBe(0);
+
+    const storyCt = opencms('create-content-type', 'Demo Project', JSON.stringify({
+      title: 'R11 Story',
+      titleField: 'title',
+      urlPattern: '/stories/{{slug}}',
+      schema: [
+        { uid: 'title', displayName: 'Title', type: 'text', required: true },
+        { uid: 'slug', displayName: 'Slug', type: 'text', unique: true, options: { format: 'slug', slugSource: 'title' } },
+        { uid: 'event_at', displayName: 'Event at', type: 'date', options: { includeTime: true } },
+        { uid: 'topic', displayName: 'Topic', type: 'taxonomy', taxonomy: 'r11_topics' },
+        { uid: 'author', displayName: 'Author', type: 'reference', refTo: ['r11_author'] },
+      ],
+    }));
+    expect(storyCt.code, storyCt.stderr).toBe(0);
+
+    const settingsCt = opencms('create-content-type', 'Demo Project', JSON.stringify({
+      title: 'R11 Settings',
+      titleField: 'site_name',
+      singleton: true,
+      schema: [
+        { uid: 'site_name', displayName: 'Site name', type: 'text', required: true, defaultValue: 'OpenCMS' },
+      ],
+    }));
+    expect(settingsCt.code, settingsCt.stderr).toBe(0);
+
+    const s1 = opencms('create-entry', 'Demo Project', 'r11_settings', JSON.stringify({}));
+    expect(s1.code, s1.stderr).toBe(0);
+    expect(s1.out.fields.site_name).toBe('OpenCMS');
+    const s2 = opencms('create-entry', 'Demo Project', 'r11_settings', JSON.stringify({ site_name: 'Second' }));
+    expect(s2.code).toBe(1);
+    expect(s2.err).toMatchObject({ status: 409, details: { code: 'singleton_exists' } });
+
+    const author = opencms('create-entry', 'Demo Project', 'r11_author', JSON.stringify({ name: 'Ada' }));
+    expect(author.code, author.stderr).toBe(0);
+    const story = opencms('create-entry', 'Demo Project', 'r11_story', JSON.stringify({
+      title: 'Hello Harbor!',
+      event_at: '2026-10-30T16:30:00+02:00',
+      topic: 'ferries',
+      author: author.out.id,
+    }));
+    expect(story.code, story.stderr).toBe(0);
+    expect(story.out.fields).toMatchObject({ slug: 'hello-harbor', event_at: '2026-10-30T14:30:00Z' });
+
+    // Pillar 2: Duplicate, Where used, Publish check, Publish with references (to staging)
+    const dup = opencms('duplicate-entry', 'Demo Project', story.out.id);
+    expect(dup.code, dup.stderr).toBe(0);
+    expect(dup.out).toMatchObject({ title: 'Hello Harbor! (copy)', clearedUniqueFields: ['slug'] });
+
+    const where = opencms('where-used', 'Demo Project', author.out.id);
+    expect(where.code, where.stderr).toBe(0);
+    expect(where.out.total).toBe(2);
+
+    const pcheck = opencms('publish-check', 'Demo Project', story.out.id, '--env', 'staging');
+    expect(pcheck.code, pcheck.stderr).toBe(0);
+    expect(pcheck.out.summary).toMatchObject({ unpublished: 1, publishable: 1 });
+
+    const pub = opencms('publish', 'Demo Project', story.out.id, '--env', 'staging', '--with-references');
+    expect(pub.code, pub.stderr).toBe(0);
+    expect(pub.out.publishedReferences).toEqual([expect.objectContaining({ title: 'Ada' })]);
+
+    // Pillar 5: Overview, Audit log, Org audit log, sorted/filtered entries (CLI)
+    const ov = opencms('overview', 'Demo Project');
+    expect(ov.code, ov.stderr).toBe(0);
+    expect(ov.out.entries.total).toBeGreaterThan(0);
+
+    const audit = opencms('audit', 'Demo Project', '--action', 'entry');
+    expect(audit.code, audit.stderr).toBe(0);
+    expect(audit.out.length).toBeGreaterThan(0);
+
+    const orgAudit = opencms('org-audit', '--scope', 'project');
+    expect(orgAudit.code, orgAudit.stderr).toBe(0);
+    expect(orgAudit.out.items.length).toBeGreaterThan(0);
+
+    // MCP parity for all 5 Release 11 pillars
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_taxonomies', arguments: { project: 'Demo Project', action: 'list' } } },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'opencms_where_used', arguments: { project: 'Demo Project', entry_id: author.out.id } } },
+      { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'opencms_publish_check', arguments: { project: 'Demo Project', entry_id: story.out.id, environment: 'staging' } } },
+      { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'opencms_overview', arguments: { project: 'Demo Project' } } },
+      { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'opencms_audit', arguments: { project: 'Demo Project', action: 'entry' } } },
+      { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'opencms_org_audit', arguments: { scope: 'project' } } },
+      { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'opencms_list_entries', arguments: { project: 'Demo Project', content_type: 'r11_story', sort: 'title_asc', publish_status: 'published' } } },
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(JSON.parse(replies[1].result.content[0].text)).toEqual(expect.arrayContaining([expect.objectContaining({ uid: 'r11_topics' })]));
+    expect(JSON.parse(replies[2].result.content[0].text).total).toBe(2);
+    expect(JSON.parse(replies[3].result.content[0].text).summary.unpublished).toBe(0);
+    expect(JSON.parse(replies[4].result.content[0].text).entries.total).toBeGreaterThan(0);
+    expect(JSON.parse(replies[5].result.content[0].text).length).toBeGreaterThan(0);
+    expect(JSON.parse(replies[6].result.content[0].text).items.length).toBeGreaterThan(0);
+    expect(JSON.parse(replies[7].result.content[0].text).total).toBe(1);
+
+    // Clean up preview token
+    expect(opencms('revoke-delivery-token', 'Demo Project', 'R11 Preview').code).toBe(0);
+  });
+
   it('stop working once the token is revoked', async () => {
     await ui.goto('/account/tokens');
     await (await ui.byLabel(page, 'Revoke Skills test')).click();

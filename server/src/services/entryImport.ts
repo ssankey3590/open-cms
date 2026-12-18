@@ -16,6 +16,7 @@ import { entryPermissions } from './access';
 import { checkReferences, entryActions, entryTitle, notTrashed, referenceIds, validateFields, type ContentTypeContext } from './entries';
 import { createEntryAs, saveEntryAs, type Actor } from './entrySaves';
 import { readSpreadsheet } from './spreadsheets';
+import { checkTaxonomyTerms, loadTaxonomyMap, taxonomyTermKeys } from './taxonomies';
 import { takenErrors, uniqueKeysOf } from './uniqueValues';
 
 export interface ImportOptions {
@@ -72,7 +73,8 @@ export async function planImport(repos: ProjectRepos, ctx: ContentTypeContext, a
     ? (await repos.entries.find({ contentTypeUid: { $in: refTo }, title: { $in: titles }, ...notTrashed },
       { projection: { title: 1, contentTypeUid: 1 }, collation: { locale: 'en', strength: 2 } }).toArray()).map(e => ({ id: e._id.toHexString(), title: e.title, contentTypeUid: e.contentTypeUid }))
     : [];
-  const read = importRows(ctx.resolved, table, candidates);
+  const taxonomies = await loadTaxonomyMap(repos);
+  const read = importRows(ctx.resolved, table, candidates, taxonomies);
 
   // The entries rows update.
   const ids = [...new Set(read.flatMap(r => r.id ? [r.id] : []))].map(id => new ObjectId(id));
@@ -92,6 +94,10 @@ export async function planImport(repos: ProjectRepos, ctx: ContentTypeContext, a
   });
 
   const canCreate = entryPermissions(actor.access, ctx.doc.uid).has('entries.create');
+  const singletonTaken = ctx.doc.singleton
+    ? (await repos.entries.countDocuments({ contentTypeUid: ctx.doc.uid, ...notTrashed })) > 0
+    : false;
+  let singletonCreated = false;
   const uniqueRows = new Map<string, number>();   // unique key → the first row holding it
   const rows: PlannedRow[] = [];
   for (const r of read) {
@@ -104,6 +110,12 @@ export async function planImport(repos: ProjectRepos, ctx: ContentTypeContext, a
       else if (!entryActions(current, actor.access, actor.userId).canEdit) problems.push({ column: idHeading, message: 'You can’t edit this entry' });
     } else if (!canCreate) {
       problems.push({ column: null, message: `Your role can’t create ${ctx.doc.title} entries` });
+    } else if (ctx.doc.singleton) {
+      if (singletonTaken || singletonCreated) {
+        problems.push({ column: null, message: `${ctx.doc.title} is a singleton and can only have one entry` });
+      } else {
+        singletonCreated = true;
+      }
     }
     const values = current ? mergeImported(current.fields, r.values) : r.values;
     // As it will be saved; until the values are checked, as the row (and the entry) give it.
@@ -114,6 +126,7 @@ export async function planImport(repos: ProjectRepos, ctx: ContentTypeContext, a
         const parsed = validateFields(ctx, values, true, current?.fields);
         title = entryTitle(parsed, ctx);
         await checkReferences(repos, ctx, parsed, { kept: referenceIds(ctx, current?.fields) });
+        await checkTaxonomyTerms(repos, ctx.resolved, parsed, { kept: taxonomyTermKeys(ctx.resolved, current?.fields) });
         const keys = uniqueKeysOf(ctx, parsed);
         problems.push(...fieldProblems(await takenErrors(repos, ctx, keys, current?._id ?? new ObjectId())));
         for (const key of keys) {

@@ -278,12 +278,12 @@ class OpenCMS:
         return self.post(f"/projects/{pid}/content-types", definition)
 
     def update_content_type(self, pid: str, uid: str, changes: dict, acknowledge: bool = False, remove_from_templates: bool = False) -> dict:
-        """Saves changes over the current version (title, description, titleField, schema, formLayout). A save that removes
+        """Saves changes over the current version (title, description, titleField, singleton, schema, formLayout). A save that removes
         fields the content type's block templates print lists them in the 409's details.templateFields (path,
         entriesWithValue, templates); remove_from_templates=True (with acknowledge, templates.manage) also takes them out of
         those templates. Ask the user first."""
         cur = self.content_type(pid, uid)
-        body = {k: cur.get(k) for k in ("title", "description", "titleField", "schema", "formLayout")}
+        body = {k: cur.get(k) for k in ("title", "description", "titleField", "singleton", "schema", "formLayout")}
         body.update(changes)
         body["version"] = cur["version"]
         if acknowledge:
@@ -305,6 +305,33 @@ class OpenCMS:
     def delete_global_field(self, pid: str, uid: str) -> dict:
         """Deletes a global field (global_fields.manage). Refused (409) while a content type uses it."""
         self.delete(f"/projects/{pid}/global-fields/{uid}")
+        return {"deleted": uid}
+
+    # ── Taxonomies: project-scoped hierarchical term vocabularies ──────────────
+
+    def taxonomies(self, pid: str) -> list:
+        """The project's taxonomies: [{uid, name, description, terms, termCount, version}]."""
+        return self.get(f"/projects/{pid}/taxonomies")
+
+    def taxonomy(self, pid: str, uid: str) -> dict:
+        """One taxonomy with its terms and usedBy."""
+        return self.get(f"/projects/{pid}/taxonomies/{uid}")
+
+    def create_taxonomy(self, pid: str, definition: dict) -> dict:
+        """Creates a taxonomy from {name, uid?, description?, terms?: [{uid, name, parentUid?}]}."""
+        return self.post(f"/projects/{pid}/taxonomies", definition)
+
+    def update_taxonomy(self, pid: str, uid: str, changes: dict) -> dict:
+        """Updates a taxonomy (any of name, description, terms) over its current version."""
+        cur = self.taxonomy(pid, uid)
+        body = {k: cur.get(k) for k in ("name", "description", "terms")}
+        body.update(changes)
+        body["version"] = cur["version"]
+        return self.put(f"/projects/{pid}/taxonomies/{uid}", body)
+
+    def delete_taxonomy(self, pid: str, uid: str) -> dict:
+        """Deletes a taxonomy while nothing uses it (409 taxonomy_in_use otherwise)."""
+        self.delete(f"/projects/{pid}/taxonomies/{uid}")
         return {"deleted": uid}
 
     def global_fields(self, pid: str) -> list:
@@ -597,10 +624,68 @@ class OpenCMS:
         changes = {k: v for k, v in (("name", name), ("description", description)) if v is not None}
         return self.patch(f"/projects/{pid}", changes)
 
-    def audit_log(self, pid: str, limit: int = 50, before: str | None = None) -> list:
-        """The project's audit log, newest first (audit.read): [{action, actor, target, details, createdAt}]. For older
-        entries, pass the last one's createdAt as before."""
-        return self.get(f"/projects/{pid}/audit", limit=limit, before=before)
+    def overview(self, pid: str) -> dict:
+        """Live project overview dashboard: entry counts by workflow stage, entries waiting for your review, stale
+        published entries, upcoming scheduled actions, open releases, and recent activity."""
+        return self.get(f"/projects/{pid}/overview")
+
+    def audit_log(self, pid: str, limit: int = 50, before: str | None = None, action: str | None = None,
+                  actor_id: str | None = None, target_type: str | None = None, from_date: str | None = None,
+                  to_date: str | None = None, q: str | None = None) -> list:
+        """The project's audit log, newest first (audit.read): [{action, actor, target, details, createdAt}]. Supports
+        filtering by action (exact or prefix), actorId, targetType, from/to ISO dates, q, and cursor pagination (before)."""
+        return self.get(f"/projects/{pid}/audit", limit=limit, before=before, action=action,
+                        actorId=actor_id, targetType=target_type, **({"from": from_date} if from_date else {}),
+                        to=to_date, q=q)
+
+    def export_audit_log(self, pid: str, fmt: str = "csv", out: str | Path | None = None, action: str | None = None,
+                         actor_id: str | None = None, target_type: str | None = None, from_date: str | None = None,
+                         to_date: str | None = None, q: str | None = None) -> dict:
+        """Exports the filtered project audit log as CSV or JSON and saves it to disk."""
+        if fmt not in ("csv", "json"):
+            raise OpenCMSError(400, f'Export as "csv" or "json", not "{fmt}"')
+        query = {k: v for k, v in (
+            ("format", fmt), ("action", action), ("actorId", actor_id), ("targetType", target_type),
+            ("from", from_date), ("to", to_date), ("q", q),
+        ) if v is not None}
+        headers: dict = {}
+        data = self.request("GET", f"/projects/{pid}/audit/export", query=query, raw=True, response_headers=headers)
+        filename = f"audit-log.{fmt}"
+        path = Path(out) if out else Path(filename)
+        if path.is_dir():
+            path = path / filename
+        path.write_bytes(data)
+        return {"path": str(path.resolve()), "filename": path.name, "size": len(data), "count": int(headers.get("x-audit-count", 0))}
+
+    def org_audit_log(self, scope: str | None = None, project_id: str | None = None, team_id: str | None = None,
+                      limit: int = 50, before: str | None = None, action: str | None = None, actor_id: str | None = None,
+                      target_type: str | None = None, from_date: str | None = None, to_date: str | None = None,
+                      q: str | None = None) -> dict:
+        """Organization-wide audit log (org admins): {items, hasMore, nextBefore}."""
+        return self.get("/audit", scope=scope, projectId=project_id, teamId=team_id, limit=limit, before=before,
+                        action=action, actorId=actor_id, targetType=target_type,
+                        **({"from": from_date} if from_date else {}), to=to_date, q=q)
+
+    def export_org_audit_log(self, fmt: str = "csv", out: str | Path | None = None, scope: str | None = None,
+                             project_id: str | None = None, team_id: str | None = None, action: str | None = None,
+                             actor_id: str | None = None, target_type: str | None = None, from_date: str | None = None,
+                             to_date: str | None = None, q: str | None = None) -> dict:
+        """Exports the filtered organization audit log (org admins) as CSV or JSON and saves it to disk."""
+        if fmt not in ("csv", "json"):
+            raise OpenCMSError(400, f'Export as "csv" or "json", not "{fmt}"')
+        query = {k: v for k, v in (
+            ("format", fmt), ("scope", scope), ("projectId", project_id), ("teamId", team_id),
+            ("action", action), ("actorId", actor_id), ("targetType", target_type),
+            ("from", from_date), ("to", to_date), ("q", q),
+        ) if v is not None}
+        headers: dict = {}
+        data = self.request("GET", "/audit/export", query=query, raw=True, response_headers=headers)
+        filename = f"org-audit-log.{fmt}"
+        path = Path(out) if out else Path(filename)
+        if path.is_dir():
+            path = path / filename
+        path.write_bytes(data)
+        return {"path": str(path.resolve()), "filename": path.name, "size": len(data), "count": int(headers.get("x-audit-count", 0))}
 
     def library(self, team: str) -> list:
         """The team library: content types (with their templates and global fields) and global fields saved for the
@@ -724,12 +809,26 @@ class OpenCMS:
         """[{uid, name, publishedCount, createdAt}]: where entries can be published."""
         return self.get(f"/projects/{pid}/environments")
 
-    def create_environment(self, pid: str, uid: str, name: str) -> dict:
-        """A new environment (settings.manage): uid like preview (lowercase letters, numbers, hyphens), name like Preview."""
-        return self.post(f"/projects/{pid}/environments", {"uid": uid, "name": name})
+    def create_environment(self, pid: str, uid: str, name: str, base_url: str | None = None) -> dict:
+        """A new environment (environments.manage): uid like preview (lowercase letters, numbers, hyphens), name like Preview, optional base_url."""
+        body: dict = {"uid": uid, "name": name}
+        if base_url is not None:
+            body["baseUrl"] = base_url
+        return self.post(f"/projects/{pid}/environments", body)
 
     def rename_environment(self, pid: str, uid: str, name: str) -> dict:
         return self.patch(f"/projects/{pid}/environments/{uid}", {"name": name})
+
+    def update_environment(self, pid: str, uid: str, name: str | None = None, base_url: str | None = None, clear_base_url: bool = False) -> dict:
+        """Update an environment's name and/or Site URL (baseUrl)."""
+        body: dict = {}
+        if name is not None:
+            body["name"] = name
+        if clear_base_url:
+            body["baseUrl"] = None
+        elif base_url is not None:
+            body["baseUrl"] = base_url
+        return self.patch(f"/projects/{pid}/environments/{uid}", body)
 
     def delete_environment(self, pid: str, uid: str, confirm: str | None = None) -> dict:
         """Deletes an environment, which unpublishes everything in it and revokes its delivery tokens (websites using it
@@ -753,10 +852,15 @@ class OpenCMS:
         published content with (display: the token's first characters only)."""
         return self.get(f"/projects/{pid}/tokens")
 
-    def create_delivery_token(self, pid: str, name: str, environment: str = "production", expires_at: str | None = None) -> dict:
-        """A Delivery API token for one environment (settings.manage). The response's token is shown only this once: create
-        one only when the user asks, give it to them, and don't repeat it elsewhere."""
-        return self.post(f"/projects/{pid}/tokens", {"name": name, "environment": environment, **({"expiresAt": expires_at} if expires_at else {})})
+    def create_delivery_token(self, pid: str, name: str, environment: str = "production", expires_at: str | None = None, preview: bool = False) -> dict:
+        """A Delivery API (gdt_…) or Preview API (gpt_…) token for one environment (tokens.manage). The response's token is
+        shown only this once: create one only when the user asks, give it to them, and don't repeat it elsewhere."""
+        body: dict = {"name": name, "environment": environment}
+        if preview:
+            body["preview"] = True
+        if expires_at:
+            body["expiresAt"] = expires_at
+        return self.post(f"/projects/{pid}/tokens", body)
 
     def revoke_delivery_token(self, pid: str, ref: str) -> dict:
         """Revokes a delivery token (id or name) at once: websites using it stop getting content."""
@@ -1195,10 +1299,12 @@ class OpenCMS:
 
     # ── Entries ───────────────────────────────────────────────────────────────
 
-    def entries(self, pid: str, content_type: str | None = None, q: str | None = None, limit: int = 100, offset: int = 0) -> dict:
-        """{items, total}: q finds words in titles and text fields; an entry found in a field has
-        match = {field, text} (the field's name and the words around them)."""
-        return self.get(f"/projects/{pid}/entries", contentType=content_type, q=q, limit=limit, offset=offset)
+    def entries(self, pid: str, content_type: str | None = None, q: str | None = None, limit: int = 100, offset: int = 0,
+                sort: str | None = None, publish_status: str | None = None, environment: str | None = None) -> dict:
+        """{items, total}: q finds words in titles and text fields; sort (updated_desc, updated_asc, title_asc,
+        title_desc, created_desc, created_asc); publish_status (published, unpublished, stale)."""
+        return self.get(f"/projects/{pid}/entries", contentType=content_type, q=q, limit=limit, offset=offset,
+                        sort=sort, publishStatus=publish_status, environment=environment)
 
     def entry(self, pid: str, eid: str) -> dict:
         return self.get(f"/projects/{pid}/entries/{eid}")
@@ -1418,9 +1524,32 @@ class OpenCMS:
         i = self._find_stage(page, stage)
         return self._save_stages(pid, page, [s for j, s in enumerate(page["stages"]) if j != i])
 
-    def publish(self, pid: str, eid: str, environments: list[str]) -> dict:
+    def duplicate_entry(self, pid: str, eid: str, title: str | None = None, copy_translations: bool = True) -> dict:
+        """Creates a new draft copy of a live entry (appending ' (copy)' to its title unless `title` is given, clearing
+        unique fields, and dropping broken references). Returns the new entry plus `clearedUniqueFields` and
+        `droppedReferences`."""
+        body: dict[str, Any] = {}
+        if title is not None: body["title"] = title
+        if not copy_translations: body["copyTranslations"] = False
+        return self.post(f"/projects/{pid}/entries/{eid}/duplicate", body)
+
+    def where_used(self, pid: str, eid: str) -> dict:
+        """Live entries in the project that reference this entry: `{total, items: [{id, title, contentType, workflowStage,
+        stageName, publishedIn, paths}]}`."""
+        return self.get(f"/projects/{pid}/entries/{eid}/references")
+
+    def publish_check(self, pid: str, eid: str, environment: str = "production") -> dict:
+        """Checks outgoing references (up to 3 hops, cycle-safe) before publishing to `environment`: `{environment, items,
+        summary: {unpublished, outdated, blocked, publishable}}`."""
+        return self.get(f"/projects/{pid}/entries/{eid}/publish-check", environment=environment)
+
+    def publish(self, pid: str, eid: str, environments: list[str], include_references: bool = False,
+                reference_ids: list[str] | None = None) -> dict:
         cur = self.entry(pid, eid)
-        return self.post(f"/projects/{pid}/entries/{eid}/publish", {"environments": environments, "version": cur["version"]})
+        body: dict[str, Any] = {"environments": environments, "version": cur["version"]}
+        if include_references: body["includeReferences"] = True
+        if reference_ids: body["referenceIds"] = reference_ids
+        return self.post(f"/projects/{pid}/entries/{eid}/publish", body)
 
     def unpublish(self, pid: str, eid: str, environments: list[str]) -> dict:
         return self.post(f"/projects/{pid}/entries/{eid}/unpublish", {"environments": environments})
@@ -2416,10 +2545,13 @@ def main(argv: list[str] | None = None) -> int:
         "would be deleted", pid, (("--confirm",), {"metavar": "SLUG", "help": "the project's slug, to really delete it"}))
     cmd("content-types", "a project's content types", pid)
     cmd("content-type", "one content type with its schema", pid, (("uid",), {}))
-    cmd("create-content-type", "from JSON {title, uid?, description?, titleField?, schema, formLayout?}", pid, (("definition",), {"help": "JSON, @file or -"}))
-    cmd("update-content-type", "save changes (JSON with any of title, description, titleField, schema, formLayout)", pid, (("uid",), {}),
+    cmd("create-content-type", "from JSON {title, uid?, description?, titleField?, singleton?, schema, formLayout?}", pid, (("definition",), {"help": "JSON, @file or -"}),
+        (("--singleton",), {"action": "store_true", "help": "mark as a singleton content type (one entry only)"}))
+    cmd("update-content-type", "save changes (JSON with any of title, description, titleField, singleton, schema, formLayout)", pid, (("uid",), {}),
         (("changes",), {"help": "JSON, @file or -"}), (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"}),
-        (("--remove-from-templates",), {"action": "store_true", "help": "also take removed fields out of the document templates that print them"}))
+        (("--remove-from-templates",), {"action": "store_true", "help": "also take removed fields out of the document templates that print them"}),
+        (("--singleton",), {"action": "store_true", "default": None, "help": "enable singleton mode (one entry only)"}),
+        (("--no-singleton",), {"dest": "singleton", "action": "store_false", "help": "disable singleton mode"}))
     cmd("delete-content-type", "delete a content type with its templates (none of its entries may be left); can't be undone", pid, (("uid",), {}))
     cmd("content-type-history", "every save of a content type's schema, newest first", pid, (("uid",), {}))
     cmd("delete-global-field", "delete a global field no content type uses", pid, (("uid",), {}))
@@ -2488,6 +2620,11 @@ def main(argv: list[str] | None = None) -> int:
         (("--content-types",), {"help": "comma-separated uids: every outdated field of those"}),
         (("--acknowledge",), {"action": "store_true", "help": "confirm changes that affect existing entries"}),
         (("--remove-from-templates",), {"action": "store_true", "help": "also take removed fields out of the document templates that print them"}))
+    cmd("taxonomies", "a project's taxonomies and their terms", pid)
+    cmd("taxonomy", "one taxonomy with its terms and where it's used", pid, (("uid",), {}))
+    cmd("create-taxonomy", "from JSON {name, uid?, description?, terms?}", pid, (("definition",), {"help": "JSON, @file or -"}))
+    cmd("update-taxonomy", "save changes (JSON with any of name, description, terms)", pid, (("uid",), {}), (("changes",), {"help": "JSON, @file or -"}))
+    cmd("delete-taxonomy", "delete a taxonomy that nothing uses", pid, (("uid",), {}))
     cmd("create-global-field", "from JSON {title, uid?, description?, schema}", pid, (("definition",), {"help": "JSON, @file or -"}))
     cmd("global-field", "one global field with its schema", pid, (("uid",), {}))
     cmd("update-global-field", "save changes (JSON with any of title, description, schema); content types using it get them too", pid,
@@ -2522,8 +2659,30 @@ def main(argv: list[str] | None = None) -> int:
         (("--owner",), {"help": "its first owner (email, name or id; default: you)"}))
     cmd("update-team", "rename a team or change its description (team admins)", team, (("--name",), {}), (("--description",), {}))
     cmd("update-project", "rename a project or change its description", pid, (("--name",), {}), (("--description",), {}))
+    audit_flags = (
+        (("--action",), {"help": "exact action (entry.published) or prefix (entry)"}),
+        (("--actor",), {"dest": "actor_id", "help": "actor user id"}),
+        (("--target-type",), {"help": "target type (entry, content_type, user, ...)"}),
+        (("--from",), {"dest": "from_date", "help": "start ISO date/timestamp"}),
+        (("--to",), {"dest": "to_date", "help": "end ISO date/timestamp"}),
+        (("--search", "--q"), {"dest": "q", "help": "search text in action, title, actor"}),
+    )
+    cmd("overview", "live project overview dashboard (stage counts, review queue, stale published, scheduled, releases)", pid)
     cmd("audit-log", "a project's audit log, newest first", pid, (("--limit",), {"type": int, "default": 50}),
-        (("--before",), {"help": "createdAt of the last entry seen, for older ones"}))
+        (("--before",), {"help": "createdAt of the last entry seen, for older ones"}), *audit_flags)
+    cmd("audit", "a project's audit log with filters (alias for audit-log)", pid, (("--limit",), {"type": int, "default": 50}),
+        (("--before",), {"help": "createdAt of the last entry seen, for older ones"}), *audit_flags)
+    cmd("export-audit", "export a project's filtered audit log as CSV or JSON", pid,
+        (("--format",), {"choices": ["csv", "json"], "default": "csv"}), (("--out",), {"help": "output file or folder"}), *audit_flags)
+    cmd("org-audit", "organization-wide audit log (org admins)",
+        (("--scope",), {"choices": ["all", "org", "team", "project"], "default": "all"}),
+        (("--project-id",), {}), (("--team-id",), {}),
+        (("--limit",), {"type": int, "default": 50}),
+        (("--before",), {"help": "createdAt of the last entry seen, for older ones"}), *audit_flags)
+    cmd("export-org-audit", "export the organization-wide audit log as CSV or JSON (org admins)",
+        (("--format",), {"choices": ["csv", "json"], "default": "csv"}), (("--out",), {"help": "output file or folder"}),
+        (("--scope",), {"choices": ["all", "org", "team", "project"], "default": "all"}),
+        (("--project-id",), {}), (("--team-id",), {}), *audit_flags)
     cmd("library", "a team's library of content types and global fields", team)
     cmd("save-to-library", "save a project's content type or global field to its team's library (team admins)", pid,
         (("kind",), {"choices": ["content_type", "global_field"]}), (("uid",), {}))
@@ -2548,13 +2707,18 @@ def main(argv: list[str] | None = None) -> int:
     cmd("end-session", "sign out of one browser", (("session",), {"help": "its id, or its device (e.g. \"Chrome on Windows\") when only one has it"}))
     cmd("end-other-sessions", "sign out of every browser (tokens keep working)")
     cmd("environments", "where a project's entries can be published", pid)
-    cmd("add-environment", "a new environment", pid, (("uid",), {"help": "e.g. preview"}), (("name",), {"help": "e.g. Preview"}))
+    cmd("add-environment", "a new environment", pid, (("uid",), {"help": "e.g. preview"}), (("name",), {"help": "e.g. Preview"}),
+        (("--base-url",), {"help": "optional Site URL, e.g. https://staging.example.com"}))
     cmd("rename-environment", "rename an environment", pid, (("uid",), {}), (("name",), {}))
+    cmd("set-environment-url", "set or clear an environment's Site URL (baseUrl)", pid, (("uid",), {}),
+        (("site_url",), {"nargs": "?", "help": "http(s) URL, e.g. https://staging.example.com"}),
+        (("--clear",), {"action": "store_true", "help": "remove the Site URL"}))
     cmd("delete-environment", "delete an environment, unpublishing its content and revoking its tokens. Without --confirm, only says "
         "what would go", pid, (("uid",), {}), (("--confirm",), {"metavar": "UID"}))
-    cmd("delivery-tokens", "a project's Delivery API tokens (first characters only)", pid)
-    cmd("create-delivery-token", "a Delivery API token (shown once: only when the user asks)", pid, (("name",), {}),
-        (("--env",), {"default": "production"}), (("--expires",), {"help": "date, e.g. 2027-12-31"}))
+    cmd("delivery-tokens", "a project's Delivery & Preview API tokens (first characters only)", pid)
+    cmd("create-delivery-token", "a Delivery (gdt_) or Preview (gpt_) API token (shown once: only when the user asks)", pid, (("name",), {}),
+        (("--env",), {"default": "production"}), (("--expires",), {"help": "date, e.g. 2027-12-31"}),
+        (("--preview",), {"action": "store_true", "help": "mint a read-only preview token (gpt_) for /v1/preview drafts"}))
     # Not "token" / "url": those are the global --token and --url.
     cmd("revoke-delivery-token", "revoke a delivery token at once", pid, (("delivery_token",), {"metavar": "token", "help": "id or name"}))
     cmd("webhooks", "a project's webhooks", pid)
@@ -2606,8 +2770,11 @@ def main(argv: list[str] | None = None) -> int:
         (("--only",), {"help": "items to import, comma-separated kind:uid (e.g. section:risks)"}), ack)
     cmd("add-page", "add a page (a section) to a flexible document's entry", pid, (("entry",), {}), (("section",), {"help": "section uid"}),
         (("--values",), {"help": "JSON of the page's field values, @file or -"}), (("--position",), {"type": int, "help": "where to put it (0 = first; default last)"}))
-    cmd("entries", "a project's entries, newest first", pid, (("--content-type",), {}),
+    cmd("entries", "a project's entries, with optional sort and publish-status filter", pid, (("--content-type",), {}),
         (("--search", "--q"), {"dest": "q", "help": "words in the title or any text field (each found entry's match says where)"}),
+        (("--sort",), {"choices": ["updated_desc", "updated_asc", "title_asc", "title_desc", "created_desc", "created_asc"]}),
+        (("--publish-status",), {"choices": ["published", "unpublished", "stale"]}),
+        (("--environment",), {"help": "environment uid to combine with --publish-status"}),
         (("--limit",), {"type": int, "default": 100}))
     cmd("entry", "one entry", pid, (("entry",), {}))
     cmd("create-entry", "a new draft entry", pid, (("content_type",), {}), (("fields",), {"help": "JSON object of field values, @file or -"}))
@@ -2652,7 +2819,15 @@ def main(argv: list[str] | None = None) -> int:
         (("stage",), {"help": "its name or key"}), (("--name",), {}), (("--moved-in-by",), roles_arg), (("--moved-out-by",), roles_arg),
         (("--before",), {"help": "move it before this stage of its own"}), (("--last",), {"action": "store_true", "help": "move it last"}))
     cmd("remove-stage", "remove one of the project's own stages (no entries may be in it)", pid, (("stage",), {"help": "its name or key"}))
-    cmd("publish", "publish the saved entry", pid, (("entry",), {}), (("--env",), {"default": "production", "help": "comma-separated environment uids"}))
+    cmd("duplicate-entry", "duplicate a live entry as a new draft", pid, (("entry",), {}),
+        (("--title",), {"help": "override the copy's title"}),
+        (("--no-translations",), {"action": "store_true", "help": "skip copying translations"}))
+    cmd("where-used", "list live entries that reference this entry", pid, (("entry",), {}))
+    cmd("publish-check", "check outgoing references before publishing", pid, (("entry",), {}),
+        (("--env",), {"default": "production", "help": "target environment uid"}))
+    cmd("publish", "publish the saved entry", pid, (("entry",), {}),
+        (("--env",), {"default": "production", "help": "comma-separated environment uids"}),
+        (("--with-references",), {"action": "store_true", "help": "also publish unpublished or outdated referenced entries atomically"}))
     cmd("unpublish", "take an entry off environments", pid, (("entry",), {}), (("--env",), {"default": "production"}))
     at = (("--at",), {"required": True, "help": "when: ISO 8601, e.g. 2026-12-24T09:00 (local time) or 2026-12-24T15:00Z"})
     cmd("schedule-publish", "publish the entry later, as saved then", pid, (("entry",), {}), at, (("--env",), {"default": "production", "help": "comma-separated environment uids"}))
@@ -2779,8 +2954,16 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "delete-project": result = g.delete_project(project(), args.confirm)
             elif c == "content-types": result = g.content_types(project())
             elif c == "content-type": result = g.content_type(project(), args.uid)
-            elif c == "create-content-type": result = g.create_content_type(project(), read_json(args.definition))
-            elif c == "update-content-type": result = g.update_content_type(project(), args.uid, read_json(args.changes), args.acknowledge, args.remove_from_templates)
+            elif c == "create-content-type":
+                defn = read_json(args.definition)
+                if args.singleton:
+                    defn = {**defn, "singleton": True}
+                result = g.create_content_type(project(), defn)
+            elif c == "update-content-type":
+                changes = read_json(args.changes)
+                if args.singleton is not None:
+                    changes = {**changes, "singleton": args.singleton}
+                result = g.update_content_type(project(), args.uid, changes, args.acknowledge, args.remove_from_templates)
             elif c == "move-field":
                 result = g.move_field(project(), args.content_type, args.field, args.into, args.after, args.acknowledge, args.global_field)
             elif c == "copy-field":
@@ -2792,6 +2975,11 @@ def main(argv: list[str] | None = None) -> int:
                 result = g.auto_id_field(project(), args.content_type, args.field, args.prefix, args.digits, args.start, args.recount,
                                          args.parent, args.children, args.acknowledge)
             elif c == "print-as-table": result = g.print_as_table(project(), args.content_type, args.field, not args.off)
+            elif c == "taxonomies": result = g.taxonomies(project())
+            elif c == "taxonomy": result = g.taxonomy(project(), args.uid)
+            elif c == "create-taxonomy": result = g.create_taxonomy(project(), read_json(args.definition))
+            elif c == "update-taxonomy": result = g.update_taxonomy(project(), args.uid, read_json(args.changes))
+            elif c == "delete-taxonomy": result = g.delete_taxonomy(project(), args.uid)
             elif c == "global-fields": result = g.global_fields(project())
             elif c == "create-global-field": result = g.create_global_field(project(), read_json(args.definition))
             elif c == "global-field": result = g.global_field(project(), args.uid)
@@ -2835,7 +3023,15 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "create-team": result = g.create_team(args.name, args.description, args.owner)
             elif c == "update-team": result = g.update_team(args.team, args.name, args.description)
             elif c == "update-project": result = g.update_project(project(), args.name, args.description)
-            elif c == "audit-log": result = g.audit_log(project(), args.limit, args.before)
+            elif c == "overview": result = g.overview(project())
+            elif c in ("audit-log", "audit"):
+                result = g.audit_log(project(), args.limit, args.before, args.action, args.actor_id, args.target_type, args.from_date, args.to_date, args.q)
+            elif c == "export-audit":
+                result = g.export_audit_log(project(), args.format, args.out, args.action, args.actor_id, args.target_type, args.from_date, args.to_date, args.q)
+            elif c == "org-audit":
+                result = g.org_audit_log(args.scope, args.project_id, args.team_id, args.limit, args.before, args.action, args.actor_id, args.target_type, args.from_date, args.to_date, args.q)
+            elif c == "export-org-audit":
+                result = g.export_org_audit_log(args.format, args.out, args.scope, args.project_id, args.team_id, args.action, args.actor_id, args.target_type, args.from_date, args.to_date, args.q)
             elif c == "library": result = g.library(args.team)
             elif c == "save-to-library": result = g.save_to_library(project(), args.kind, args.uid)
             elif c == "remove-from-library": result = g.remove_from_library(args.team, args.item)
@@ -2856,11 +3052,12 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "end-session": result = g.end_session(args.session)
             elif c == "end-other-sessions": result = g.end_other_sessions()
             elif c == "environments": result = g.environments(project())
-            elif c == "add-environment": result = g.create_environment(project(), args.uid, args.name)
+            elif c == "add-environment": result = g.create_environment(project(), args.uid, args.name, args.base_url)
             elif c == "rename-environment": result = g.rename_environment(project(), args.uid, args.name)
+            elif c == "set-environment-url": result = g.update_environment(project(), args.uid, base_url=args.site_url, clear_base_url=args.clear)
             elif c == "delete-environment": result = g.delete_environment(project(), args.uid, args.confirm)
             elif c == "delivery-tokens": result = g.delivery_tokens(project())
-            elif c == "create-delivery-token": result = g.create_delivery_token(project(), args.name, args.env, args.expires)
+            elif c == "create-delivery-token": result = g.create_delivery_token(project(), args.name, args.env, args.expires, args.preview)
             elif c == "revoke-delivery-token": result = g.revoke_delivery_token(project(), args.delivery_token)
             elif c == "webhooks": result = g.webhooks(project())
             elif c == "create-webhook":
@@ -2907,7 +3104,7 @@ def main(argv: list[str] | None = None) -> int:
                 else: result = g.delete_section(tid, args.uid, args.acknowledge)
             elif c == "add-page":
                 result = g.add_page(project(), args.entry, args.section, read_json(args.values) if args.values else None, args.position)
-            elif c == "entries": result = g.entries(project(), args.content_type, args.q, args.limit)
+            elif c == "entries": result = g.entries(project(), args.content_type, args.q, args.limit, 0, args.sort, args.publish_status, args.environment)
             elif c == "entry": result = g.entry(project(), args.entry)
             elif c == "create-entry": result = g.create_entry(project(), args.content_type, read_json(args.fields))
             elif c == "update-entry": result = g.update_entry(project(), args.entry, read_json(args.fields), merge=not args.replace)
@@ -2940,7 +3137,14 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "change-stage":
                 result = g.change_stage(project(), args.stage, args.name, split_list(args.moved_in_by), split_list(args.moved_out_by), args.before, args.last)
             elif c == "remove-stage": result = g.remove_stage(project(), args.stage)
-            elif c == "publish": result = g.publish(project(), args.entry, args.env.split(","))
+            elif c == "duplicate-entry":
+                result = g.duplicate_entry(project(), args.entry, args.title, copy_translations=not args.no_translations)
+            elif c == "where-used":
+                result = g.where_used(project(), args.entry)
+            elif c == "publish-check":
+                result = g.publish_check(project(), args.entry, args.env)
+            elif c == "publish":
+                result = g.publish(project(), args.entry, args.env.split(","), include_references=bool(args.with_references))
             elif c == "unpublish": result = g.unpublish(project(), args.entry, args.env.split(","))
             elif c in ("schedule-publish", "schedule-unpublish"):
                 result = g.schedule(project(), args.entry, c.removeprefix("schedule-"), args.env.split(","), args.at)

@@ -9,8 +9,10 @@ import usersRouter from './routes/users';
 import teamsRouter from './routes/teams';
 import projectsRouter from './routes/projects';
 import deliveryRouter from './routes/delivery';
+import previewRouter from './routes/preview';
 import settingsRouter from './routes/settings';
 import notificationsRouter from './routes/notifications';
+import auditRouter from './routes/audit';
 import { publicAssets } from './routes/assets';
 import { drawioFiles, publicDiagrams } from './routes/diagrams';
 import { drawioDir } from './services/render/diagram';
@@ -58,6 +60,7 @@ export function createApp() {
   app.use('/api/projects', projectsRouter);
   app.use('/api/settings', settingsRouter);
   app.use('/api/notifications', notificationsRouter);
+  app.use('/api/audit', auditRouter);
 
   // Unknown API routes get a JSON 404 rather than falling through to the client.
   app.use('/api', (_req, res) => {
@@ -66,6 +69,8 @@ export function createApp() {
 
   // The headless Delivery API: delivery tokens, open CORS (see routes/delivery.ts).
   app.use('/v1/delivery', deliveryRouter);
+  // The Preview Delivery API: preview tokens (gpt_…), live drafts (see routes/preview.ts).
+  app.use('/v1/preview', previewRouter);
   app.use('/v1/assets', publicAssets);   // signed asset URLs (routes/assets.ts)
   app.use('/v1/diagrams', publicDiagrams);   // signed diagram pictures (routes/diagrams.ts)
   app.use('/v1', (_req, res) => {

@@ -13,6 +13,7 @@ the address they come from) any call answers 429 `rate_limited` with `Retry-Afte
 |---|---|
 | `GET /auth/me` | the token's owner; `mustChangePassword` true when they hold a temporary password from an org admin: until they change it (`PATCH /auth/password {currentPassword, newPassword}`, which clears it), every other call answers 403 `password_change_required`, through tokens too |
 | `GET /teams` · `POST /teams {name, slug?, description?, ownerId?}` (org admins) | teams (the first team owner defaults to you) |
+| `GET P/taxonomies` · `GET P/taxonomies/:uid` · `POST P/taxonomies {name, uid?, description?, terms?}` · `PUT P/taxonomies/:uid {name, description?, terms, version}` · `DELETE P/taxonomies/:uid` | project taxonomies & hierarchical terms (`taxonomies.manage`; 409 `taxonomy_in_use` when referenced); `GET P/entries?taxonomy=<uid>&term=<termUid>` filters hierarchically; Delivery: `GET /v1/delivery/taxonomies`, `GET /v1/delivery/taxonomies/:uid`, `$under` in `where` / `under` in GraphQL |
 | `GET /teams/:t` · `PATCH /teams/:t {name?, description?}` | a team |
 | `GET /teams/:t/deletion` · `DELETE /teams/:t {confirm: <team slug>}` (team owners) | what deleting the team would delete (`projects`, counts of `entries`, `contentTypes`, `assets`…); deleting it with all its projects, content and files (400 `confirmation_required` without the right slug; can't be undone) |
 | `GET /teams/:t/members` · `POST /teams/:t/members {userId, teamRole?}` · `PATCH …/members/:userId {teamRole}` · `DELETE …/members/:userId` | team members; `teamRole` is `team_owner`, `team_admin` or `member` (changes: team admins and owners; only owners give, change or remove `team_owner`; find the userId with `/users/directory` or `/users/lookup`) |
@@ -80,7 +81,10 @@ type invalid (e.g. over the field limit) is a 400 `invalid_sections`.
 | `PUT P/entries/:id/translations/:locale {fields, version}` · `DELETE …?version=` | a translation |
 | `POST P/entries/:id/workflow {to: "in_review" \| "approved" \| "draft" \| "stage:…", version, comment?}` | stage: one of the entry's `actions.transitions` (`{to, label, requiresValid}`); entries carry `workflowStage` and `stageName` |
 | `GET P/workflow` · `PUT P/workflow {stages: [{key?, name, enter, leave}], version}` | the project's workflow: `{workflow: [{stage, name, entries}] (every stage in order), stages: [{key, name, enter, leave, enterNames, leaveNames, entries}], version, canManage}`. Its own stages sit between In review and Approved; `enter` / `leave` are the roles that may move entries into / out of each (owners always may). `PUT` (owners) is the whole list, in order: an existing stage keeps its `key` (so its entries stay), a new one has none. 409 `stage_in_use` removing a stage with entries, `stale_workflow` for an old `version` |
-| `POST P/entries/:id/publish {environments, version}` · `POST …/unpublish {environments}` | publishing |
+| `POST P/entries/:id/duplicate {title?, copyTranslations?}` | duplicate a live entry as a new draft (`201`, appends ` (copy)` unless `title` is given, clears unique fields, drops broken references) → entry + `clearedUniqueFields`, `droppedReferences` |
+| `GET P/entries/:id/references` | live entries referencing this entry ("Where used"): `{total, items: [{id, title, contentType, workflowStage, stageName, publishedIn, paths}]}` |
+| `GET P/entries/:id/publish-check?environment=env` | pre-flight check of outgoing references (up to 3 hops, cycle-safe): `{environment, items, summary: {unpublished, outdated, blocked, publishable}}` |
+| `POST P/entries/:id/publish {environments, version, includeReferences?, referenceIds?}` · `POST …/unpublish {environments}` | publishing (with `includeReferences: true` or `referenceIds`, publishes referenced entries atomically in one transaction; 409 `publish_problems` if any fail) |
 | `POST P/entries/bulk {action, entryIds (≤ 100), environments?, at?, to?}` | one thing to many entries: `action` publish / unpublish (`environments`; with `at`, scheduled for then), workflow (`to`), trash, or for entries in the Trash restore / delete_forever. Each entry is checked like doing it alone: `{results: [{id, title, ok, error?: {code, message}}]}` in the order given (codes such as `forbidden`, `not_found`, `invalid_entry`, `invalid_move`, `not_published`, `unique_conflict`). 400 for a request that's wrong as a whole (missing `environments` or `to`, an unknown environment, a past `at`) |
 | `POST P/entries/:id/schedule {action: publish\|unpublish, environment, at}` | publish or unpublish later (201: the scheduled action `{id, action, environment, at, status, entry, scheduledBy, canCancel}`). `at` is ISO 8601 with Z or an offset, in the future and within a year (400 otherwise); the same rights as doing it now (403). When it runs, the entry is published as saved then, as the scheduler; if it can't be, the action is `failed` with `error` |
 | `GET P/scheduled[?entry=id]` · `DELETE P/scheduled/:id` | `{upcoming (soonest first), recent (done/failed/cancelled, newest first)}` · cancel one that hasn't run (the scheduler, or whoever may do it to any entry; 409 `not_scheduled` once it has). Trashing an entry cancels its actions |
@@ -142,5 +146,16 @@ others). An `md` export that shows no pictures is the Markdown file alone (`text
 | `GET`/`POST P/tokens {name, environment, expiresAt?}` · `DELETE P/tokens/:id` | delivery tokens (for websites) |
 | `GET`/`POST P/webhooks` · `PUT`/`DELETE P/webhooks/:id` · `POST …/test` · `POST …/rotate-secret` · `GET …/deliveries` | webhooks |
 
-The public Delivery API (`/v1/delivery/…`, read-only, delivery tokens `gdt_…`) is separate; see
+The public Delivery API (`/v1/delivery/…`, read-only, delivery tokens `gdt_…`) and Preview Delivery API (`/v1/preview/…`, read-only live drafts, preview tokens `gpt_…`) are separate; see
 the app's README.
+
+## Governance, overview, and audit logs
+
+| | |
+|---|---|
+| `GET P/overview` | live project overview (stage counts, waiting for your review, stale published, scheduled, releases, recent activity) |
+| `GET P/audit?action=&actorId=&targetType=&from=&to=&q=&limit=&before=` | filtered, cursor-paginated project audit log (`X-Has-More`, `X-Next-Before`) |
+| `GET P/audit/export?format=csv\|json&…` | export filtered project audit log |
+| `GET /api/audit?scope=all\|org\|team\|project&projectId=&teamId=&…` | org-wide audit log (org admins): `{items, hasMore, nextBefore}` |
+| `GET /api/audit/export?format=csv\|json&…` | export filtered org-wide audit log (org admins) |
+| `GET P/entries?sort=updated_desc\|updated_asc\|title_asc\|title_desc\|created_desc\|created_asc&publishStatus=published\|unpublished\|stale&environment=` | sorted & publish-status filtered entries list (`staleIn`, `hasUnpublishedChanges`) |

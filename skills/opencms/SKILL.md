@@ -39,6 +39,9 @@ python3 scripts/opencms.py content-type "Demo Project" meeting_notes        # sc
 python3 scripts/opencms.py create-content-type "Demo Project" @press_release.json
 python3 scripts/opencms.py create-project "Demo Team" "Intranet"           # team admins; you own it
 python3 scripts/opencms.py update-global-field "Demo Project" address @address.json   # content types using it get it too
+python3 scripts/opencms.py taxonomies "Demo Project"                       # project taxonomies and hierarchical terms
+python3 scripts/opencms.py create-taxonomy "Demo Project" '{"name": "Categories", "terms": [{"uid": "engineering", "name": "Engineering"}]}'
+python3 scripts/opencms.py update-taxonomy "Demo Project" categories '{"terms": [...]}'   # also delete-taxonomy
 python3 scripts/opencms.py add-reusable-block "Demo Project" article body media_panel   # a reusable block as a block type of a blocks field
 python3 scripts/opencms.py reusable-block-updates "Demo Project" media_panel   # what its latest version would change; then apply-reusable-block
 python3 scripts/opencms.py create-block-group "Demo Project" '{"title": "Content blocks", "contentType": "report", "blocks": [...]}'   # a set of block options
@@ -68,7 +71,10 @@ python3 scripts/opencms.py restore-entry "Demo Project" <entry id>         # bac
 python3 scripts/opencms.py delete-entry "Demo Project" <entry id> --forever   # for good, with its history (entries.delete.any)
 python3 scripts/opencms.py empty-trash "Demo Project"                      # everything in the Trash, for good
 python3 scripts/opencms.py exports "Demo Project" <entry id>               # recent exports; download-export <id> --out ./
-python3 scripts/opencms.py publish "Demo Project" <entry id> --env staging,production
+python3 scripts/opencms.py duplicate-entry "Demo Project" <entry id> [--title "New draft"] [--no-translations]
+python3 scripts/opencms.py where-used "Demo Project" <entry id>            # live entries referencing this entry
+python3 scripts/opencms.py publish-check "Demo Project" <entry id> --env production   # check unpublished/outdated references
+python3 scripts/opencms.py publish "Demo Project" <entry id> --env staging,production [--with-references]
 python3 scripts/opencms.py schedule-publish "Demo Project" <entry id> --at 2026-12-24T09:00 --env production   # later, as saved then
 python3 scripts/opencms.py schedule-unpublish "Demo Project" <entry id> --at 2027-01-01T00:00Z   # --at: no zone = this computer's
 python3 scripts/opencms.py scheduled "Demo Project"                        # upcoming and recent (--entry <id>); failed ones say why
@@ -135,8 +141,8 @@ python3 scripts/opencms.py roles "Demo Project"                           # what
 python3 scripts/opencms.py set-role "Demo Project" editor --revoke entries.delete.any --grant templates.manage   # or --reset
 python3 scripts/opencms.py limit-role "Demo Project" author press_release blog_post   # or --all, or --none (read only)
 python3 scripts/opencms.py create-role "Demo Project" "Legal reviewer" --from editor   # rename-role, delete-role
-python3 scripts/opencms.py environments "Demo Project"                     # add-environment, rename-environment, delete-environment (--confirm)
-python3 scripts/opencms.py create-delivery-token "Demo Project" "Website" --env production   # shown once: only when asked
+python3 scripts/opencms.py environments "Demo Project"                     # add-environment [--base-url], rename-environment, set-environment-url [--clear], delete-environment (--confirm)
+python3 scripts/opencms.py create-delivery-token "Demo Project" "Website" --env production [--preview]   # shown once; --preview mints gpt_ for /v1/preview drafts
 python3 scripts/opencms.py create-webhook "Demo Project" "Search" https://example.com/hook --events entry.published   # secret shown once
 python3 scripts/opencms.py test-webhook "Demo Project" Search               # then webhook-deliveries; update-webhook, delete-webhook
 python3 scripts/opencms.py types "Demo Project" --out ./                    # the Delivery API's TypeScript types
@@ -259,6 +265,13 @@ The `api` command reaches every endpoint the app uses (see `reference/api.md`). 
   websites. When a source document has a figure caption ("Figure 3: Harbor layout"), set it with
   `set-caption` (or `import-diagram --caption`) rather than typing it as a paragraph; see
   "Captions" in `reference/content-model.md`.
+
+- **Governance, overview, and audit logs.** Use `overview` (`opencms_overview`) for a live summary
+  of workflow stage counts, items waiting for the user's review, stale published entries, scheduled
+  actions, and open releases. Use `audit` / `export-audit` (`opencms_audit`) and `org-audit` /
+  `export-org-audit` (`opencms_org_audit`, org admins) to filter and export audit trails as CSV or
+  JSON. `entries` (`opencms_list_entries`) supports `--sort` and `--publish-status` (`published`,
+  `unpublished`, `stale`).
 
 ## Reference
 

@@ -3,6 +3,7 @@ import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
 import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown';
 import RetentionIcon from '@mui/icons-material/AutoDeleteOutlined';
 import HelpOutlineIcon from '@mui/icons-material/HelpOutlineOutlined';
+import HistoryOutlinedIcon from '@mui/icons-material/HistoryOutlined';
 import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined';
 import KeyIcon from '@mui/icons-material/KeyOutlined';
 import LogoutIcon from '@mui/icons-material/LogoutOutlined';
@@ -35,6 +36,7 @@ import { NotificationBell } from './NotificationBell';
 const MENU_ICONS: Record<string, ReactNode> = {
   '/admin/users': <UsersIcon fontSize="small" />,
   '/admin/retention': <RetentionIcon fontSize="small" />,
+  '/admin/audit': <HistoryOutlinedIcon fontSize="small" />,
   '/account/settings': <SettingsIcon fontSize="small" />,
   '/account/tokens': <KeyIcon fontSize="small" />,
 };

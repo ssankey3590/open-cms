@@ -26,5 +26,8 @@ Select a field in the builder to see its settings:
   Tables, diagrams, images and lists of groups don't fit in a cell, so the setting says which are
   left out. Templates of your own decide for themselves: see
   [Designing a template](../../03-documents/02-templates/01-designing-a-template.md).
+- **Default value** (single-value text, multi-line text, number, checkbox, select and date fields
+  that aren't unique): pre-filled when a new entry (or a new group/block item) is created, unless
+  a value is provided explicitly.
 - Limits for its type, such as maximum length, minimum and maximum numbers, and earliest and latest
-  dates.
+  dates (or date-times when **Include time** is enabled).

@@ -10,9 +10,11 @@ import { TeamPage } from './pages/TeamPage';
 import { ProjectPage } from './pages/project/ProjectPage';
 import { UsersPage } from './pages/UsersPage';
 import { RetentionPage } from './pages/RetentionPage';
+import { OrgAuditPage } from './pages/OrgAuditPage';
 import { AccessTokensPage } from './pages/AccessTokensPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { BlockGroupBuilderPage, ReusableBlockBuilderPage, SchemaBuilderPage, SectionBuilderPage } from './pages/schema/SchemaBuilderPage';
+import { TaxonomyEditorPage } from './pages/taxonomies/TaxonomyEditorPage';
 import { EntryEditorPage } from './pages/entries/EntryEditorPage';
 import { TemplateEditorPage } from './pages/templates/TemplateEditorPage';
 import { Loading } from './components/ui';
@@ -37,12 +39,14 @@ function AppRoutes() {
           <Route path="/projects/:projectId/global-fields/:uid" element={<ProtectedRoute><SchemaBuilderPage kind="global-field" /></ProtectedRoute>} />
           <Route path="/projects/:projectId/reusable-blocks/:uid" element={<ProtectedRoute><ReusableBlockBuilderPage /></ProtectedRoute>} />
           <Route path="/projects/:projectId/block-groups/:uid" element={<ProtectedRoute><BlockGroupBuilderPage /></ProtectedRoute>} />
+          <Route path="/projects/:projectId/taxonomies/:uid" element={<ProtectedRoute><TaxonomyEditorPage /></ProtectedRoute>} />
           <Route path="/projects/:projectId/entries/:entryId" element={<ProtectedRoute><EntryEditorPage /></ProtectedRoute>} />
           <Route path="/projects/:projectId/templates/:templateId" element={<ProtectedRoute><TemplateEditorPage /></ProtectedRoute>} />
           <Route path="/account/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
           <Route path="/account/tokens" element={<ProtectedRoute><AccessTokensPage /></ProtectedRoute>} />
           <Route path="/admin/users" element={<ProtectedRoute requireOrgAdmin><UsersPage /></ProtectedRoute>} />
           <Route path="/admin/retention" element={<ProtectedRoute requireOrgAdmin><RetentionPage /></ProtectedRoute>} />
+          <Route path="/admin/audit" element={<ProtectedRoute requireOrgAdmin><OrgAuditPage /></ProtectedRoute>} />
           {/* No sign-in needed: it's how-to help, and it opens in its own tab. */}
           <Route path="/help/*" element={<Suspense fallback={<Loading />}><HelpPage /></Suspense>} />
           <Route path="*" element={<Navigate to="/" replace />} />

@@ -2,7 +2,7 @@
 // Zod at the route edge, so these types describe what is already in the database.
 import type { ObjectId } from 'mongodb';
 import type {
-  AssetKind, BlockDef, CustomRole, CustomStage, IdCounters, NotificationSettings, NotificationType, DocxTag, FieldDef, FieldMove, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, TeamRole, TemplateBlock,
+  AssetKind, BlockDef, CustomRole, CustomStage, IdCounters, NotificationSettings, NotificationType, DocxTag, FieldDef, FieldMove, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, TaxonomyTerm, TeamRole, TemplateBlock,
   TemplateTheme, Translations, UserPreferences, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
@@ -84,6 +84,9 @@ export interface ContentTypeDoc {
   title: string;
   description: string;
   titleField: string;      // top-level required text field used as the entry's display name
+  urlPattern?: string;     // optional preview/site URL pattern, e.g. /articles/{{slug}}
+  singleton?: boolean;     // true: at most one live entry (e.g. Site Settings, Homepage)
+  singletonVersion?: number; // bumped in singleton create/restore transactions so concurrent creates conflict
   schema: FieldDef[];      // may reference global fields by uid
   formLayout?: FormLayout; // entry form steps; missing (Phase 1 documents) = single page
   version: number;         // bumped on every save, including global field changes it inherits
@@ -100,6 +103,21 @@ export interface GlobalFieldDoc {
   title: string;
   description: string;
   schema: FieldDef[];      // can't reference other global fields
+  version: number;
+  createdBy: ObjectId;
+  updatedBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// Project-scoped vocabulary of hierarchical terms (shared/taxonomies.ts).
+export interface TaxonomyDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  uid: string;
+  name: string;
+  description: string;
+  terms: TaxonomyTerm[];
   version: number;
   createdBy: ObjectId;
   updatedBy: ObjectId;
@@ -202,6 +220,7 @@ export interface EntryDoc {
   fields: Record<string, unknown>;      // in the project's default locale
   translations?: Translations;          // other locales' translatable fields (only what's translated)
   assetIds?: ObjectId[];        // assets its fields (and translations) use (for "where is this asset used?")
+  referencedIds?: ObjectId[];   // entries its reference fields (and translations) link to (for "where is this entry used?")
   version: number;              // bumped on every save and workflow change; stale → 409
   workflowStage: WorkflowStage;
   createdBy: ObjectId;
@@ -239,8 +258,9 @@ export interface EntryVersionDoc {
   workflowStage: WorkflowStage;
   // moved: a content type save moved fields, and their values; restored_from_trash: back from the Trash, as a draft;
   // ids_assigned: a content type save numbered (or rewrote) its lists' Auto IDs; ids_recounted: Recount IDs on request
-  reason: 'created' | 'updated' | 'restored' | 'workflow' | 'moved' | 'restored_from_trash' | 'ids_assigned' | 'ids_recounted';
+  reason: 'created' | 'updated' | 'restored' | 'workflow' | 'moved' | 'restored_from_trash' | 'ids_assigned' | 'ids_recounted' | 'duplicated';
   restoredFrom?: number;
+  duplicatedFrom?: ObjectId;
   transition?: { from: WorkflowStage; to: WorkflowStage };
   comment?: string;
   createdBy: ObjectId;
@@ -320,6 +340,7 @@ export interface EnvironmentDoc {
   projectId: ObjectId;
   uid: string;                  // in delivery URLs; immutable
   name: string;
+  baseUrl?: string;             // optional site URL for "Open on site" and Frontend preview
   createdAt: Date;
 }
 
@@ -440,6 +461,7 @@ export interface DeliveryTokenDoc {
   projectId: ObjectId;
   environment: string;
   name: string;
+  preview?: boolean;            // true: gpt_ token for /v1/preview drafts; false/absent: gdt_ for /v1/delivery
   hash: string;                 // sha256, hex
   display: string;              // the first characters, to tell tokens apart
   createdBy: ObjectId;
@@ -543,6 +565,7 @@ export interface TeamBlueprintDoc {
   schema: FieldDef[];
   // Content types only: what's copied along with them.
   titleField?: string;
+  singleton?: boolean;
   formLayout?: FormLayout;
   templates?: { name: string; layout: TemplateBlock[]; theme: TemplateTheme; page: PageSettings }[];
   globalFields?: { uid: string; title: string; description: string; schema: FieldDef[] }[];

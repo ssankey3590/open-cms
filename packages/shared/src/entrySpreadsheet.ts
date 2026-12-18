@@ -18,6 +18,7 @@ import type { EntryValues } from './entries';
 import { isMarkdownField, markdownFieldDoc } from './markdownText';
 import { richTextPlain } from './richText';
 import type { TableValue } from './tables';
+import { termLabel, type TaxonomyMap } from './taxonomies';
 import { stageLabel, type WorkflowStage } from './workflow';
 
 export const ENTRY_SPREADSHEET_LIMITS = {
@@ -26,7 +27,7 @@ export const ENTRY_SPREADSHEET_LIMITS = {
 } as const;
 
 // Child IDs are export only: the server works them out from the Parent IDs.
-export const SPREADSHEET_FIELD_TYPES: readonly FieldType[] = ['text', 'multiline', 'rich_text', 'number', 'boolean', 'date', 'select', 'reference', 'auto_id', 'parent_id', 'child_ids'];
+export const SPREADSHEET_FIELD_TYPES: readonly FieldType[] = ['text', 'multiline', 'rich_text', 'number', 'boolean', 'date', 'select', 'taxonomy', 'reference', 'auto_id', 'parent_id', 'child_ids'];
 
 // One column: `key` is the field's uid path ("contact.email"; a block's fields include the
 // block type: "pages.quote.author"), or one of the entry details ("$id"…).
@@ -124,10 +125,11 @@ export function unknownColumns(schema: FieldDef[], keys: string[]): string[] {
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 // One value as text ('' when there's nothing to show).
-function formatOne(value: unknown, field: FieldDef, refs: Record<string, string>): string {
+function formatOne(value: unknown, field: FieldDef, refs: Record<string, string>, taxonomies: TaxonomyMap): string {
   if (value === undefined || value === null || value === '') return '';
   switch (field.type) {
     case 'select': return field.options.choices.find(c => c.value === value)?.label ?? String(value);
+    case 'taxonomy': return termLabel(taxonomies[field.taxonomy]?.terms, String(value));
     case 'reference': return refs[String(value)] ?? '';   // a missing entry shows nothing, as in documents
     case 'boolean': return typeof value === 'boolean' ? (value ? 'Yes' : 'No') : '';
     case 'rich_text': return richTextPlain(value);
@@ -171,14 +173,14 @@ function detail(key: string, e: SpreadsheetEntry): string {
 // The table to write: a heading row, then a row per entry. `keys` are columns of
 // `schema` (unknown ones are left out; check with unknownColumns first), in the order
 // given; `refs` the titles of referenced entries, by id.
-export function entriesToTable(schema: FieldDef[], entries: SpreadsheetEntry[], keys: string[], refs: Record<string, string> = {}): TableValue {
+export function entriesToTable(schema: FieldDef[], entries: SpreadsheetEntry[], keys: string[], refs: Record<string, string> = {}, taxonomies: TaxonomyMap = {}): TableValue {
   const fields = new Map(columnSpecs(schema).specs.map(c => [c.key, c]));
   const details = new Map(ENTRY_DETAIL_COLUMNS.map(c => [c.key, c]));
   const columns = keys.flatMap((k): { label: string; cell: (e: SpreadsheetEntry) => string }[] => {
     const f = fields.get(k);
     if (f) {
       return [{ label: f.label, cell: e => {
-        const out = lines(e.fields, f.steps, 0, v => formatOne(v, f.field, refs));
+        const out = lines(e.fields, f.steps, 0, v => formatOne(v, f.field, refs, taxonomies));
         while (out.length && out[out.length - 1] === '') out.pop();
         return fit(out.join('\n'));
       } }];

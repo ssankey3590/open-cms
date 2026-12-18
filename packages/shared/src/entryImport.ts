@@ -19,6 +19,7 @@ import { BLOCK_KEY, type FieldDef } from './fields';
 import { ENTRY_ID_PATTERN, type EntryValues } from './entries';
 import { ENTRY_DETAIL_COLUMNS, ENTRY_SPREADSHEET_LIMITS, columnSpecs, type ColumnSpec } from './entrySpreadsheet';
 import type { TableValue } from './tables';
+import type { TaxonomyMap } from './taxonomies';
 
 export const ENTRY_IMPORT_LIMITS = { maxRows: ENTRY_SPREADSHEET_LIMITS.maxEntries } as const;
 
@@ -74,7 +75,7 @@ export function importColumns(schema: FieldDef[], header: string[]): ImportColum
 // The empty value of a field, as forms hold it.
 function emptyValue(f: FieldDef): unknown {
   if (f.multiple) return [];
-  return ['text', 'multiline', 'date', 'select'].includes(f.type) ? '' : null;
+  return ['text', 'multiline', 'date', 'select', 'taxonomy'].includes(f.type) ? '' : null;
 }
 
 const plainToRichText = (text: string) => ({
@@ -87,7 +88,7 @@ type Parsed = { value: unknown } | { problem: string };
 const YES = ['yes', 'true', '1', 'y'];
 const NO = ['no', 'false', '0', 'n'];
 
-function parseOne(text: string, f: FieldDef, refs: ReferenceCandidate[]): Parsed {
+function parseOne(text: string, f: FieldDef, refs: ReferenceCandidate[], taxonomies: TaxonomyMap): Parsed {
   const t = text.trim();
   switch (f.type) {
     case 'number': {
@@ -101,6 +102,12 @@ function parseOne(text: string, f: FieldDef, refs: ReferenceCandidate[]): Parsed
     case 'select': {
       const choice = f.options.choices.find(c => norm(c.label) === norm(t)) ?? f.options.choices.find(c => norm(c.value) === norm(t));
       return choice ? { value: choice.value } : { problem: `"${t}" isn’t one of the choices (${f.options.choices.map(c => c.label).join(', ')})` };
+    }
+    case 'taxonomy': {
+      const terms = taxonomies[f.taxonomy]?.terms ?? [];
+      const found = terms.find(x => norm(x.name) === norm(t)) ?? terms.find(x => norm(x.uid) === norm(t));
+      if (found) return { value: found.uid };
+      return terms.length ? { problem: `"${t}" isn’t a term in "${taxonomies[f.taxonomy]?.name ?? f.taxonomy}"` } : { value: t };
     }
     case 'reference': {
       if (ENTRY_ID_PATTERN.test(t)) return { value: t };
@@ -119,7 +126,7 @@ const split = (text: string, depth: number) => text.split(depth === 0 ? '\n' : '
 // Puts a cell's text at `steps` under `target`, reading it per field; `depth` is how many
 // lists the path has gone through (the first splits lines, the next commas).
 function place(target: Record<string, unknown>, fields: FieldDef[], steps: ColumnSpec['steps'], i: number, text: string, depth: number,
-  refs: ReferenceCandidate[], problem: (message: string) => void) {
+  refs: ReferenceCandidate[], taxonomies: TaxonomyMap, problem: (message: string) => void) {
   const step = steps[i]!;
   if (!('field' in step)) return;
   const f = fields.find(x => x.uid === step.field);
@@ -132,7 +139,7 @@ function place(target: Record<string, unknown>, fields: FieldDef[], steps: Colum
     const parts = f.multiple ? split(text, depth).filter(p => p.trim() !== '') : [text];
     const values: unknown[] = [];
     for (const part of parts) {
-      const parsed = parseOne(part, f, refs);
+      const parsed = parseOne(part, f, refs, taxonomies);
       if ('problem' in parsed) problem(parsed.problem);
       else values.push(parsed.value);
     }
@@ -141,14 +148,14 @@ function place(target: Record<string, unknown>, fields: FieldDef[], steps: Colum
   }
   if (f.type === 'group' && !f.multiple) {
     const inner = isObject(target[key]) ? target[key] as Record<string, unknown> : (target[key] = {}) as Record<string, unknown>;
-    place(inner, f.fields, steps, i + 1, text, depth, refs, problem);
+    place(inner, f.fields, steps, i + 1, text, depth, refs, taxonomies, problem);
     return;
   }
   const list = Array.isArray(target[key]) ? target[key] as Record<string, unknown>[] : (target[key] = []) as Record<string, unknown>[];
   if (text === '') return;
   const parts = split(text, depth);
   if (f.type === 'group') {
-    parts.forEach((part, j) => place(list[j] ??= {}, f.fields, steps, i + 1, part, depth + 1, refs, problem));
+    parts.forEach((part, j) => place(list[j] ??= {}, f.fields, steps, i + 1, part, depth + 1, refs, taxonomies, problem));
   } else if (f.type === 'blocks') {
     const b = steps[i + 1];
     const def = b && 'block' in b ? f.blocks.find(x => x.uid === b.block) : undefined;
@@ -157,7 +164,7 @@ function place(target: Record<string, unknown>, fields: FieldDef[], steps: Colum
     parts.forEach((part, j) => {
       let item = ofType[j];
       if (!item) list.push(item = ofType[j] = { [BLOCK_KEY]: def.uid });
-      place(item, def.fields, steps, i + 2, part, depth + 1, refs, problem);
+      place(item, def.fields, steps, i + 2, part, depth + 1, refs, taxonomies, problem);
     });
   }
 }
@@ -182,7 +189,7 @@ export function referenceTitles(schema: FieldDef[], table: TableValue): string[]
 
 // Each row that isn't empty, read into values (only the fields its columns hold), with what
 // couldn't be read. `refs`: the entries reference cells may name (by title).
-export function importRows(schema: FieldDef[], table: TableValue, refs: ReferenceCandidate[]): ImportRow[] {
+export function importRows(schema: FieldDef[], table: TableValue, refs: ReferenceCandidate[], taxonomies: TaxonomyMap = {}): ImportRow[] {
   const columns = importColumns(schema, table.header);
   const specs = new Map(columnSpecs(schema).specs.map(s => [s.key, s]));
   const out: ImportRow[] = [];
@@ -202,7 +209,7 @@ export function importRows(schema: FieldDef[], table: TableValue, refs: Referenc
         return;
       }
       const spec = specs.get(c.key)!;
-      place(row.values, schema, spec.steps, 0, text, 0, refs, problem);
+      place(row.values, schema, spec.steps, 0, text, 0, refs, taxonomies, problem);
     });
     out.push(row);
   });

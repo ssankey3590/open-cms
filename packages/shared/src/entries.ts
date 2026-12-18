@@ -8,11 +8,13 @@ import {
   SCHEMA_LIMITS,
   UID_PATTERN,
   isValidDate,
+  normalizeDateTime,
   resolveSchema,
   type FieldDef,
   type GlobalFieldMap,
   type TextFormat,
 } from './fields';
+import { slugify } from './org';
 import { isRichTextEmpty, richTextDiagrams, richTextImages, sanitizeRichText } from './richText';
 import { TABLE_LIMITS, isTableEmpty, matchesColumns, type TableValue } from './tables';
 import { DEFAULT_PATTERN_MESSAGE, matchesTextPattern } from './textPattern';
@@ -84,7 +86,20 @@ function scalarSchema(f: FieldDef, opts: EntryValidatorOptions): z.ZodMiniType {
       }));
     }
     case 'date': {
-      const { min, max } = f.options ?? {};
+      const { min, max, includeTime } = f.options ?? {};
+      if (includeTime) {
+        const minNorm = min ? normalizeDateTime(min) : null;
+        const maxNorm = max ? normalizeDateTime(max) : null;
+        return z.pipe(
+          z.string().check(z.superRefine((v, ctx) => {
+            const norm = normalizeDateTime(v);
+            if (!norm) return ctx.addIssue({ code: 'custom', message: 'Enter a valid date and time' });
+            if (minNorm && norm < minNorm) ctx.addIssue({ code: 'custom', message: `On or after ${min}` });
+            if (maxNorm && norm > maxNorm) ctx.addIssue({ code: 'custom', message: `On or before ${max}` });
+          })),
+          z.transform(v => normalizeDateTime(v) ?? v),
+        );
+      }
       return z.string().check(z.superRefine((v, ctx) => {
         if (!isValidDate(v)) return ctx.addIssue({ code: 'custom', message: 'Enter a valid date' });
         if (min && v < min) ctx.addIssue({ code: 'custom', message: `On or after ${min}` });
@@ -95,6 +110,8 @@ function scalarSchema(f: FieldDef, opts: EntryValidatorOptions): z.ZodMiniType {
       const values = f.options.choices.map(c => c.value);
       return z.string().check(z.refine(v => values.includes(v), 'Choose one of the options'));
     }
+    case 'taxonomy':
+      return z.string().check(z.regex(UID_PATTERN, 'Choose a term'));
     case 'reference':
       return z.string().check(z.regex(ENTRY_ID_PATTERN, 'Choose an entry'));
     case 'asset':
@@ -122,14 +139,19 @@ function scalarSchema(f: FieldDef, opts: EntryValidatorOptions): z.ZodMiniType {
 }
 
 // A scalar value that may be left empty ('' / null), but must be valid when filled in.
+// Preserves transformations from `item` (such as date-time UTC normalization).
 function emptyOr(item: z.ZodMiniType, required: boolean): z.ZodMiniType {
-  return z.unknown().check(z.superRefine((v, ctx) => {
+  return z.pipe(z.unknown(), z.transform((v: unknown, ctx) => {
     if (isEmpty(v)) {
-      if (required) ctx.addIssue({ code: 'custom', message: 'Required' });
-      return;
+      if (required) ctx.issues.push({ code: 'custom', message: 'Required', input: v });
+      return v;
     }
     const r = item.safeParse(v);
-    if (!r.success) r.error.issues.forEach(i => ctx.addIssue({ code: 'custom', message: i.message, path: i.path }));
+    if (!r.success) {
+      r.error.issues.forEach(i => ctx.issues.push({ code: 'custom', message: i.message, path: i.path, input: v }));
+      return v;
+    }
+    return r.data;
   }));
 }
 
@@ -302,14 +324,18 @@ function fieldSchema(f: FieldDef, opts: EntryValidatorOptions): z.ZodMiniType {
   if (f.multiple) {
     // A draft may hold list items that haven't been filled in yet.
     const listItem = opts.partial && isScalar ? emptyOr(item, false) : item;
+    const minItems = f.type === 'taxonomy' && !opts.partial ? f.options?.minItems : undefined;
+    const maxItems = f.type === 'taxonomy' && f.options?.maxItems !== undefined ? f.options.maxItems : SCHEMA_LIMITS.maxListItems;
     const list = z.array(listItem).check(
-      z.maxLength(SCHEMA_LIMITS.maxListItems, `At most ${SCHEMA_LIMITS.maxListItems} items`),
+      z.maxLength(maxItems, `At most ${maxItems} items`),
       ...(required ? [z.minLength(1, f.type === 'group' ? 'Add at least one item' : 'Required')] : []),
+      ...(minItems !== undefined ? [z.minLength(minItems, `Choose at least ${minItems} item${minItems === 1 ? '' : 's'}`)] : []),
       ...(f.type === 'select' ? [z.refine<unknown[]>(vs => new Set(vs).size === vs.length, 'Each choice can be selected once')] : []),
+      ...(f.type === 'taxonomy' ? [z.refine<unknown[]>(vs => new Set(vs).size === vs.length, 'Each term can be selected once')] : []),
       ...idListChecks(f),
     );
     // A missing list is the same as an empty one.
-    return required ? z.pipe(z.transform((v: unknown) => v ?? []), list) : z.optional(list);
+    return required || minItems !== undefined ? z.pipe(z.transform((v: unknown) => v ?? []), list) : z.optional(list);
   }
 
   if (!isScalar) return required ? item : z.optional(item);
@@ -346,6 +372,28 @@ export function entryErrors(error: z.core.$ZodError): Record<string, string> {
   for (const issue of error.issues) {
     const key = issue.path.join('.');
     out[key] ??= issue.message;
+  }
+  return out;
+}
+
+// Every taxonomy term in `values` (resolved schema): its dotted path, taxonomy uid and term uid.
+export function collectTaxonomyTerms(schema: FieldDef[], values: EntryValues, prefix = ''): { path: string; taxonomy: string; term: string }[] {
+  const out: { path: string; taxonomy: string; term: string }[] = [];
+  for (const f of schema) {
+    const path = prefix ? `${prefix}.${f.uid}` : f.uid;
+    const v = values?.[f.uid];
+    const items = f.multiple ? (Array.isArray(v) ? v : []) : [v];
+    items.forEach((item, i) => {
+      const at = f.multiple ? `${path}.${i}` : path;
+      if (f.type === 'taxonomy' && typeof item === 'string' && UID_PATTERN.test(item)) out.push({ path: at, taxonomy: f.taxonomy, term: item });
+      if (f.type === 'group' && item && typeof item === 'object') out.push(...collectTaxonomyTerms(f.fields, item as EntryValues, at));
+      if (f.type === 'blocks') {
+        (Array.isArray(item) ? item : []).forEach((block, bi) => {
+          const def = isPlainObject(block) ? f.blocks.find(b => b.uid === block[BLOCK_KEY]) : undefined;
+          if (def) out.push(...collectTaxonomyTerms(def.fields, block as EntryValues, `${at}.${bi}`));
+        });
+      }
+    });
   }
   return out;
 }
@@ -424,19 +472,96 @@ export function collectDiagrams(schema: FieldDef[], values: EntryValues, prefix 
   return out;
 }
 
-// Starting values for a new entry: what an untouched form holds.
+// Starting values for a new entry: what an untouched form holds, including field defaults.
 export function initialValues(schema: FieldDef[], globalFields: GlobalFieldMap = {}): EntryValues {
   const valueFor = (f: FieldDef): unknown => {
     if (f.multiple || f.type === 'blocks') return [];
     switch (f.type) {
-      case 'number': case 'rich_text': case 'table': case 'diagram': case 'auto_id': case 'parent_id': return null;
+      case 'number': return f.defaultValue !== undefined ? f.defaultValue : null;
+      case 'rich_text': case 'table': case 'diagram': case 'auto_id': case 'parent_id': return null;
       case 'child_ids': return [];
-      case 'boolean': return false;
+      case 'boolean': return f.defaultValue !== undefined ? f.defaultValue : false;
+      case 'text': case 'multiline': case 'select': return f.defaultValue !== undefined ? f.defaultValue : '';
+      case 'date': {
+        if (f.defaultValue === undefined) return '';
+        return f.options?.includeTime ? (normalizeDateTime(f.defaultValue) ?? f.defaultValue) : f.defaultValue;
+      }
       case 'group': return Object.fromEntries(f.fields.map(c => [c.uid, valueFor(c)]));
       default: return '';
     }
   };
   return Object.fromEntries(resolveSchema(schema, globalFields).map(f => [f.uid, valueFor(f)]));
+}
+
+// Applies field `defaultValue`s to omitted (undefined) keys on new entry creation,
+// preserving any explicit value the caller provided (including '', null, or false).
+export function applyDefaults(schema: FieldDef[], values: unknown): EntryValues {
+  const src = isPlainObject(values) ? values : {};
+  const out: EntryValues = { ...src };
+  for (const f of schema) {
+    if (f.multiple) {
+      if (f.type === 'group' && Array.isArray(out[f.uid])) {
+        out[f.uid] = (out[f.uid] as unknown[]).map(item => (isPlainObject(item) ? applyDefaults(f.fields, item) : item));
+      }
+      continue;
+    }
+    if (f.type === 'blocks') {
+      if (Array.isArray(out[f.uid])) {
+        out[f.uid] = (out[f.uid] as unknown[]).map(item => {
+          if (!isPlainObject(item)) return item;
+          const def = f.blocks.find(b => b.uid === item[BLOCK_KEY]);
+          return def ? { [BLOCK_KEY]: def.uid, ...applyDefaults(def.fields, item) } : item;
+        });
+      }
+      continue;
+    }
+    if (f.type === 'group') {
+      if (isPlainObject(out[f.uid])) {
+        out[f.uid] = applyDefaults(f.fields, out[f.uid]);
+      } else if (!(f.uid in src) || src[f.uid] === undefined) {
+        const defaults = applyDefaults(f.fields, {});
+        if (Object.keys(defaults).length > 0) out[f.uid] = defaults;
+      }
+      continue;
+    }
+    if ((!(f.uid in src) || src[f.uid] === undefined) && 'defaultValue' in f && f.defaultValue !== undefined) {
+      out[f.uid] = f.type === 'date' && f.options?.includeTime
+        ? (normalizeDateTime(f.defaultValue) ?? f.defaultValue)
+        : f.defaultValue;
+    }
+  }
+  return out;
+}
+
+// Auto-populates empty slug fields from their configured `options.slugSource` sibling text field.
+export function applyAutoSlugs(schema: FieldDef[], values: unknown): EntryValues {
+  const src = isPlainObject(values) ? values : {};
+  const out: EntryValues = { ...src };
+  for (const f of schema) {
+    if (f.type === 'text' && !f.multiple && f.options?.format === 'slug' && f.options.slugSource) {
+      const current = out[f.uid];
+      if (isEmpty(current)) {
+        const sourceVal = out[f.options.slugSource];
+        if (typeof sourceVal === 'string' && sourceVal.trim() !== '') {
+          const generated = slugify(sourceVal, f.options.maxLength ?? SCHEMA_LIMITS.textMaxLength);
+          if (generated) out[f.uid] = generated;
+        }
+      }
+    } else if (f.type === 'group') {
+      if (f.multiple && Array.isArray(out[f.uid])) {
+        out[f.uid] = (out[f.uid] as unknown[]).map(item => (isPlainObject(item) ? applyAutoSlugs(f.fields, item) : item));
+      } else if (!f.multiple && isPlainObject(out[f.uid])) {
+        out[f.uid] = applyAutoSlugs(f.fields, out[f.uid]);
+      }
+    } else if (f.type === 'blocks' && Array.isArray(out[f.uid])) {
+      out[f.uid] = (out[f.uid] as unknown[]).map(item => {
+        if (!isPlainObject(item)) return item;
+        const def = f.blocks.find(b => b.uid === item[BLOCK_KEY]);
+        return def ? { [BLOCK_KEY]: def.uid, ...applyAutoSlugs(def.fields, item) } : item;
+      });
+    }
+  }
+  return out;
 }
 
 // A new item of one block type, for a blocks field's "Add" buttons.

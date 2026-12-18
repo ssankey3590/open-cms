@@ -78,11 +78,11 @@ TOOLS: list[dict] = [
     {"name": "opencms_content_types", "description": "A project's content types, or one content type's full schema and form steps when uid is given.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "uid": S("content type uid (optional)")}, "required": ["project"]}},
     {"name": "opencms_create_content_type",
-     "description": "Create a content type: definition = {title, uid?, description?, titleField?, schema: [fields], formLayout?: {steps}}. "
+     "description": "Create a content type: definition = {title, uid?, description?, titleField?, singleton?, schema: [fields], formLayout?: {steps}}. "
                     "Validation errors come back with paths to fix. Show the user the design first.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "definition": OBJ("the content type")}, "required": ["project", "definition"]}},
     {"name": "opencms_update_content_type",
-     "description": "Save changes to a content type (any of title, description, titleField, schema, formLayout). Changes that affect existing entries "
+     "description": "Save changes to a content type (any of title, description, titleField, singleton, schema, formLayout). Changes that affect existing entries "
                     "are refused (409 breaking_changes) until resent with acknowledge_breaking_changes after the user agrees. Removed fields "
                     "that block templates print are listed in details.templateFields (path, entriesWithValue, templates): ask the user "
                     "whether to also take them out of those templates (remove_from_templates).",
@@ -206,9 +206,16 @@ TOOLS: list[dict] = [
                     "form doesn't change. A list of groups prints a row per item and a column per field; a single group, its fields' names and values.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "field": S("group uid (group.uid inside a group)"),
                      "table": {"type": "boolean", "description": "default true"}}, "required": ["project", "content_type", "field"]}},
-    {"name": "opencms_list_entries", "description": "Entries of a project, newest first, optionally of one content type or containing some words in "
-                                             "their title or any text field (an entry found in a field has match: {field, text}, where and the words around them).",
-     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "content_type": S("content type uid"), "query": S("words in the title or text fields")}, "required": ["project"]}},
+    {"name": "opencms_list_entries", "description": "Entries of a project, with optional content type, text search, sort order, and publish status filter "
+                                             "(published, unpublished, stale / has unpublished changes). Each item includes publishedIn, staleIn, and hasUnpublishedChanges.",
+     "inputSchema": {"type": "object", "properties": {
+         "project": PROJECT,
+         "content_type": S("content type uid"),
+         "query": S("words in the title or text fields"),
+         "sort": S("sort order", enum=["updated_desc", "updated_asc", "title_asc", "title_desc", "created_desc", "created_asc"]),
+         "publish_status": S("publish status filter", enum=["published", "unpublished", "stale"]),
+         "environment": S("environment uid to combine with publish_status"),
+     }, "required": ["project"]}},
     {"name": "opencms_get_entry", "description": "One entry with its field values, version, stage and the content type's schema.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id")}, "required": ["project", "entry_id"]}},
     {"name": "opencms_create_entry", "description": "Create a draft entry: fields = {field uid: value} (shapes in the 'content-model' reference).",
@@ -379,6 +386,16 @@ TOOLS: list[dict] = [
      "description": "Create a project in a team (team admins); you become its owner, and it gets the default environments.",
      "inputSchema": {"type": "object", "properties": {"team": S("team id, slug or name"), "name": S("project name"),
                      "description": S("optional")}, "required": ["team", "name"]}},
+    {"name": "opencms_taxonomies",
+     "description": "Project taxonomies: named vocabularies of hierarchical terms (categories, tags, topics…) referenced by taxonomy fields. "
+                    "action list, get (uid: its terms and usedBy), create (definition = {name, uid?, description?, terms?: [{uid, name, parentUid?}]}), "
+                    "update (uid, changes = any of name, description, terms) and delete (uid; refused with 409 taxonomy_in_use while any schema uses it).",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "get", "create", "update", "delete"]),
+                     "uid": S("taxonomy uid (get, update, delete; or read one when action is omitted)"),
+                     "definition": OBJ("create: {name, uid?, description?, terms?}"),
+                     "changes": OBJ("update: any of name, description, terms")},
+                     "required": ["project"]}},
     {"name": "opencms_global_fields",
      "description": "A project's global fields (reusable groups of fields), one with its schema (uid), or change them: action create "
                     "(definition = {title, uid?, description?, schema}) or update (changes = any of title, description, schema; every "
@@ -480,12 +497,34 @@ TOOLS: list[dict] = [
                      "environments": {"type": "array", "items": {"type": "string"}, "description": "publish / unpublish: environment uids"},
                      "at": S("publish / unpublish later, e.g. 2026-12-24T15:00Z")},
                      "required": ["project", "action"]}},
+    {"name": "opencms_duplicate_entry",
+     "description": "Duplicate a live entry as a new draft of the same content type (appends ' (copy)' unless title is given, clears "
+                    "unique fields, copies translations unless copy_translations is false, and drops broken references).",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
+                     "title": S("optional title override for the duplicate"),
+                     "copy_translations": {"type": "boolean", "description": "copy translations (default true)"}},
+                     "required": ["project", "entry_id"]}},
+    {"name": "opencms_where_used",
+     "description": "List live entries in the project that reference this entry (\"Where used\"), with their content type, "
+                    "workflow stage, published environments, and field paths.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id")},
+                     "required": ["project", "entry_id"]}},
+    {"name": "opencms_publish_check",
+     "description": "Check an entry's outgoing references (up to 3 hops, cycle-safe) before publishing to an environment, "
+                    "reporting unpublished, outdated, missing, or trashed references and whether each can be published.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
+                     "environment": S("target environment uid (default production)")},
+                     "required": ["project", "entry_id"]}},
     {"name": "opencms_publish_entry",
      "description": "Publish an entry's saved version to environments (it must pass full validation), so websites get it from the "
-                    "Delivery API, or with unpublish true take it off them.",
+                    "Delivery API, or with unpublish true take it off them. Set with_references true (or pass reference_ids) to "
+                    "also publish unpublished or outdated referenced entries atomically in one transaction.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
                      "environments": {"type": "array", "items": {"type": "string"}, "description": "environment uids (default [production])"},
-                     "unpublish": {"type": "boolean"}}, "required": ["project", "entry_id"]}},
+                     "unpublish": {"type": "boolean"},
+                     "with_references": {"type": "boolean", "description": "also publish unpublished/outdated referenced entries atomically"},
+                     "reference_ids": {"type": "array", "items": {"type": "string"}, "description": "specific referenced entry ids to publish alongside"}},
+                     "required": ["project", "entry_id"]}},
     {"name": "opencms_scheduled",
      "description": "Scheduled publishing. With no action, lists the project's (or with entry_id, one entry's) scheduled actions: "
                     "upcoming (soonest first) and recent (done, failed with the reason in error, or cancelled). action publish or "
@@ -601,21 +640,23 @@ TOOLS: list[dict] = [
                      "changes": OBJ("update: the changes"), "out_dir": S("download_file: where to save it"), "path": S("replace_file: the new file")},
                      "required": ["project", "template"]}},
     {"name": "opencms_environments",
-     "description": "Where a project's entries can be published (uid, name, how many entries are published there), or change "
-                    "them: action create (uid like preview, name), rename, or delete. Deleting unpublishes everything in it and revokes "
+     "description": "Where a project's entries can be published (uid, name, optional baseUrl, how many entries are published there), or change "
+                    "them: action create (uid like preview, name, optional base_url), update (name and/or base_url; empty string clears base_url), rename, or delete. Deleting unpublishes everything in it and revokes "
                     "its delivery tokens, so it takes two calls: without confirm it only says what would go; show that to the user and "
                     "call again with confirm = its uid once they agree.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT,
-                     "action": S("default list", enum=["list", "create", "rename", "delete"]), "uid": S("the environment"),
-                     "name": S("create, rename"), "confirm": S("delete: its uid, as the user confirmed it")},
+                     "action": S("default list", enum=["list", "create", "update", "rename", "delete"]), "uid": S("the environment"),
+                     "name": S("create, update, rename"), "base_url": S("create, update: optional Site URL (empty string clears it)"),
+                     "confirm": S("delete: its uid, as the user confirmed it")},
                      "required": ["project"]}},
     {"name": "opencms_delivery_tokens",
-     "description": "A project's Delivery API tokens (only their first characters), or create one (name, environment, optional "
-                    "expires_at date) or revoke one (token: id or name; websites using it stop at once). A new token is shown only "
+     "description": "A project's Delivery (gdt_) and Preview (gpt_) API tokens (only their first characters), or create one (name, environment, optional "
+                    "preview=true for /v1/preview drafts, optional expires_at date) or revoke one (token: id or name; websites using it stop at once). A new token is shown only "
                     "once: create one only when the user asks, give it to them, and don't repeat it later.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT,
                      "action": S("default list", enum=["list", "create", "revoke"]), "name": S("create"),
-                     "environment": S("create (default production)"), "expires_at": S("create: e.g. 2027-12-31"),
+                     "environment": S("create (default production)"), "preview": {"type": "boolean", "description": "create: true for a gpt_ preview token (/v1/preview drafts)"},
+                     "expires_at": S("create: e.g. 2027-12-31"),
                      "token": S("revoke: id or name")}, "required": ["project"]}},
     {"name": "opencms_webhooks",
      "description": "A project's webhooks, or change them: action create (name, url, events such as entry.published, optional "
@@ -660,6 +701,46 @@ TOOLS: list[dict] = [
                      "person": S("update, unlock, sign_out, reset_password"), "name": S("create, update"), "email": S("create"),
                      "password": S("create, reset_password"),
                      "org_role": S("create, update", enum=["member", "org_admin"]), "active": {"type": "boolean"}}}},
+    {"name": "opencms_overview",
+     "description": "Live project overview dashboard: entry counts by workflow stage, entries waiting for your review "
+                    "(respecting your role and content-type scope), stale published entries with unpublished changes, "
+                    "upcoming scheduled actions, open releases, and recent activity.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT}, "required": ["project"]}},
+    {"name": "opencms_audit",
+     "description": "Read or export a project's audit log (audit.read) with server-side filters (action exact or prefix, "
+                    "actor_id, target_type, from_date, to_date, query) and cursor pagination (before). Pass export_format "
+                    "(csv or json) to write a file to disk instead.",
+     "inputSchema": {"type": "object", "properties": {
+         "project": PROJECT,
+         "action": S("exact action or prefix (e.g. entry or entry.published)"),
+         "actor_id": S("actor user id"),
+         "target_type": S("target type (entry, content_type, ...)"),
+         "from_date": S("start ISO timestamp"),
+         "to_date": S("end ISO timestamp"),
+         "query": S("search text"),
+         "limit": {"type": "integer"},
+         "before": S("cursor ISO timestamp"),
+         "export_format": S("optional export format", enum=["csv", "json"]),
+         "out_path": S("file or folder path when exporting"),
+     }, "required": ["project"]}},
+    {"name": "opencms_org_audit",
+     "description": "Organization-wide audit log (org admins): surfaces org, team, and project events with filtering, "
+                    "cursor pagination, and CSV/JSON export.",
+     "inputSchema": {"type": "object", "properties": {
+         "scope": S("default all", enum=["all", "org", "team", "project"]),
+         "project_id": S("optional project id filter"),
+         "team_id": S("optional team id filter"),
+         "action": S("exact action or prefix"),
+         "actor_id": S("actor user id"),
+         "target_type": S("target type"),
+         "from_date": S("start ISO timestamp"),
+         "to_date": S("end ISO timestamp"),
+         "query": S("search text"),
+         "limit": {"type": "integer"},
+         "before": S("cursor ISO timestamp"),
+         "export_format": S("optional export format", enum=["csv", "json"]),
+         "out_path": S("file or folder path when exporting"),
+     }}},
     {"name": "opencms_retention",
      "description": "How long the daily clean-up keeps each kind of record (org admins). Kinds: jobs (finished), webhookDeliveries, "
                     "scheduledActions (finished), exports (their files; an export past its period shows as expired and the entry "
@@ -788,6 +869,13 @@ def call_tool(name: str, a: dict):
         return g.languages(p)
     if name == "opencms_create_project":
         return g.create_project(a["team"], a["name"], a.get("description") or "")
+    if name == "opencms_taxonomies":
+        action, p = a.get("action") or ("get" if a.get("uid") else "list"), pid()
+        if action == "create": return g.create_taxonomy(p, a["definition"])
+        if action == "update": return g.update_taxonomy(p, a["uid"], a["changes"])
+        if action == "delete": return g.delete_taxonomy(p, a["uid"])
+        if action == "get": return g.taxonomy(p, a["uid"])
+        return g.taxonomies(p)
     if name == "opencms_global_fields":
         action, p = a.get("action") or "list", pid()
         if action == "create": return g.create_global_field(p, a["definition"])
@@ -841,9 +929,18 @@ def call_tool(name: str, a: dict):
             raise OpenCMSError(400, "Give entry_ids, or content_type to pick the entries")
         return g.bulk(pid(), a["action"], a.get("entry_ids"), a.get("content_type"), a.get("stage"), bool(a.get("mine")),
                       a.get("environments"), a.get("at"), a.get("to"))
+    if name == "opencms_duplicate_entry":
+        return g.duplicate_entry(pid(), a["entry_id"], a.get("title"), copy_translations=a.get("copy_translations", True))
+    if name == "opencms_where_used":
+        return g.where_used(pid(), a["entry_id"])
+    if name == "opencms_publish_check":
+        return g.publish_check(pid(), a["entry_id"], a.get("environment") or "production")
     if name == "opencms_publish_entry":
         envs = a.get("environments") or ["production"]
-        return (g.unpublish if a.get("unpublish") else g.publish)(pid(), a["entry_id"], envs)
+        if a.get("unpublish"):
+            return g.unpublish(pid(), a["entry_id"], envs)
+        return g.publish(pid(), a["entry_id"], envs, include_references=bool(a.get("with_references")),
+                         reference_ids=a.get("reference_ids"))
     if name == "opencms_scheduled":
         p, action = pid(), a.get("action") or "list"
         if action == "list": return g.scheduled(p, a.get("entry_id"))
@@ -963,13 +1060,16 @@ def call_tool(name: str, a: dict):
         return g.template(p, ref)
     if name == "opencms_environments":
         action, p = a.get("action") or "list", pid()
-        if action == "create": return g.create_environment(p, a["uid"], a["name"])
+        if action == "create": return g.create_environment(p, a["uid"], a["name"], a.get("base_url"))
+        if action == "update":
+            bu = a.get("base_url")
+            return g.update_environment(p, a["uid"], name=a.get("name"), base_url=bu if bu else None, clear_base_url=("base_url" in a and not bu))
         if action == "rename": return g.rename_environment(p, a["uid"], a["name"])
         if action == "delete": return g.delete_environment(p, a["uid"], a.get("confirm"))
         return g.environments(p)
     if name == "opencms_delivery_tokens":
         action, p = a.get("action") or "list", pid()
-        if action == "create": return g.create_delivery_token(p, a["name"], a.get("environment") or "production", a.get("expires_at"))
+        if action == "create": return g.create_delivery_token(p, a["name"], a.get("environment") or "production", a.get("expires_at"), bool(a.get("preview")))
         if action == "revoke": return g.revoke_delivery_token(p, a["token"])
         return g.delivery_tokens(p)
     if name == "opencms_webhooks":
@@ -1006,6 +1106,24 @@ def call_tool(name: str, a: dict):
         if action == "sign_out": return g.sign_out_user(a["person"])
         if action == "reset_password": return g.reset_password(a["person"], a["password"])
         return g.users()
+    if name == "opencms_overview":
+        return g.overview(pid())
+    if name == "opencms_audit":
+        if a.get("export_format"):
+            out = local_path(a["out_path"]) if a.get("out_path") else None
+            return g.export_audit_log(pid(), a["export_format"], out, a.get("action"), a.get("actor_id"),
+                                      a.get("target_type"), a.get("from_date"), a.get("to_date"), a.get("query"))
+        return g.audit_log(pid(), int(a.get("limit") or 50), a.get("before"), a.get("action"), a.get("actor_id"),
+                           a.get("target_type"), a.get("from_date"), a.get("to_date"), a.get("query"))
+    if name == "opencms_org_audit":
+        if a.get("export_format"):
+            out = local_path(a["out_path"]) if a.get("out_path") else None
+            return g.export_org_audit_log(a["export_format"], out, a.get("scope"), a.get("project_id"), a.get("team_id"),
+                                          a.get("action"), a.get("actor_id"), a.get("target_type"), a.get("from_date"),
+                                          a.get("to_date"), a.get("query"))
+        return g.org_audit_log(a.get("scope"), a.get("project_id"), a.get("team_id"), int(a.get("limit") or 50),
+                               a.get("before"), a.get("action"), a.get("actor_id"), a.get("target_type"),
+                               a.get("from_date"), a.get("to_date"), a.get("query"))
     if name == "opencms_retention":
         if (a.get("action") or "get") == "set":
             return g.set_retention(a.get("settings") or {})
@@ -1069,7 +1187,8 @@ def call_tool(name: str, a: dict):
     if name == "opencms_print_as_table":
         return g.print_as_table(pid(), a["content_type"], a["field"], a.get("table", True) is not False)
     if name == "opencms_list_entries":
-        return g.entries(pid(), a.get("content_type"), a.get("query"))
+        return g.entries(pid(), a.get("content_type"), a.get("query"), sort=a.get("sort"),
+                         publish_status=a.get("publish_status"), environment=a.get("environment"))
     if name == "opencms_get_entry":
         return g.entry(pid(), a["entry_id"])
     if name == "opencms_create_entry":
