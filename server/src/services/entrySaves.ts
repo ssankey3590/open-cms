@@ -3,7 +3,7 @@
 // store exactly the same (rights, draft validation, references, diagrams, files, unique
 // values, search, history and audit).
 import { ObjectId } from 'mongodb';
-import { assignEntryIds, stageAfterEdit, type IdCounters } from '@opencms/shared';
+import { assignEntryIds, keepTranslated, stageAfterEdit, translatableFields, type IdCounters, type Translations } from '@opencms/shared';
 import { withTransaction } from '../db/mongo';
 import type { ProjectRepos } from '../db/projectScope';
 import type { EntryDoc, EntryVersionDoc } from '../db/schema';
@@ -13,7 +13,7 @@ import { assetIdsOf, checkAssets } from './assets';
 import { recordAudit, target } from './audit';
 import { attachDiagrams } from './diagrams';
 import {
-  checkReferences, entryActions, entryTitle, recordEntryVersion, referenceIds, staleEntry, validateFields, withHiddenFields,
+  checkReferences, entryActions, entryTitle, recordEntryVersion, referenceIds, referencedIdsOf, staleEntry, validateFields, withHiddenFields,
   type ContentTypeContext,
 } from './entries';
 import { searchOf, setSearch } from './search';
@@ -31,18 +31,46 @@ export function entryAudit(actorId: ObjectId, action: string, entry: EntryDoc, d
   };
 }
 
+export interface CreateOptions {
+  translations?: Translations;
+  reason?: 'created' | 'duplicated';
+  duplicatedFrom?: ObjectId;
+  auditAction?: string;
+}
+
 // A new draft of `ctx`'s content type. Required fields may still be empty.
 export async function createEntryAs(repos: ProjectRepos, projectId: ObjectId, ctx: ContentTypeContext, actor: Actor, values: unknown,
-  auditDetails: Record<string, unknown> = {}): Promise<EntryDoc> {
+  auditDetails: Record<string, unknown> = {}, opts: CreateOptions = {}): Promise<EntryDoc> {
   if (!entryPermissions(actor.access, ctx.doc.uid).has('entries.create')) throw forbidden(`Your role can’t create ${ctx.doc.title} entries`);
   // Items of lists with an Auto ID without one get theirs (shared/autoIds.ts), then everything is checked.
   const numbered = assignEntryIds(ctx.resolved, values);
   const fields = validateFields(ctx, numbered.values, true);
   await checkReferences(repos, ctx, fields);
   await attachDiagrams(repos, ctx.resolved, fields);
-  const assetIds = await checkAssets(repos, ctx, fields);
+  await checkAssets(repos, ctx, fields);
+
+  let translations: Translations | undefined;
+  if (opts.translations && Object.keys(opts.translations).length > 0) {
+    const translatable = translatableFields(ctx.resolved);
+    if (translatable.length > 0) {
+      const only = { ...ctx, resolved: translatable };
+      const cleaned: Translations = {};
+      for (const [locale, tValues] of Object.entries(opts.translations)) {
+        const parsed = validateFields(only, tValues, true);
+        await checkReferences(repos, only, parsed);
+        await attachDiagrams(repos, only.resolved, parsed);
+        await checkAssets(repos, only, parsed);
+        const kept = keepTranslated(ctx.resolved, parsed);
+        if (Object.keys(kept).length > 0) cleaned[locale] = kept;
+      }
+      if (Object.keys(cleaned).length > 0) translations = cleaned;
+    }
+  }
+
+  const assetIds = assetIdsOf(ctx, fields, translations);
+  const referencedIds = referencedIdsOf(ctx.resolved, fields, translations);
   const uniqueKeys = uniqueKeysOf(ctx, fields);
-  const search = searchOf(ctx.resolved, { fields });
+  const search = searchOf(ctx.resolved, { fields, translations });
 
   const now = new Date();
   const entry: EntryDoc = {
@@ -52,7 +80,9 @@ export async function createEntryAs(repos: ProjectRepos, projectId: ObjectId, ct
     contentTypeVersion: ctx.doc.version,
     title: entryTitle(fields, ctx),
     fields,
+    ...(translations && { translations }),
     assetIds,
+    referencedIds,
     ...(uniqueKeys.length && { uniqueKeys }),
     ...(search.length && { search }),
     ...(Object.keys(numbered.counters).length && { idCounters: numbered.counters }),
@@ -66,8 +96,11 @@ export async function createEntryAs(repos: ProjectRepos, projectId: ObjectId, ct
 
   await savingUniqueKeys(repos, ctx, uniqueKeys, entry._id, () => withTransaction(async session => {
     await repos.entries.insertOne(entry, { session });   // forProject sets projectId itself
-    await recordEntryVersion(repos, entry, 'created', actor.userId, session);
-    await recordAudit(entryAudit(actor.userId, 'entry.created', entry, auditDetails), session);
+    await recordEntryVersion(
+      repos, entry, opts.reason ?? 'created', actor.userId, session,
+      opts.duplicatedFrom ? { duplicatedFrom: opts.duplicatedFrom } : {},
+    );
+    await recordAudit(entryAudit(actor.userId, opts.auditAction ?? 'entry.created', entry, auditDetails), session);
   }));
   return entry;
 }
@@ -95,11 +128,13 @@ export async function saveEntryAs(repos: ProjectRepos, ctx: ContentTypeContext, 
   await checkAssets(repos, ctx, parsed);
   const fields = withHiddenFields(current.fields, parsed, ctx);
   const assetIds = assetIdsOf(ctx, fields, current.translations);
+  const referencedIds = referencedIdsOf(ctx.resolved, fields, current.translations);
   const uniqueKeys = uniqueKeysOf(ctx, fields);
   const next: EntryDoc = {
     ...current,
     fields,
     assetIds,
+    referencedIds,
     title: entryTitle(fields, ctx),
     contentTypeVersion: ctx.doc.version,
     workflowStage: stageAfterEdit(current.workflowStage),
@@ -122,7 +157,7 @@ export async function saveEntryAs(repos: ProjectRepos, ctx: ContentTypeContext, 
       { _id: current._id, version: opts.version },
       {
         $set: {
-          fields, assetIds, title, contentTypeVersion, workflowStage, updatedBy, updatedAt, ...keys.$set, ...search.$set,
+          fields, assetIds, referencedIds, title, contentTypeVersion, workflowStage, updatedBy, updatedAt, ...keys.$set, ...search.$set,
           ...(hasCounters && { idCounters: numbered.counters }),
         },
         ...(Object.keys(unset).length && { $unset: unset }), $inc: { version: 1 },

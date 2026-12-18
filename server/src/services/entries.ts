@@ -14,6 +14,7 @@ import {
   entryErrors,
   resolveSchema,
   type FieldDef,
+  type Translations,
 } from '@opencms/shared';
 import { collections } from '../db/mongo';
 import { forProject, type ProjectRepos } from '../db/projectScope';
@@ -64,6 +65,17 @@ export function validateFields(ctx: ContentTypeContext, fields: unknown, partial
 // The ids of the entries `fields` links to.
 export function referenceIds(ctx: ContentTypeContext, fields: unknown): Set<string> {
   return new Set(collectReferences(ctx.resolved, (fields ?? {}) as Record<string, unknown>).map(r => r.id));
+}
+
+// Unique ObjectIds of every entry referenced across `fields` and `translations` (stored on
+// EntryDoc.referencedIds for indexed "Where used" lookups).
+export function referencedIdsOf(schema: FieldDef[], fields: Record<string, unknown>, translations?: Translations): ObjectId[] {
+  const ids = new Set<string>();
+  for (const r of collectReferences(schema, fields)) ids.add(r.id);
+  for (const t of Object.values(translations ?? {})) {
+    for (const r of collectReferences(schema, t)) ids.add(r.id);
+  }
+  return [...ids].map(id => new ObjectId(id));
 }
 
 // Each reference must point at an entry of this project, of a content type the field
@@ -132,7 +144,7 @@ export async function recordEntryVersion(
   reason: EntryVersionDoc['reason'],
   actorId: ObjectId,
   session: ClientSession,
-  extra: Pick<EntryVersionDoc, 'restoredFrom' | 'transition' | 'comment'> = {},
+  extra: Pick<EntryVersionDoc, 'restoredFrom' | 'duplicatedFrom' | 'transition' | 'comment'> = {},
 ) {
   const now = new Date();
   const snapshot = {
@@ -174,6 +186,7 @@ export function entryActions(entry: EntryDoc, access: ProjectAccess, userId: Obj
   return {
     canEdit: canEditEntry(perms, isOwn),
     canDelete: canDeleteEntry(perms, isOwn),
+    canDuplicate: perms.has('entries.create'),
     transitions: allowedTransitions(entry.workflowStage, perms, isOwn, { stages: access.stages, role: stageRole(access, entry.contentTypeUid) })
       .map(t => ({ to: t.to, label: t.label, requiresValid: t.requiresValid })),
     canExport: perms.has('exports.create'),
@@ -238,6 +251,7 @@ export function entryVersionSummary(v: EntryVersionDoc, names: Map<string, strin
     title: v.title,
     workflowStage: v.workflowStage,
     ...(v.restoredFrom !== undefined && { restoredFrom: v.restoredFrom }),
+    ...(v.duplicatedFrom && { duplicatedFrom: v.duplicatedFrom.toHexString() }),
     ...(v.transition && { transition: v.transition }),
     ...(v.comment && { comment: v.comment }),
     createdBy: person(v.createdBy, names),

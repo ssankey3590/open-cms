@@ -7,7 +7,7 @@
 import type { ClientSession, ObjectId } from 'mongodb';
 import { moveValues, type FieldDef, type FieldMove, type Translations } from '@opencms/shared';
 import type { ProjectRepos } from '../db/projectScope';
-import { recordEntryVersion } from './entries';
+import { recordEntryVersion, referencedIdsOf } from './entries';
 
 type Fields = Record<string, unknown>;
 
@@ -39,9 +39,10 @@ export async function moveEntryValues(
     if (!changed) continue;
 
     const version = entry.version + 1;
-    const next = { ...entry, fields, ...(translations && { translations }), version, contentTypeVersion, updatedBy: actorId, updatedAt: now };
+    const referencedIds = referencedIdsOf(after, fields, translations);
+    const next = { ...entry, fields, ...(translations && { translations }), referencedIds, version, contentTypeVersion, updatedBy: actorId, updatedAt: now };
     await repos.entries.updateOne({ _id: entry._id, version: entry.version }, {
-      $set: { fields, ...(translations && { translations }), contentTypeVersion, updatedBy: actorId, updatedAt: now },
+      $set: { fields, ...(translations && { translations }), referencedIds, contentTypeVersion, updatedBy: actorId, updatedAt: now },
       $inc: { version: 1 },
     }, { session });
     await recordEntryVersion(repos, next, 'moved', actorId, session);

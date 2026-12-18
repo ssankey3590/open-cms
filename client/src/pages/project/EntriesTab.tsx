@@ -3,6 +3,7 @@ import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-d
 import { BULK_LIMIT, ENTRY_LIST_MAX, ENTRY_PAGE_SIZES, type EntryPageSize, type Locale, type Permission, type WorkflowStage } from '@opencms/shared';
 import AddIcon from '@mui/icons-material/Add';
 import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
+import ContentCopyOutlinedIcon from '@mui/icons-material/ContentCopyOutlined';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlined';
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import RocketLaunchOutlinedIcon from '@mui/icons-material/RocketLaunchOutlined';
@@ -14,6 +15,7 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
+import IconButton from '@mui/material/IconButton';
 import InputAdornment from '@mui/material/InputAdornment';
 import Link from '@mui/material/Link';
 import Menu from '@mui/material/Menu';
@@ -29,7 +31,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { Card, CheckboxField, Dialog, EmptyState, ErrorText, Loading } from '../../components/ui';
 import { useAuth } from '../../contexts/AuthContext';
-import type { Entry, EntryList, ProjectAccess, SchemaSummary, WorkflowPage } from '../../types/api';
+import type { DuplicateEntryResponse, Entry, EntryList, ProjectAccess, SchemaSummary, WorkflowPage } from '../../types/api';
 import { api, errorMessage } from '../../utils/api';
 import { pageOffset, pageRange } from '../../utils/paging';
 import { useApi } from '../../utils/useApi';
@@ -95,7 +97,10 @@ export function EntriesTab(props: EntriesTabProps) {
 }
 
 function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: EntriesTabProps & { onOpen: (view: 'trash' | 'scheduled' | 'releases') => void }) {
+  const navigate = useNavigate();
   const contentTypes = useApi<SchemaSummary[]>(`/projects/${projectId}/content-types`);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
+  const [duplicateError, setDuplicateError] = useState('');
   const [contentType, setContentType] = useState('');
   const [stage, setStage] = useState<WorkflowStage | ''>('');
   const [mine, setMine] = useState(false);
@@ -227,7 +232,7 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
       </Box>
 
       {entries.loading && !entries.data && <Loading />}
-      <ErrorText>{entries.error}</ErrorText>
+      <ErrorText>{entries.error || duplicateError}</ErrorText>
       {contentTypes.data?.length === 0 && (
         <EmptyState icon={<ArticleOutlinedIcon fontSize="small" />}>
           There are no content types yet. Entries are created from a content type, defined under Content model.
@@ -309,6 +314,7 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
                 <TableCell>Stage</TableCell>
                 <TableCell>Live in</TableCell>
                 <TableCell>Last changed</TableCell>
+                {canCreate && <TableCell align="right" sx={{ width: 56 }} />}
               </TableRow>
             </TableHead>
             <TableBody>
@@ -344,6 +350,33 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
                   <TableCell sx={{ color: 'text.secondary' }}>
                     {new Date(e.updatedAt).toLocaleString()}{e.updatedBy.name && ` by ${e.updatedBy.name}`}
                   </TableCell>
+                  {canCreate && (
+                    <TableCell align="right">
+                      {creatable.some(ct => ct.uid === e.contentType.uid) && (
+                        <IconButton
+                          size="small"
+                          aria-label={`Duplicate ${e.title || 'Untitled'}`}
+                          title="Duplicate"
+                          disabled={duplicatingId !== null}
+                          onClick={async () => {
+                            setDuplicateError('');
+                            setDuplicatingId(e.id);
+                            try {
+                              const dup = await api<DuplicateEntryResponse>(`/projects/${projectId}/entries/${e.id}/duplicate`, 'POST', {});
+                              navigate(`/projects/${projectId}/entries/${dup.id}`, {
+                                state: { duplicated: { clearedUniqueFields: dup.clearedUniqueFields, droppedReferences: dup.droppedReferences } },
+                              });
+                            } catch (err) {
+                              setDuplicateError(errorMessage(err));
+                              setDuplicatingId(null);
+                            }
+                          }}
+                        >
+                          <ContentCopyOutlinedIcon fontSize="small" />
+                        </IconButton>
+                      )}
+                    </TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody>

@@ -4,6 +4,7 @@ export * from './fields';
 export * from './autoIds';
 export * from './textPattern';
 export * from './entries';
+export * from './entryReferences';
 export * from './schemaDiff';
 export * from './uniqueFields';
 export * from './fieldMoves';

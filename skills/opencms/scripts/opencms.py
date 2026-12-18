@@ -1437,9 +1437,32 @@ class OpenCMS:
         i = self._find_stage(page, stage)
         return self._save_stages(pid, page, [s for j, s in enumerate(page["stages"]) if j != i])
 
-    def publish(self, pid: str, eid: str, environments: list[str]) -> dict:
+    def duplicate_entry(self, pid: str, eid: str, title: str | None = None, copy_translations: bool = True) -> dict:
+        """Creates a new draft copy of a live entry (appending ' (copy)' to its title unless `title` is given, clearing
+        unique fields, and dropping broken references). Returns the new entry plus `clearedUniqueFields` and
+        `droppedReferences`."""
+        body: dict[str, Any] = {}
+        if title is not None: body["title"] = title
+        if not copy_translations: body["copyTranslations"] = False
+        return self.post(f"/projects/{pid}/entries/{eid}/duplicate", body)
+
+    def where_used(self, pid: str, eid: str) -> dict:
+        """Live entries in the project that reference this entry: `{total, items: [{id, title, contentType, workflowStage,
+        stageName, publishedIn, paths}]}`."""
+        return self.get(f"/projects/{pid}/entries/{eid}/references")
+
+    def publish_check(self, pid: str, eid: str, environment: str = "production") -> dict:
+        """Checks outgoing references (up to 3 hops, cycle-safe) before publishing to `environment`: `{environment, items,
+        summary: {unpublished, outdated, blocked, publishable}}`."""
+        return self.get(f"/projects/{pid}/entries/{eid}/publish-check", environment=environment)
+
+    def publish(self, pid: str, eid: str, environments: list[str], include_references: bool = False,
+                reference_ids: list[str] | None = None) -> dict:
         cur = self.entry(pid, eid)
-        return self.post(f"/projects/{pid}/entries/{eid}/publish", {"environments": environments, "version": cur["version"]})
+        body: dict[str, Any] = {"environments": environments, "version": cur["version"]}
+        if include_references: body["includeReferences"] = True
+        if reference_ids: body["referenceIds"] = reference_ids
+        return self.post(f"/projects/{pid}/entries/{eid}/publish", body)
 
     def unpublish(self, pid: str, eid: str, environments: list[str]) -> dict:
         return self.post(f"/projects/{pid}/entries/{eid}/unpublish", {"environments": environments})
@@ -2676,7 +2699,15 @@ def main(argv: list[str] | None = None) -> int:
         (("stage",), {"help": "its name or key"}), (("--name",), {}), (("--moved-in-by",), roles_arg), (("--moved-out-by",), roles_arg),
         (("--before",), {"help": "move it before this stage of its own"}), (("--last",), {"action": "store_true", "help": "move it last"}))
     cmd("remove-stage", "remove one of the project's own stages (no entries may be in it)", pid, (("stage",), {"help": "its name or key"}))
-    cmd("publish", "publish the saved entry", pid, (("entry",), {}), (("--env",), {"default": "production", "help": "comma-separated environment uids"}))
+    cmd("duplicate-entry", "duplicate a live entry as a new draft", pid, (("entry",), {}),
+        (("--title",), {"help": "override the copy's title"}),
+        (("--no-translations",), {"action": "store_true", "help": "skip copying translations"}))
+    cmd("where-used", "list live entries that reference this entry", pid, (("entry",), {}))
+    cmd("publish-check", "check outgoing references before publishing", pid, (("entry",), {}),
+        (("--env",), {"default": "production", "help": "target environment uid"}))
+    cmd("publish", "publish the saved entry", pid, (("entry",), {}),
+        (("--env",), {"default": "production", "help": "comma-separated environment uids"}),
+        (("--with-references",), {"action": "store_true", "help": "also publish unpublished or outdated referenced entries atomically"}))
     cmd("unpublish", "take an entry off environments", pid, (("entry",), {}), (("--env",), {"default": "production"}))
     at = (("--at",), {"required": True, "help": "when: ISO 8601, e.g. 2026-12-24T09:00 (local time) or 2026-12-24T15:00Z"})
     cmd("schedule-publish", "publish the entry later, as saved then", pid, (("entry",), {}), at, (("--env",), {"default": "production", "help": "comma-separated environment uids"}))
@@ -2965,7 +2996,14 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "change-stage":
                 result = g.change_stage(project(), args.stage, args.name, split_list(args.moved_in_by), split_list(args.moved_out_by), args.before, args.last)
             elif c == "remove-stage": result = g.remove_stage(project(), args.stage)
-            elif c == "publish": result = g.publish(project(), args.entry, args.env.split(","))
+            elif c == "duplicate-entry":
+                result = g.duplicate_entry(project(), args.entry, args.title, copy_translations=not args.no_translations)
+            elif c == "where-used":
+                result = g.where_used(project(), args.entry)
+            elif c == "publish-check":
+                result = g.publish_check(project(), args.entry, args.env)
+            elif c == "publish":
+                result = g.publish(project(), args.entry, args.env.split(","), include_references=bool(args.with_references))
             elif c == "unpublish": result = g.unpublish(project(), args.entry, args.env.split(","))
             elif c in ("schedule-publish", "schedule-unpublish"):
                 result = g.schedule(project(), args.entry, c.removeprefix("schedule-"), args.env.split(","), args.at)

@@ -1711,6 +1711,63 @@ Feature: Claude Desktop's connector
     When Claude Desktop calls the tool "opencms_whoami"
     Then the tool call fails saying "Access tokens"
 
+  Scenario: Duplicating an entry, checking where it is used, and publishing with references
+    Given the project has a content type "Author" with fields:
+      | uid   | name | type | required |
+      | title | Name | text | yes      |
+    And the project has a content type "Story" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "slug", "displayName": "Slug", "type": "text", "unique": true },
+        { "uid": "author", "displayName": "Author", "type": "reference", "refTo": ["author"] }
+      ]
+      """
+    When "Olive Owner" starts an "Author" entry with:
+      """
+      { "title": "Ada" }
+      """
+    And "Olive Owner" starts a "Story" entry with:
+      """
+      { "title": "Engines", "slug": "engines", "author": "{entry:Ada}" }
+      """
+    And Claude Desktop calls the tool "opencms_duplicate_entry" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Engines}" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "title": "Engines (copy)", "clearedUniqueFields": ["slug"] }
+      """
+    When Claude Desktop calls the tool "opencms_where_used" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Ada}" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "total": 2 }
+      """
+    When Claude Desktop calls the tool "opencms_publish_check" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Engines}", "environment": "production" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "environment": "production", "summary": { "unpublished": 1, "publishable": 1 } }
+      """
+    When Claude Desktop calls the tool "opencms_publish_entry" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Engines}", "environments": ["production"], "with_references": true }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "publishedReferences": [{ "title": "Ada" }] }
+      """
+
   Scenario: A tool the connector doesn't have
     When Claude Desktop calls the tool "opencms_make_coffee"
     Then the connector replies with the error -32602 "Unknown tool: opencms_make_coffee"
