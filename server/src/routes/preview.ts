@@ -2,15 +2,17 @@
 // Read-only access to live draft entries (excluding trashed entries), authenticated with a
 // preview token:
 //   Authorization: Bearer gpt_…
-// Open CORS (no cookies), never cached (no-store), rate-limited per token.
+// CORS restricted to configured environment Site URLs (and CORS_ORIGIN), never cached
+// (no-store), IP rate-limited before DB lookups and per-token rate-limited after auth.
 import cors from 'cors';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { PREVIEW_TOKEN_PREFIX, UID_PATTERN, localizedValues, resolveSchema, type FieldDef } from '@opencms/shared';
+import { PREVIEW_TOKEN_PREFIX, UID_PATTERN, localizedValues, originOf, resolveSchema, type FieldDef } from '@opencms/shared';
 import type { EntryDoc } from '../db/schema';
 import { collections } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import { HttpError, badRequest, notFound } from '../http/errors';
+import { previewRateLimit } from '../http/rateLimit';
 import { parseId } from '../http/validate';
 import { assetsByIds, deliveryAsset, expandAssets } from '../services/assets';
 import { parseInclude, resolveIncludes } from '../services/deliveryInclude';
@@ -44,18 +46,46 @@ async function authenticatePreview(req: Request, res: Response, next: NextFuncti
   next();
 }
 
+async function allowedPreviewOrigins(): Promise<Set<string>> {
+  const allowed = new Set<string>();
+  if (process.env.CORS_ORIGIN) {
+    for (const raw of process.env.CORS_ORIGIN.split(',')) {
+      const origin = originOf(raw);
+      if (origin) allowed.add(origin);
+    }
+  }
+  const envs = await collections().environments
+    .find({ baseUrl: { $type: 'string', $ne: '' } }, { projection: { baseUrl: 1 } })
+    .toArray();
+  for (const env of envs) {
+    const origin = env.baseUrl ? originOf(env.baseUrl) : null;
+    if (origin) allowed.add(origin);
+  }
+  return allowed;
+}
+
 const router = Router();
 
-router.use(cors({
-  origin: '*',
-  methods: ['GET', 'POST'],
-  allowedHeaders: ['Authorization', 'Content-Type'],
-  exposedHeaders: ['Retry-After', 'X-RateLimit-Limit', 'X-RateLimit-Remaining'],
-  maxAge: 600,
-}));
+router.use(previewRateLimit);
+router.use(async (req: Request, res: Response, next: NextFunction) => {
+  const reqOrigin = req.get('origin');
+  if (!reqOrigin) { next(); return; }
+  const allowed = await allowedPreviewOrigins();
+  let matched: string | undefined;
+  for (const candidate of allowed) {
+    if (candidate === reqOrigin) { matched = candidate; break; }
+  }
+  cors({
+    origin: matched ? [matched] : false,
+    methods: ['GET', 'POST'],
+    allowedHeaders: ['Authorization', 'Content-Type'],
+    exposedHeaders: ['Retry-After', 'X-RateLimit-Limit', 'X-RateLimit-Remaining'],
+    maxAge: 600,
+  })(req, res, next);
+});
 router.use((_req, res, next) => {
   res.set('Cache-Control', 'no-store');
-  res.set('Vary', 'Authorization');
+  res.vary('Authorization');
   next();
 });
 router.use(authenticatePreview);

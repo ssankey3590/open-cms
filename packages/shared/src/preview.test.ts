@@ -37,6 +37,9 @@ describe('preview URL helpers', () => {
     expect(urlPatternProblem('/articles/{{bad-name}}')).toMatch(/placeholder/i);
     expect(urlPatternProblem('/articles/../secret')).toMatch(/\.\./);
     expect(urlPatternProblem('/articles/has space')).toMatch(/space/i);
+    expect(urlPatternProblem('/articles/{{{slug}}}')).toMatch(/placeholder/i);
+    expect(urlPatternProblem(`/${'{{{{|'.repeat(100)}`)).toMatch(/at most/i);
+    expect(normalizeBaseUrl(`https://example.com${'/'.repeat(50_000)}`)).toBe('https://example.com');
   });
 
   it('resolves entry preview URLs and returns null when a placeholder is empty', () => {

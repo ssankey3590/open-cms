@@ -12,6 +12,7 @@ import { HttpError } from './errors';
 export const API_RATE_LIMIT = { perMinute: 1000, windowMs: 60_000 } as const;
 
 const store = new MemoryStore();
+const previewStore = new MemoryStore();
 
 // Who a request counts for. Only the cookie's signature is checked here (no database), so
 // only a cookie the app made names a person; requireAuth then checks its session as usual.
@@ -39,7 +40,20 @@ export const apiRateLimit = rateLimit({
   handler: tooManyRequests,
 });
 
+// IP-level guard for /v1/preview before token lookup and CORS origin lookup touch MongoDB.
+// Valid tokens are additionally rate-limited per token via DELIVERY_RATE_LIMIT (routes/delivery.ts).
+export const previewRateLimit = rateLimit({
+  windowMs: API_RATE_LIMIT.windowMs,
+  limit: () => Number(process.env.PREVIEW_RATE_LIMIT) || Math.max(API_RATE_LIMIT.perMinute, Number(process.env.DELIVERY_RATE_LIMIT) || 600),
+  keyGenerator: (req: Request) => `address:${ipKeyGenerator(req.ip ?? '')}`,
+  store: previewStore,
+  // Per-token X-RateLimit-* headers are set by authenticatePreview once the token is verified.
+  legacyHeaders: false,
+  standardHeaders: false,
+  handler: tooManyRequests,
+});
+
 // Tests start each case with fresh counts.
-export function resetApiRateLimits(): Promise<void> {
-  return store.resetAll();
+export async function resetApiRateLimits(): Promise<void> {
+  await Promise.all([store.resetAll(), previewStore.resetAll()]);
 }

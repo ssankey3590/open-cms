@@ -27,6 +27,11 @@ describe('slugify', () => {
     expect(slugify('hello world again', 12)).toBe('hello-world');
     expect(slugify('hello-world', 5)).toBe('hello');
   });
+
+  it('handles long runs of hyphens in linear time', () => {
+    expect(slugify(`${'-'.repeat(50_000)}hello${'-'.repeat(50_000)}`)).toBe('hello');
+    expect(slugify(`a${'-'.repeat(50_000)}b`)).toBe('a-b');
+  });
 });
 
 describe('date-time validation and normalization', () => {

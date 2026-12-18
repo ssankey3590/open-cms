@@ -57,16 +57,22 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
 // Lowercase letters, digits and single hyphens: safe in URLs and as unique keys.
 export const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+function trimHyphens(s: string): string {
+  let start = 0;
+  let end = s.length;
+  while (start < end && s.charCodeAt(start) === 45) start++;
+  while (end > start && s.charCodeAt(end - 1) === 45) end--;
+  return s.slice(start, end);
+}
+
 export function slugify(name: string, maxLength = 60): string {
   const limit = maxLength > 0 ? maxLength : 60;
-  return name
+  const collapsed = name
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, limit)
-    .replace(/-+$/, '');
+    .replace(/[^a-z0-9]+/g, '-');
+  return trimHyphens(trimHyphens(collapsed).slice(0, limit));
 }
 
 export function isStrongPassword(password: string): boolean {

@@ -9,11 +9,14 @@ export const PREVIEW_TOKEN_PREFIX = 'gpt_';
 
 export const PREVIEW_URL_MAX_LENGTH = 500;
 
-const PLACEHOLDER = /\{\{([^}]*)\}\}/g;
+const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
 const VALID_PLACEHOLDER = /^(?:\$id|\$uid|\$locale|[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*)$/;
 
 export function normalizeBaseUrl(raw: string): string {
-  return raw.trim().replace(/\/+$/, '');
+  const s = raw.trim();
+  let end = s.length;
+  while (end > 0 && s.charCodeAt(end - 1) === 47) end--;
+  return s.slice(0, end);
 }
 
 // Pure http(s) URL parser (packages/shared targets ES2023 without DOM globals).

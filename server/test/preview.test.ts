@@ -240,4 +240,50 @@ describe('Preview tokens and /v1/preview Delivery API', () => {
     );
     await previewApi(tok).get('/content-types').expect(401);
   });
+
+  it('restricts CORS on /v1/preview to configured environment Site URL origins', async () => {
+    const { asOwner } = await setup();
+    await asOwner.patch('/environments/staging', { baseUrl: 'https://staging.example.com/site' }).expect(200);
+    const tok = (await asOwner.post('/tokens', { name: 'CORS preview', environment: 'staging', preview: true }).expect(201)).body.token as string;
+
+    const allowed = await api()
+      .get('/v1/preview/content-types')
+      .set('Authorization', `Bearer ${tok}`)
+      .set('Origin', 'https://staging.example.com')
+      .expect(200);
+    expect(allowed.headers['access-control-allow-origin']).toBe('https://staging.example.com');
+    expect(allowed.headers.vary).toContain('Origin');
+    expect(allowed.headers.vary).toContain('Authorization');
+
+    const blocked = await api()
+      .get('/v1/preview/content-types')
+      .set('Authorization', `Bearer ${tok}`)
+      .set('Origin', 'https://untrusted.example.com')
+      .expect(200);
+    expect(blocked.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('rate-limits /v1/preview requests per IP before token authentication', async () => {
+    const prev = process.env.PREVIEW_RATE_LIMIT;
+    process.env.PREVIEW_RATE_LIMIT = '3';
+    try {
+      for (let i = 0; i < 3; i++) {
+        await api()
+          .get('/v1/preview/content-types')
+          .set('X-Forwarded-For', '203.0.113.77')
+          .set('Authorization', 'Bearer gpt_invalid_token')
+          .expect(401);
+      }
+      const limited = await api()
+        .get('/v1/preview/content-types')
+        .set('X-Forwarded-For', '203.0.113.77')
+        .set('Authorization', 'Bearer gpt_invalid_token')
+        .expect(429);
+      expect(limited.body.details?.code).toBe('rate_limited');
+      expect(Number(limited.headers['retry-after'])).toBeGreaterThanOrEqual(1);
+    } finally {
+      if (prev === undefined) delete process.env.PREVIEW_RATE_LIMIT;
+      else process.env.PREVIEW_RATE_LIMIT = prev;
+    }
+  });
 });
