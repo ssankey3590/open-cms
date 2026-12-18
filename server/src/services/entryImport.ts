@@ -16,6 +16,7 @@ import { entryPermissions } from './access';
 import { checkReferences, entryActions, entryTitle, notTrashed, referenceIds, validateFields, type ContentTypeContext } from './entries';
 import { createEntryAs, saveEntryAs, type Actor } from './entrySaves';
 import { readSpreadsheet } from './spreadsheets';
+import { checkTaxonomyTerms, loadTaxonomyMap, taxonomyTermKeys } from './taxonomies';
 import { takenErrors, uniqueKeysOf } from './uniqueValues';
 
 export interface ImportOptions {
@@ -72,7 +73,8 @@ export async function planImport(repos: ProjectRepos, ctx: ContentTypeContext, a
     ? (await repos.entries.find({ contentTypeUid: { $in: refTo }, title: { $in: titles }, ...notTrashed },
       { projection: { title: 1, contentTypeUid: 1 }, collation: { locale: 'en', strength: 2 } }).toArray()).map(e => ({ id: e._id.toHexString(), title: e.title, contentTypeUid: e.contentTypeUid }))
     : [];
-  const read = importRows(ctx.resolved, table, candidates);
+  const taxonomies = await loadTaxonomyMap(repos);
+  const read = importRows(ctx.resolved, table, candidates, taxonomies);
 
   // The entries rows update.
   const ids = [...new Set(read.flatMap(r => r.id ? [r.id] : []))].map(id => new ObjectId(id));
@@ -124,6 +126,7 @@ export async function planImport(repos: ProjectRepos, ctx: ContentTypeContext, a
         const parsed = validateFields(ctx, values, true, current?.fields);
         title = entryTitle(parsed, ctx);
         await checkReferences(repos, ctx, parsed, { kept: referenceIds(ctx, current?.fields) });
+        await checkTaxonomyTerms(repos, ctx.resolved, parsed, { kept: taxonomyTermKeys(ctx.resolved, current?.fields) });
         const keys = uniqueKeysOf(ctx, parsed);
         problems.push(...fieldProblems(await takenErrors(repos, ctx, keys, current?._id ?? new ObjectId())));
         for (const key of keys) {

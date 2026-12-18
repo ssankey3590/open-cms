@@ -32,6 +32,7 @@ import {
 } from '@opencms/shared';
 import { AppShell } from '../../components/AppShell';
 import { FormRenderer } from '../../components/form/FormRenderer';
+import { TaxonomyContext } from '../../components/form/taxonomyContext';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
@@ -49,7 +50,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { Card, CheckboxField, Dialog, ErrorText, Loading, Muted } from '../../components/ui';
-import type { BlockGroup, BreakingChangesDetails, ContentType, GlobalField, InvalidSchemaDetails, LibraryItem, ProjectAccess, ReusableBlock, SchemaSummary, SchemaVersion, Team, TeamSection } from '../../types/api';
+import type { BlockGroup, BreakingChangesDetails, ContentType, GlobalField, InvalidSchemaDetails, LibraryItem, ProjectAccess, ReusableBlock, SchemaSummary, SchemaVersion, Taxonomy, Team, TeamSection } from '../../types/api';
 import { ApiError, api, errorCode, errorMessage } from '../../utils/api';
 import { isUnder, stepPaths } from '../../utils/entrySteps';
 import { useFieldClipboard } from '../../utils/fieldClipboard';
@@ -106,6 +107,7 @@ export function SchemaBuilderPage({ kind }: { kind: 'content-type' | 'global-fie
   const globals = useApi<GlobalField[]>(`${base}/global-fields`);
   const access = useApi<ProjectAccess>(`${base}/me`);
   const contentTypes = useApi<SchemaSummary[]>(`${base}/content-types`);
+  const taxonomies = useApi<Taxonomy[]>(`${base}/taxonomies`);
   // What a blocks field that uses the team's sections gets, and the reusable blocks it can offer (content types only).
   const sections = useApi<BlockDef[]>(kind === 'content-type' ? `${base}/sections` : null);
   const reusable = useApi<ReusableBlock[]>(kind === 'content-type' ? `${base}/reusable-blocks` : null);
@@ -113,7 +115,7 @@ export function SchemaBuilderPage({ kind }: { kind: 'content-type' | 'global-fie
 
   const back = { label: 'Content model', to: `/projects/${projectId}?tab=model` };
   // Full width (as is a team section's): the fields and the preview, side by side, each get room.
-  if (doc.loading || globals.loading || access.loading || contentTypes.loading || sections.loading || reusable.loading || (groups.loading && !groups.data)) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
+  if (doc.loading || globals.loading || access.loading || contentTypes.loading || taxonomies.loading || sections.loading || reusable.loading || (groups.loading && !groups.data)) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
   if (!doc.data || !globals.data || !access.data || !contentTypes.data) {
     return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{doc.error || globals.error || access.error || contentTypes.error || 'Not found'}</ErrorText></AppShell>;
   }
@@ -130,6 +132,7 @@ export function SchemaBuilderPage({ kind }: { kind: 'content-type' | 'global-fie
         saved={doc.data}
         globalFields={globals.data.filter(g => g.uid !== uid)}
         contentTypes={contentTypes.data.map(ct => ({ uid: ct.uid, title: ct.title }))}
+        taxonomies={taxonomies.data ?? []}
         librarySections={sections.data ?? null}
         reusableBlocks={reusable.data ?? []}
         // A content type's blocks fields may use the project's groups and its own.
@@ -153,10 +156,11 @@ export function ReusableBlockBuilderPage() {
   const block = useApi<ReusableBlock>(`${base}/reusable-blocks/${uid}`, { onlyThisPath: true });
   const access = useApi<ProjectAccess>(`${base}/me`);
   const contentTypes = useApi<SchemaSummary[]>(`${base}/content-types`);
+  const taxonomies = useApi<Taxonomy[]>(`${base}/taxonomies`);
 
   const back = { label: 'Content model', to: `/projects/${projectId}?tab=model` };
   // Only the first load replaces the page: reloads after a save or an update keep it, and the update's message, in place.
-  if ((block.loading && !block.data) || access.loading || contentTypes.loading) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
+  if ((block.loading && !block.data) || access.loading || contentTypes.loading || taxonomies.loading) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
   if (!block.data || !access.data || !contentTypes.data) {
     return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{block.error || access.error || contentTypes.error || 'Not found'}</ErrorText></AppShell>;
   }
@@ -172,6 +176,7 @@ export function ReusableBlockBuilderPage() {
         saved={blockDoc(block.data)}
         globalFields={[]}
         contentTypes={contentTypes.data.map(ct => ({ uid: ct.uid, title: ct.title }))}
+        taxonomies={taxonomies.data ?? []}
         librarySections={null}
         canEdit={access.data.permissions.includes('reusable_blocks.manage')}
         canShare={false}
@@ -202,10 +207,11 @@ export function BlockGroupBuilderPage() {
   const contentTypes = useApi<SchemaSummary[]>(`${base}/content-types`);
   const globals = useApi<GlobalField[]>(`${base}/global-fields`);
   const reusable = useApi<ReusableBlock[]>(`${base}/reusable-blocks`);
+  const taxonomies = useApi<Taxonomy[]>(`${base}/taxonomies`);
 
   const back = { label: 'Content model', to: `/projects/${projectId}?tab=model` };
   // Only the first load replaces the page: reloads after a save or an update keep it, and the update's message, in place.
-  if ((group.loading && !group.data) || access.loading || contentTypes.loading || globals.loading || reusable.loading) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
+  if ((group.loading && !group.data) || access.loading || contentTypes.loading || globals.loading || reusable.loading || taxonomies.loading) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
   if (!group.data || !access.data || !contentTypes.data || !globals.data) {
     return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{group.error || access.error || contentTypes.error || globals.error || 'Not found'}</ErrorText></AppShell>;
   }
@@ -221,6 +227,7 @@ export function BlockGroupBuilderPage() {
         saved={groupDoc(group.data)}
         globalFields={globals.data}
         contentTypes={contentTypes.data.map(ct => ({ uid: ct.uid, title: ct.title }))}
+        taxonomies={taxonomies.data ?? []}
         librarySections={null}
         reusableBlocks={reusable.data ?? []}
         canEdit={access.data.permissions.includes('reusable_blocks.manage')}
@@ -308,9 +315,9 @@ function newBlockType(taken: string[]) {
 }
 
 // refTo: what a new reference field links to at first (the content type being edited).
-function newField(type: FieldType, taken: string[], globalFields: GlobalField[], refTo: string[]): FieldDef {
+function newField(type: FieldType, taken: string[], globalFields: GlobalField[], refTo: string[], taxonomies: Taxonomy[] = []): FieldDef {
   const label = {
-    text: 'Text', multiline: 'Description', rich_text: 'Body', number: 'Number', boolean: 'Checkbox', date: 'Date', select: 'Choice',
+    text: 'Text', multiline: 'Description', rich_text: 'Body', number: 'Number', boolean: 'Checkbox', date: 'Date', select: 'Choice', taxonomy: 'Category',
     reference: 'Link', asset: 'Image', table: 'Table', diagram: 'Diagram', group: 'Group', blocks: 'Sections', global_field: 'Global field',
     auto_id: 'ID', parent_id: 'Parent ID', child_ids: 'Child IDs',
   }[type];
@@ -321,6 +328,10 @@ function newField(type: FieldType, taken: string[], globalFields: GlobalField[],
     case 'parent_id': return { ...base, uid: uniqueUid('parent', taken), type };
     case 'child_ids': return { ...base, uid: uniqueUid('children', taken), type };
     case 'select': return { ...base, type, options: { choices: [{ value: 'option_1', label: 'Option 1' }] } };
+    case 'taxonomy': {
+      const first = taxonomies[0];
+      return { ...base, ...(first && { uid: uniqueUid(toUid(first.name), taken), displayName: first.name }), type, taxonomy: first?.uid ?? '' };
+    }
     case 'reference': return { ...base, type, refTo };
     case 'asset': return { ...base, type, options: { kind: 'image' } };
     case 'blocks': return { ...base, type, blocks: [newBlockType([])] };
@@ -333,7 +344,7 @@ function newField(type: FieldType, taken: string[], globalFields: GlobalField[],
   }
 }
 
-function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, contentTypes, librarySections, reusableBlocks = [], blockGroups = [], onGroupsChanged, canManageGroups = false, canEdit, canShare, onSaved, onReload }: {
+function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, contentTypes, taxonomies = [], librarySections, reusableBlocks = [], blockGroups = [], onGroupsChanged, canManageGroups = false, canEdit, canShare, onSaved, onReload }: {
   kind: Kind;
   docPath: string;                    // the API path of the content type, global field, reusable block or section
   afterDelete: string;                // where to go once it's deleted
@@ -341,6 +352,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
   saved: Doc;
   globalFields: GlobalField[];
   contentTypes: { uid: string; title: string }[];
+  taxonomies?: Taxonomy[];            // the project's taxonomies, for taxonomy fields & preview
   librarySections: BlockDef[] | null; // the team's sections, for a content type's blocks fields
   reusableBlocks?: ReusableBlock[];   // the project's, for a content type's or block group's blocks fields
   blockGroups?: BlockGroup[];         // those a content type's blocks fields may use
@@ -695,7 +707,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
                 // Under a blocks field, what's added is a block type.
                 const field = getField(draft.schema, parentPath)?.type === 'blocks' && parentPath.length
                   ? newBlockType(taken)
-                  : newField(type, taken, globalFields, refTo);
+                  : newField(type, taken, globalFields, refTo, taxonomies);
                 // Text a reader sees is usually translated: new top-level text fields start translatable.
                 const localized = !isSection && !isBlock && !isGroup && parentPath.length === 0 && (type === 'text' || type === 'multiline' || type === 'rich_text');
                 const added = appendField(draft.schema, parentPath, localized ? { ...field, localized: true } : field);
@@ -754,6 +766,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
                 issues={issuesByField.get(pathKey(selected)) ?? []}
                 globalFields={globalFields}
                 contentTypes={contentTypes}
+                taxonomies={taxonomies}
                 canEdit={canEdit && !inReusableBlock(draft.schema, selected) && !inBlockGroup(draft.schema, selected)}
                 inReusableBlock={inReusableBlock(draft.schema, selected)}
                 reusable={selectedSource && {
@@ -815,12 +828,14 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
           {isContentType && <VersionHistory projectId={projectId!} uid={saved.uid} />}
         </Stack>
 
-        <Preview
-          schema={draft.schema}
-          globalMap={globalMap}
-          formLayout={draft.formLayout}
-          focus={selected ? draft.schema[selected[0]!]?.uid : undefined}
-        />
+        <TaxonomyContext.Provider value={Object.fromEntries(taxonomies.map(t => [t.uid, { name: t.name, terms: t.terms }]))}>
+          <Preview
+            schema={draft.schema}
+            globalMap={globalMap}
+            formLayout={draft.formLayout}
+            focus={selected ? draft.schema[selected[0]!]?.uid : undefined}
+          />
+        </TaxonomyContext.Provider>
       </Box>
 
       <Dialog

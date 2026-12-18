@@ -215,6 +215,7 @@ export function pasteProblem(schema: FieldDef[], field: FieldDef, parentPath: Fi
   // A block group's options sit in content types, which may hold global fields.
   if (kind !== 'content-type' && kind !== 'block-group' && has('global_field')) return `${what} can’t contain a global field`;
   if (kind === 'section' && has('reference')) return 'A section is shared by the team’s projects, so it can’t link to one project’s entries';
+  if (kind === 'section' && has('taxonomy')) return 'A section is shared by the team’s projects, so it can’t use one project’s taxonomies';
   if (has('blocks') && (target?.type === 'blocks' || inBlockType(schema, parentPath))) return 'A block can’t contain another modular blocks field';
   if (field.type === 'blocks' && field.library) {
     if (parentPath.length) return 'Only a top-level field can use the team’s sections';

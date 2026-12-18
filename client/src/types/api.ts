@@ -2,7 +2,7 @@
 import type {
   AssetKind, BlockDef, IncomingReferenceItem, NotificationType, PublishCheckItem, PublishCheckSummary, ReleaseAction, ReleaseItemState, ReleaseProblem, ReleaseStatus,
   DocumentTemplateDef, EntryValues, FieldDef, FormLayout, LayoutIssue, MemberRole, OrgRole, OutputFormat, Permission, SchemaChange, SchemaIssue, TemplateKind,
-  CustomStage, IdCounters, Locale, ScheduleAction, ScheduledStatus, SearchPart, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
+  CustomStage, IdCounters, Locale, ScheduleAction, ScheduledStatus, SearchPart, TaxonomyMap, TaxonomyTerm, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
 export interface User {
@@ -190,6 +190,22 @@ export interface GlobalField {
   usedBy: { uid: string; title: string }[];
 }
 
+export interface Taxonomy {
+  uid: string;
+  name: string;
+  description: string;
+  terms: TaxonomyTerm[];
+  termCount: number;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  usedBy?: {
+    contentTypes: { uid: string; title: string }[];
+    globalFields: { uid: string; title: string }[];
+    reusableBlocks: { uid: string; title: string }[];
+  };
+}
+
 // A block type defined once for the project (shared/reusableBlocks.ts). usedBy: from
 // GET /reusable-blocks/:uid, the content types using it and the version each place has.
 export interface ReusableBlock {
@@ -308,6 +324,7 @@ export interface Entry {
   referenced: Record<string, { title: string; contentTypeUid: string }>;   // entries its references link to, by id
   assets: Record<string, Asset>;   // assets its fields use, by id
   diagrams: Record<string, DiagramImage>;   // its diagrams' pictures, by render id
+  taxonomies?: TaxonomyMap;        // project taxonomies for term pickers & document view
   translations: Translations;      // other locales' translated fields
   locales: Locale[];
   defaultLocale: string;

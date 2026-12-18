@@ -2,7 +2,7 @@
 // Zod at the route edge, so these types describe what is already in the database.
 import type { ObjectId } from 'mongodb';
 import type {
-  AssetKind, BlockDef, CustomRole, CustomStage, IdCounters, NotificationSettings, NotificationType, DocxTag, FieldDef, FieldMove, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, TeamRole, TemplateBlock,
+  AssetKind, BlockDef, CustomRole, CustomStage, IdCounters, NotificationSettings, NotificationType, DocxTag, FieldDef, FieldMove, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, TaxonomyTerm, TeamRole, TemplateBlock,
   TemplateTheme, Translations, UserPreferences, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
@@ -103,6 +103,21 @@ export interface GlobalFieldDoc {
   title: string;
   description: string;
   schema: FieldDef[];      // can't reference other global fields
+  version: number;
+  createdBy: ObjectId;
+  updatedBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// Project-scoped vocabulary of hierarchical terms (shared/taxonomies.ts).
+export interface TaxonomyDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  uid: string;
+  name: string;
+  description: string;
+  terms: TaxonomyTerm[];
   version: number;
   createdBy: ObjectId;
   updatedBy: ObjectId;

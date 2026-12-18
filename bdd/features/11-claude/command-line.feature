@@ -1852,6 +1852,34 @@ Feature: Claude's command line
       { "publishedReferences": [{ "title": "Ada" }] }
       """
 
+  Scenario: Managing project taxonomies and filtering entries by term
+    When Claude runs `opencms.py create-taxonomy "Harbor Site" '{"name": "Topics", "terms": [{"uid": "harbor", "name": "Harbor"}, {"uid": "ferries", "name": "Ferries", "parentUid": "harbor"}]}'`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "uid": "topics", "name": "Topics", "version": 1, "termCount": 2 }
+      """
+    When Claude runs `opencms.py taxonomies "Harbor Site"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      [{ "uid": "topics", "name": "Topics", "termCount": 2 }]
+      """
+    When Claude runs `opencms.py update-taxonomy "Harbor Site" topics '{"name": "Harbor Topics", "terms": [{"uid": "harbor", "name": "Harbor"}, {"uid": "ferries", "name": "Ferries", "parentUid": "harbor"}, {"uid": "events", "name": "Events"}]}'`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "uid": "topics", "name": "Harbor Topics", "version": 2, "termCount": 3 }
+      """
+    When Claude runs `opencms.py taxonomy "Harbor Site" topics`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "uid": "topics", "name": "Harbor Topics", "version": 2 }
+      """
+    When Claude runs `opencms.py delete-taxonomy "Harbor Site" topics`
+    Then the command succeeds
+
   Scenario: A revoked token stops working at once
     Given "Olive Owner" has revoked Claude's token
     When Claude runs `opencms.py whoami`

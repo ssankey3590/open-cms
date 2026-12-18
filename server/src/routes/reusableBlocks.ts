@@ -17,6 +17,7 @@ import {
   checkContentTypeSchema, checkFormLayout, loadContentTypeUids, loadGlobalFieldMap, loadSchemaSources, parseUid, requireAcknowledgement,
 } from '../services/schemas';
 import { teamSectionBlocks } from '../services/sections';
+import { loadTaxonomyUids } from '../services/taxonomies';
 import { mayRemoveFromTemplates, removalOf, removeFieldsFromTemplates, templateFieldUsesIn } from '../services/templateFieldRemoval';
 
 // Mounted at /api/projects/:projectId/reusable-blocks (after loadProject). Block types
@@ -33,8 +34,8 @@ const canApply = requirePermission('content_types.manage');
 const DEFAULT_FIELDS: FieldDef[] = [{ uid: 'text', displayName: 'Text', type: 'text' }];
 
 // 400 with the builder's issue list ({ path, message }), like a schema save.
-function checkBlock(fields: unknown, titleField: string | undefined, contentTypes: string[]): FieldDef[] {
-  const result = validateReusableBlock(fields, titleField, { contentTypes });
+function checkBlock(fields: unknown, titleField: string | undefined, contentTypes: string[], taxonomies?: string[]): FieldDef[] {
+  const result = validateReusableBlock(fields, titleField, { contentTypes, ...(taxonomies && { taxonomies }) });
   if (!result.fields) throw badRequest('Invalid reusable block', { code: 'invalid_schema', issues: result.issues });
   return result.fields;
 }
@@ -97,7 +98,7 @@ router.post('/', canManage, async (req: Request, res: Response) => {
   const repos = forProject(req.project!._id);
   const uid = body.uid ?? toUid(body.title);
   const titleField = body.titleField ?? undefined;
-  const fields = checkBlock(body.fields ?? DEFAULT_FIELDS, titleField, await loadContentTypeUids(repos));
+  const fields = checkBlock(body.fields ?? DEFAULT_FIELDS, titleField, await loadContentTypeUids(repos), await loadTaxonomyUids(repos));
   if (await repos.reusableBlocks.findOne({ uid })) throw conflict(`A reusable block with uid "${uid}" already exists`);
 
   const now = new Date();
@@ -137,7 +138,7 @@ router.put('/:uid', canManage, async (req: Request<{ uid: string }>, res: Respon
   const body = parseBody(updateBody, req.body);
   const repos = forProject(req.project!._id);
   const titleField = body.titleField ?? undefined;
-  const fields = checkBlock(body.fields, titleField, await loadContentTypeUids(repos));
+  const fields = checkBlock(body.fields, titleField, await loadContentTypeUids(repos), await loadTaxonomyUids(repos));
 
   const current = await loadBlock(repos, uid);
   if (current.version !== body.version) throw staleBlock();

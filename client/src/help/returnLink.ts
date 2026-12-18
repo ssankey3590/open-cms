@@ -24,6 +24,7 @@ const PAGES: { path: string; name: string }[] = [
   { path: '/projects/:projectId/global-fields/:uid', name: 'Global field' },
   { path: '/projects/:projectId/reusable-blocks/:uid', name: 'Reusable block' },
   { path: '/projects/:projectId/block-groups/:uid', name: 'Block group' },
+  { path: '/projects/:projectId/taxonomies/:uid', name: 'Taxonomy' },
   { path: '/projects/:projectId/entries/:entryId', name: 'Entry' },
   { path: '/projects/:projectId/templates/:templateId', name: 'Template' },
   { path: '/account/settings', name: 'Settings' },

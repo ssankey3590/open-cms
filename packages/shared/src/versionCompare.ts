@@ -10,6 +10,7 @@ import { BLOCK_KEY, type BlockDef, type FieldDef } from './fields';
 import type { EntryValues } from './entries';
 import { richTextPlain } from './richText';
 import { assetIdOf, captionOf } from './captions';
+import { termLabel, type TaxonomyMap } from './taxonomies';
 
 export const CHANGE_KINDS = ['changed', 'added', 'removed'] as const;
 export type ChangeKind = (typeof CHANGE_KINDS)[number];
@@ -27,6 +28,7 @@ export interface VersionChange {
 export interface ChangeNames {
   refs?: Record<string, string>;
   assets?: Record<string, string>;
+  taxonomies?: TaxonomyMap;
 }
 
 export const NOT_TEXT_NOTE = 'Formatting, pictures or diagrams changed';
@@ -51,6 +53,7 @@ function oneText(field: FieldDef, value: unknown, names: ChangeNames): string {
   if (isEmpty(value)) return '';
   switch (field.type) {
     case 'select': return field.options.choices.find(c => c.value === value)?.label ?? String(value);
+    case 'taxonomy': return termLabel(names.taxonomies?.[field.taxonomy]?.terms, String(value));
     case 'boolean': return value === true ? 'Yes' : value === false ? 'No' : String(value);
     case 'reference': return names.refs?.[String(value)] ?? 'Missing entry';
     case 'asset': return withCaption(names.assets?.[assetIdOf(value) ?? ''] ?? 'Missing file', value);

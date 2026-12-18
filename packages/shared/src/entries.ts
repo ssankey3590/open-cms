@@ -110,6 +110,8 @@ function scalarSchema(f: FieldDef, opts: EntryValidatorOptions): z.ZodMiniType {
       const values = f.options.choices.map(c => c.value);
       return z.string().check(z.refine(v => values.includes(v), 'Choose one of the options'));
     }
+    case 'taxonomy':
+      return z.string().check(z.regex(UID_PATTERN, 'Choose a term'));
     case 'reference':
       return z.string().check(z.regex(ENTRY_ID_PATTERN, 'Choose an entry'));
     case 'asset':
@@ -322,14 +324,18 @@ function fieldSchema(f: FieldDef, opts: EntryValidatorOptions): z.ZodMiniType {
   if (f.multiple) {
     // A draft may hold list items that haven't been filled in yet.
     const listItem = opts.partial && isScalar ? emptyOr(item, false) : item;
+    const minItems = f.type === 'taxonomy' && !opts.partial ? f.options?.minItems : undefined;
+    const maxItems = f.type === 'taxonomy' && f.options?.maxItems !== undefined ? f.options.maxItems : SCHEMA_LIMITS.maxListItems;
     const list = z.array(listItem).check(
-      z.maxLength(SCHEMA_LIMITS.maxListItems, `At most ${SCHEMA_LIMITS.maxListItems} items`),
+      z.maxLength(maxItems, `At most ${maxItems} items`),
       ...(required ? [z.minLength(1, f.type === 'group' ? 'Add at least one item' : 'Required')] : []),
+      ...(minItems !== undefined ? [z.minLength(minItems, `Choose at least ${minItems} item${minItems === 1 ? '' : 's'}`)] : []),
       ...(f.type === 'select' ? [z.refine<unknown[]>(vs => new Set(vs).size === vs.length, 'Each choice can be selected once')] : []),
+      ...(f.type === 'taxonomy' ? [z.refine<unknown[]>(vs => new Set(vs).size === vs.length, 'Each term can be selected once')] : []),
       ...idListChecks(f),
     );
     // A missing list is the same as an empty one.
-    return required ? z.pipe(z.transform((v: unknown) => v ?? []), list) : z.optional(list);
+    return required || minItems !== undefined ? z.pipe(z.transform((v: unknown) => v ?? []), list) : z.optional(list);
   }
 
   if (!isScalar) return required ? item : z.optional(item);
@@ -366,6 +372,28 @@ export function entryErrors(error: z.core.$ZodError): Record<string, string> {
   for (const issue of error.issues) {
     const key = issue.path.join('.');
     out[key] ??= issue.message;
+  }
+  return out;
+}
+
+// Every taxonomy term in `values` (resolved schema): its dotted path, taxonomy uid and term uid.
+export function collectTaxonomyTerms(schema: FieldDef[], values: EntryValues, prefix = ''): { path: string; taxonomy: string; term: string }[] {
+  const out: { path: string; taxonomy: string; term: string }[] = [];
+  for (const f of schema) {
+    const path = prefix ? `${prefix}.${f.uid}` : f.uid;
+    const v = values?.[f.uid];
+    const items = f.multiple ? (Array.isArray(v) ? v : []) : [v];
+    items.forEach((item, i) => {
+      const at = f.multiple ? `${path}.${i}` : path;
+      if (f.type === 'taxonomy' && typeof item === 'string' && UID_PATTERN.test(item)) out.push({ path: at, taxonomy: f.taxonomy, term: item });
+      if (f.type === 'group' && item && typeof item === 'object') out.push(...collectTaxonomyTerms(f.fields, item as EntryValues, at));
+      if (f.type === 'blocks') {
+        (Array.isArray(item) ? item : []).forEach((block, bi) => {
+          const def = isPlainObject(block) ? f.blocks.find(b => b.uid === block[BLOCK_KEY]) : undefined;
+          if (def) out.push(...collectTaxonomyTerms(def.fields, block as EntryValues, `${at}.${bi}`));
+        });
+      }
+    });
   }
   return out;
 }

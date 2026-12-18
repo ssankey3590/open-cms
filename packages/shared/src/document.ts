@@ -94,6 +94,7 @@ export function formatValue(value: unknown, field: FieldDef | null, refs: Refere
   if (Array.isArray(value)) return value.map(v => formatValue(v, field && { ...field, multiple: false } as FieldDef, refs)).filter(Boolean).join(', ');
   if (isBlank(value)) return '';
   if (field?.type === 'select') return field.options.choices.find(c => c.value === value)?.label ?? String(value);
+  if (field?.type === 'taxonomy') return refs[`taxonomy:${field.taxonomy}:${String(value)}`] ?? String(value);
   if (field?.type === 'reference') return refs[String(value)] ?? '';   // a missing one prints nothing
   if (field?.type === 'asset') return refs[assetIdOf(value) ?? ''] ?? '';
   if (isRichTextDoc(value)) return richTextPlain(value);

@@ -5,6 +5,7 @@
 // Entries published before a field was added or made required can lack it until
 // they're published again.
 import { BLOCK_KEY, type FieldDef } from './fields';
+import type { TaxonomyTerm } from './taxonomies';
 
 export interface TypegenSchema {
   uid: string;
@@ -14,16 +15,25 @@ export interface TypegenSchema {
   schema: FieldDef[];          // unresolved: global fields become named types
 }
 
+export interface TypegenTaxonomy {
+  uid: string;
+  name: string;
+  description?: string;
+  terms: TaxonomyTerm[];
+}
+
 export interface TypegenInput {
   project: string;
   contentTypes: TypegenSchema[];
   globalFields: TypegenSchema[];
   locales: string[];
+  taxonomies?: TypegenTaxonomy[];
 }
 
 // Names the generated file declares itself; content types and global fields get others.
 const FIXED_NAMES = [
   'Entry', 'Reference', 'Asset', 'Table', 'Diagram', 'DiagramImage', 'RichText', 'RichTextBlock', 'RichTextInline', 'RichTextMark', 'RichTextListItem',
+  'TaxonomyTerm', 'Taxonomy', 'TaxonomiesResponse', 'TaxonomyResponse',
   'EntryTypes', 'ContentTypeUid', 'SingletonContentTypeUid', 'Locale', 'EntriesResponse', 'EntryResponse',
 ];
 
@@ -109,6 +119,21 @@ export type RichTextBlock =
 export interface RichText {
   type: 'doc';
   content: RichTextBlock[];
+}
+
+/** One term in a project taxonomy. */
+export interface TaxonomyTerm {
+  uid: string;
+  name: string;
+  parentUid?: string;
+}
+
+/** A project taxonomy returned by GET /v1/delivery/taxonomies. */
+export interface Taxonomy {
+  uid: string;
+  name: string;
+  description: string;
+  terms: TaxonomyTerm[];
 }`;
 
 const pascal = (uid: string) => uid.split('_').filter(Boolean).map(p => p[0]!.toUpperCase() + p.slice(1)).join('');
@@ -138,6 +163,7 @@ export function generateTypes(input: TypegenInput): string {
       case 'text':
       case 'multiline':
       case 'date':
+      case 'taxonomy':
         return 'string';
       case 'number':
         return 'number';
@@ -257,6 +283,16 @@ export function generateTypes(input: TypegenInput): string {
     '/** GET /v1/delivery/content-types/:uid/entries/:id or GET /v1/delivery/content-types/:uid/singleton */',
     'export interface EntryResponse<C extends ContentTypeUid> {',
     '  entry: EntryTypes[C];',
+    '}',
+    '',
+    '/** GET /v1/delivery/taxonomies */',
+    'export interface TaxonomiesResponse {',
+    '  taxonomies: Taxonomy[];',
+    '}',
+    '',
+    '/** GET /v1/delivery/taxonomies/:uid */',
+    'export interface TaxonomyResponse {',
+    '  taxonomy: Taxonomy;',
     '}',
     '',
   );

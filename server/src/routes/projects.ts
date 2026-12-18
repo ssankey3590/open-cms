@@ -45,6 +45,7 @@ import contentTypesRouter from './contentTypes';
 import globalFieldsRouter from './globalFields';
 import reusableBlocksRouter from './reusableBlocks';
 import blockGroupsRouter from './blockGroups';
+import taxonomiesRouter from './taxonomies';
 import entriesRouter from './entries';
 import trashRouter from './trash';
 import scheduledRouter from './scheduled';
@@ -475,6 +476,7 @@ project.use('/content-types', contentTypesRouter);
 project.use('/global-fields', globalFieldsRouter);
 project.use('/reusable-blocks', reusableBlocksRouter);
 project.use('/block-groups', blockGroupsRouter);
+project.use('/taxonomies', taxonomiesRouter);
 
 // GET /api/projects/:projectId/sections — the team's sections as the block types a
 // library blocks field gets (the builder's preview; saves fill them in on the server)
