@@ -14,8 +14,11 @@ Things to know:
   every language, and the translation lists them so you know.
 - An empty translated field isn't a problem: readers in that language see the fallback language's
   value instead, and the form tells you which value that is.
-- A translation is part of the entry: it shares its history, review stage and publishing. Editing a
-  translation of an approved entry returns it to draft, just like editing the main fields.
+- A translation is part of the entry and shares its history and versions, but editing a translation
+  keeps the default language's review stage intact (an approved entry stays approved).
+- In a multi-language project, the entries list shows a compact translation status badge per
+  language (complete, partial or missing, with how many translatable fields are filled and where
+  each language is live).
 - The status next to the entry's title is the translation's while you edit one, with **Try again**
   if the connection failed. Publishing, moving the entry to another stage and exporting save your
   latest translation edits first, and the browser asks before you leave with some unsaved.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { validateSchema, type FieldDef } from './fields';
-import { fallbackChain, keepTranslated, localizedValues, validateLocales, type Locale } from './locales';
+import { fallbackChain, keepTranslated, localizedValues, translationCoverage, validateLocales, type Locale } from './locales';
 
 const locales: Locale[] = [
   { code: 'en-us', name: 'English' },
@@ -47,5 +47,25 @@ describe('translated values', () => {
   it('are only set on top-level fields', () => {
     const nested: FieldDef[] = [{ uid: 'g', displayName: 'G', type: 'group', fields: [{ uid: 'x', displayName: 'X', type: 'text', localized: true }] }];
     expect(validateSchema(nested).issues[0]!.message).toMatch(/Only top-level fields can be translatable/);
+  });
+
+  it('computes per-locale translation coverage and published environments', () => {
+    const summary = translationCoverage(
+      schema,
+      locales,
+      'en-us',
+      { 'fr-fr': { title: 'Bonjour', summary: 'Un résumé' }, 'fr-ca': { title: 'Allô' } },
+      { production: ['en-us', 'fr-fr'], staging: ['fr-fr', 'fr-ca'] },
+    );
+    expect(summary).toEqual([
+      { locale: 'fr-fr', status: 'complete', filled: 2, total: 2, publishedIn: ['production', 'staging'] },
+      { locale: 'fr-ca', status: 'partial', filled: 1, total: 2, publishedIn: ['staging'] },
+    ]);
+
+    const emptySummary = translationCoverage(schema, locales, 'en-us', undefined);
+    expect(emptySummary).toEqual([
+      { locale: 'fr-fr', status: 'missing', filled: 0, total: 2, publishedIn: [] },
+      { locale: 'fr-ca', status: 'missing', filled: 0, total: 2, publishedIn: [] },
+    ]);
   });
 });

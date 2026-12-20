@@ -175,10 +175,12 @@ router.get('/content-types/:uid/entries', async (req: Request<{ uid: string }>, 
   const query = listQuery.parse(req.query);
   const ctx = await contextFor(req, req.params.uid);
   const r = repos(req);
+  const chain = await localeChain(req, query.locale);
+  const localeOpts = { locale: chain[0], defaultLocale: chain[chain.length - 1] };
   const taxonomies = query.where ? await loadTaxonomyMap(r) : {};
   const { filter, sort, include } = await asQueryError(() => ({
-    filter: parseWhere(query.where, ctx.resolved, { preview: true, taxonomies }),
-    sort: parseOrder(query.order, ctx.resolved, { preview: true }),
+    filter: parseWhere(query.where, ctx.resolved, { preview: true, taxonomies, ...localeOpts }),
+    sort: parseOrder(query.order, ctx.resolved, { preview: true, ...localeOpts }),
     include: parseInclude(query.include),
   }));
   const scope = { contentTypeUid: ctx.doc.uid, ...notTrashed };
@@ -186,7 +188,6 @@ router.get('/content-types/:uid/entries', async (req: Request<{ uid: string }>, 
     r.entries.find({ $and: [scope, filter] }).sort(sort).skip(query.skip).limit(query.limit).toArray(),
     query.count === 'true' ? r.entries.countDocuments({ $and: [scope, filter] }) : Promise.resolve(undefined),
   ]);
-  const chain = await localeChain(req, query.locale);
   const out = entries.map(e => localizedDraft(e, ctx.resolved, chain));
   await asQueryError(() => resolveIncludes(r, req.delivery!.environment, ctx.resolved, out.map(e => e.fields), include, chain, { preview: true }));
   await expandAssets(r, ctx.resolved, out.map(e => e.fields));

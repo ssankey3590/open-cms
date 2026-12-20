@@ -188,3 +188,58 @@ Feature: Publishing to environments
     When "Pia Publisher" unpublishes "Mug" from the "production" environment
     Then the request succeeds
     And the entry "Mug" isn't live anywhere
+
+  Scenario: Publishing and unpublishing individual languages
+    Given the project delivers content in the locales:
+      | code  | name            | fallback |
+      | en-us | English         |          |
+      | fr-fr | French          |          |
+      | fr-ca | Canadian French | fr-fr    |
+    And the project has a content type "Poster" with fields:
+      | uid   | name  | type | required | localized |
+      | title | Title | text | yes      | yes       |
+    And "Olive Owner" has created a "Poster" entry with:
+      """
+      { "title": "Sunrise" }
+      """
+    And "Olive Owner" has translated the entry "Sunrise" into "fr-fr" with:
+      """
+      { "title": "Lever du soleil" }
+      """
+    When "Olive Owner" sends POST "/api/projects/{project}/entries/{entry:Sunrise}/publish" with:
+      """
+      { "environments": ["production"], "version": 2, "locales": ["fr-fr"] }
+      """
+    Then the request succeeds
+    And the response contains:
+      """
+      { "publishedLocales": { "production": ["fr-fr"] } }
+      """
+    When the website requests "/content-types/poster/entries/{entry:Sunrise}"
+    Then the request is refused with status 404
+    When the website requests "/content-types/poster/entries/{entry:Sunrise}?locale=fr-ca"
+    Then the response contains:
+      """
+      { "entry": { "locale": "fr-fr", "fields": { "title": "Lever du soleil" } } }
+      """
+    When the website requests "/content-types/poster/entries/{entry:Sunrise}?locale=fr-ca&strictLocale=true"
+    Then the request is refused with status 404
+    When "Olive Owner" sends POST "/api/projects/{project}/entries/{entry:Sunrise}/publish" with:
+      """
+      { "environments": ["production"], "version": 2, "locales": ["en-us"] }
+      """
+    Then the request succeeds
+    When "Olive Owner" sends POST "/api/projects/{project}/entries/{entry:Sunrise}/unpublish" with:
+      """
+      { "environments": ["production"], "locales": ["fr-fr"] }
+      """
+    Then the request succeeds
+    And the response contains:
+      """
+      { "publishedLocales": { "production": ["en-us"] } }
+      """
+    When the website requests "/content-types/poster/entries/{entry:Sunrise}"
+    Then the response contains:
+      """
+      { "entry": { "locale": "en-us", "fields": { "title": "Sunrise" } } }
+      """

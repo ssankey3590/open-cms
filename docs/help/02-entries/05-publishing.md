@@ -6,8 +6,11 @@ Publishing makes an entry available to websites and apps through the Delivery AP
 2. Tick the **environments** to publish to (for example Staging or Production).
 3. Select **Publish version N**.
 
-What gets published is the entry as it's **saved now**, including its translations. Later edits
-stay unpublished until you publish again, so you can keep working without changing what's live.
+What gets published is the entry as it's **saved now**, including its translations. In projects
+with more than one language, you can publish or unpublish **All languages** or choose **Selected
+languages** so individual translations go live on their own schedule without affecting other
+published languages. Later edits stay unpublished until you publish again, so you can keep working
+without changing what's live.
 
 - An entry must be complete to be published: required fields filled in and every value valid.
   It doesn't have to be approved first.

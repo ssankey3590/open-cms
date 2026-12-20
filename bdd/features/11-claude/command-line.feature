@@ -1921,6 +1921,35 @@ Feature: Claude's command line
     When Claude runs `opencms.py delete-sso-provider {var:sso_provider}`
     Then the command succeeds
 
+  Scenario: Publishing and unpublishing specific languages from the command line
+    Given the project delivers content in the locales:
+      | code  | name    |
+      | en-us | English |
+      | fr-fr | French  |
+    And the project has a content type "Poster" with fields:
+      | uid   | name  | type | required | localized |
+      | title | Title | text | yes      | yes       |
+    And "Olive Owner" has created a "Poster" entry with:
+      """
+      { "title": "Lighthouse" }
+      """
+    And "Olive Owner" has translated the entry "Lighthouse" into "fr-fr" with:
+      """
+      { "title": "Phare" }
+      """
+    When Claude runs `opencms.py publish "Harbor Site" {entry:Lighthouse} --env production --locales fr-fr`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "publishedLocales": { "production": ["fr-fr"] } }
+      """
+    When Claude runs `opencms.py unpublish "Harbor Site" {entry:Lighthouse} --env production --locales fr-fr`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "published": [] }
+      """
+
   Scenario: A revoked token stops working at once
     Given "Olive Owner" has revoked Claude's token
     When Claude runs `opencms.py whoami`

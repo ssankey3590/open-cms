@@ -1578,15 +1578,18 @@ class OpenCMS:
         return self.get(f"/projects/{pid}/entries/{eid}/publish-check", environment=environment)
 
     def publish(self, pid: str, eid: str, environments: list[str], include_references: bool = False,
-                reference_ids: list[str] | None = None) -> dict:
+                reference_ids: list[str] | None = None, locales: list[str] | None = None) -> dict:
         cur = self.entry(pid, eid)
         body: dict[str, Any] = {"environments": environments, "version": cur["version"]}
         if include_references: body["includeReferences"] = True
         if reference_ids: body["referenceIds"] = reference_ids
+        if locales: body["locales"] = locales
         return self.post(f"/projects/{pid}/entries/{eid}/publish", body)
 
-    def unpublish(self, pid: str, eid: str, environments: list[str]) -> dict:
-        return self.post(f"/projects/{pid}/entries/{eid}/unpublish", {"environments": environments})
+    def unpublish(self, pid: str, eid: str, environments: list[str], locales: list[str] | None = None) -> dict:
+        body: dict[str, Any] = {"environments": environments}
+        if locales: body["locales"] = locales
+        return self.post(f"/projects/{pid}/entries/{eid}/unpublish", body)
 
     def schedule(self, pid: str, eid: str, action: str, environments: list[str], at: str) -> list:
         """Publish (action publish) or unpublish (unpublish) the entry later, at `at`: an ISO 8601 time, in UTC with Z or an
@@ -2870,8 +2873,11 @@ def main(argv: list[str] | None = None) -> int:
         (("--env",), {"default": "production", "help": "target environment uid"}))
     cmd("publish", "publish the saved entry", pid, (("entry",), {}),
         (("--env",), {"default": "production", "help": "comma-separated environment uids"}),
+        (("--locales",), {"help": "comma-separated locale codes to publish (default: all languages)"}),
         (("--with-references",), {"action": "store_true", "help": "also publish unpublished or outdated referenced entries atomically"}))
-    cmd("unpublish", "take an entry off environments", pid, (("entry",), {}), (("--env",), {"default": "production"}))
+    cmd("unpublish", "take an entry off environments", pid, (("entry",), {}),
+        (("--env",), {"default": "production"}),
+        (("--locales",), {"help": "comma-separated locale codes to unpublish (default: all languages)"}))
     at = (("--at",), {"required": True, "help": "when: ISO 8601, e.g. 2026-12-24T09:00 (local time) or 2026-12-24T15:00Z"})
     cmd("schedule-publish", "publish the entry later, as saved then", pid, (("entry",), {}), at, (("--env",), {"default": "production", "help": "comma-separated environment uids"}))
     cmd("schedule-unpublish", "take the entry off environments later", pid, (("entry",), {}), at, (("--env",), {"default": "production", "help": "comma-separated environment uids"}))
@@ -3195,8 +3201,8 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "publish-check":
                 result = g.publish_check(project(), args.entry, args.env)
             elif c == "publish":
-                result = g.publish(project(), args.entry, args.env.split(","), include_references=bool(args.with_references))
-            elif c == "unpublish": result = g.unpublish(project(), args.entry, args.env.split(","))
+                result = g.publish(project(), args.entry, args.env.split(","), include_references=bool(args.with_references), locales=split_list(args.locales))
+            elif c == "unpublish": result = g.unpublish(project(), args.entry, args.env.split(","), locales=split_list(args.locales))
             elif c in ("schedule-publish", "schedule-unpublish"):
                 result = g.schedule(project(), args.entry, c.removeprefix("schedule-"), args.env.split(","), args.at)
             elif c == "scheduled": result = g.scheduled(project(), args.entry)

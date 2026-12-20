@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
-import { scheduleTimeProblem, type PublishCheckItem, type PublishRefStatus, type ScheduleAction } from '@opencms/shared';
+import { scheduleTimeProblem, type Locale, type PublishCheckItem, type PublishRefStatus, type ScheduleAction } from '@opencms/shared';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -62,23 +62,27 @@ function nextHour(): Date {
 // Choose environments to publish the entry's saved version to, or to take it off: now, or
 // later at a time picked in this computer's time zone (sent as UTC). Checks outgoing
 // references when publishing now so unpublished or outdated links can be published together.
-export function PublishDialog({ open, projectId, entryId, version, published, canPublish, canUnpublish, scheduled, onPublish, onUnpublish, onSchedule, onCancelScheduled, onClose }: {
+export function PublishDialog({ open, projectId, entryId, version, published, locales, defaultLocale, canPublish, canUnpublish, scheduled, onPublish, onUnpublish, onSchedule, onCancelScheduled, onClose }: {
   open: boolean;
   projectId: string;
   entryId: string;
   version: number;                 // the entry's current version
   published: PublishedIn[];
+  locales: Locale[];
+  defaultLocale: string;
   canPublish: boolean;
   canUnpublish: boolean;
   scheduled: ScheduledAction[];    // the entry's upcoming scheduled actions
-  onPublish: (environments: string[], referenceIds?: string[]) => Promise<void>;
-  onUnpublish: (environments: string[]) => Promise<void>;
+  onPublish: (environments: string[], referenceIds?: string[], locales?: string[]) => Promise<void>;
+  onUnpublish: (environments: string[], locales?: string[]) => Promise<void>;
   onSchedule: (action: ScheduleAction, environments: string[], at: Date) => Promise<void>;
   onCancelScheduled: (s: ScheduledAction) => Promise<void>;
   onClose: () => void;
 }) {
   const environments = useApi<Environment[]>(open ? `/projects/${projectId}/environments` : null);
   const [selected, setSelected] = useState<string[]>([]);
+  const [localeMode, setLocaleMode] = useState<'all' | 'selected'>('all');
+  const [selectedLocales, setSelectedLocales] = useState<string[]>([]);
   const [when, setWhen] = useState<When>('now');
   const [laterValue, setLaterValue] = useState(() => toLocalInput(nextHour()));
   const [busy, setBusy] = useState(false);
@@ -112,9 +116,12 @@ export function PublishDialog({ open, projectId, entryId, version, published, ca
 
   const liveIn = (uid: string) => published.find(p => p.environment === uid);
   const toggle = (uid: string, on: boolean) => setSelected(s => (on ? [...s, uid] : s.filter(x => x !== uid)));
+  const toggleLocale = (code: string, on: boolean) => setSelectedLocales(s => (on ? [...s, code] : s.filter(x => x !== code)));
   const toggleRef = (id: string, on: boolean) => setSelectedRefs(s => (on ? [...s, id] : s.filter(x => x !== id)));
   const close = () => {
     setSelected([]);
+    setLocaleMode('all');
+    setSelectedLocales([]);
     setSelectedRefs([]);
     setCheckResult({ key: '', items: [] });
     setError('');
@@ -142,14 +149,17 @@ export function PublishDialog({ open, projectId, entryId, version, published, ca
     }
   }
 
+  const multiLocale = locales.length > 1;
+  const targetLocales = multiLocale && localeMode === 'selected' ? selectedLocales : undefined;
+  const missingLocales = multiLocale && localeMode === 'selected' && selectedLocales.length === 0;
   const anyLive = selected.some(liveIn);
   const none = selected.length === 0;
   const actions = when === 'now'
     ? (
       <>
-        {canUnpublish && <Button variant="outlined" color="error" disabled={busy || !anyLive} onClick={() => void run(() => onUnpublish(selected))}>Unpublish</Button>}
+        {canUnpublish && <Button variant="outlined" color="error" disabled={busy || !anyLive || missingLocales} onClick={() => void run(() => onUnpublish(selected, targetLocales))}>Unpublish</Button>}
         {canPublish && (
-          <Button variant="contained" disabled={busy || none} onClick={() => void run(() => onPublish(selected, selectedRefs.length ? selectedRefs : undefined))}>
+          <Button variant="contained" disabled={busy || none || missingLocales} onClick={() => void run(() => onPublish(selected, selectedRefs.length ? selectedRefs : undefined, targetLocales))}>
             {selectedRefs.length > 0
               ? `Publish version ${version} + ${selectedRefs.length} ${selectedRefs.length === 1 ? 'reference' : 'references'}`
               : `Publish version ${version}`}
@@ -196,12 +206,52 @@ export function PublishDialog({ open, projectId, entryId, version, published, ca
             <ListItem key={env.uid} disableGutters sx={{ justifyContent: 'space-between', gap: 1.5, py: 0 }}>
               <CheckboxField label={env.name} checked={selected.includes(env.uid)} onChange={e => toggle(env.uid, e.target.checked)} />
               {live
-                ? <Chip size="small" color={live.version === version ? 'success' : 'warning'} label={`Live: version ${live.version}${live.version === version ? ' (current)' : ''}`} />
+                ? (
+                  <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+                    <Chip size="small" color={live.version === version ? 'success' : 'warning'} label={`Live: version ${live.version}${live.version === version ? ' (current)' : ''}`} />
+                    {live.locales && live.locales.length < locales.length && (
+                      <Chip size="small" variant="outlined" label={live.locales.join(', ')} />
+                    )}
+                  </Stack>
+                )
                 : <Typography variant="caption" color="text.secondary">Not published</Typography>}
             </ListItem>
           );
         })}
       </List>
+
+      {when === 'now' && multiLocale && (
+        <Box sx={{ mt: 2 }}>
+          <Typography variant="subtitle2" component="h3" sx={{ mb: 0.75 }}>Languages</Typography>
+          <ToggleButtonGroup
+            size="small"
+            exclusive
+            value={localeMode}
+            aria-label="Languages to publish"
+            onChange={(_, v: 'all' | 'selected' | null) => {
+              if (!v) return;
+              setLocaleMode(v);
+              if (v === 'selected' && selectedLocales.length === 0) setSelectedLocales([defaultLocale]);
+            }}
+          >
+            <ToggleButton value="all">All languages</ToggleButton>
+            <ToggleButton value="selected">Selected languages</ToggleButton>
+          </ToggleButtonGroup>
+          {localeMode === 'selected' && (
+            <List disablePadding dense sx={{ mt: 1 }}>
+              {locales.map(l => (
+                <ListItem key={l.code} disableGutters sx={{ py: 0 }}>
+                  <CheckboxField
+                    label={`${l.name} (${l.code})${l.code === defaultLocale ? ' — default' : ''}`}
+                    checked={selectedLocales.includes(l.code)}
+                    onChange={e => toggleLocale(l.code, e.target.checked)}
+                  />
+                </ListItem>
+              ))}
+            </List>
+          )}
+        </Box>
+      )}
 
       {when === 'now' && checkingRefs && (
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>

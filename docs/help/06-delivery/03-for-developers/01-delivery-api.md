@@ -19,7 +19,10 @@ curl -H "Authorization: Bearer gdt_…" https://cms.example.com/v1/delivery/cont
   `where={"tasks.id":{"$in":["CAD-1","CAD-9"]}}`.
 - **Linked entries**: `include=author` replaces the author reference with the author's entry, up to
   three links deep.
-- **Languages**: `locale=fr-fr` returns translated values, falling back for anything not translated.
+- **Languages**: `locale=fr-fr` returns translated values, falling back for anything not translated,
+  and evaluates `where` filters and `order` sorting on translatable fields in that language. When an
+  entry is published only in specific languages, requests fall back along the locale chain to the
+  first published language (add `strictLocale=true` to require the exact requested language).
 - **Files and images** come with public URLs. Images resize through the URL, such as `?w=400&format=webp`.
   Each comes with the `caption` the entry gives it (`""` when none); so do diagrams, and images in
   rich text that have one.
