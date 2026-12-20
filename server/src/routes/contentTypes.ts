@@ -198,6 +198,7 @@ router.delete('/:uid', canManage, async (req: Request<{ uid: string }>, res: Res
     if (result.deletedCount === 0) throw notFound('Content type not found');
     await repos.contentTypeVersions.deleteMany({ contentTypeUid: uid }, { session });
     await repos.templates.deleteMany({ contentTypeUid: uid }, { session });
+    await repos.webhooks.updateMany({ contentTypes: uid }, { $pull: { contentTypes: uid } }, { session });
     // Its own block groups: no other content type may use them.
     const ownGroups = (await repos.blockGroups.find({ contentType: uid }, { projection: { uid: 1 }, session }).toArray()).map(g => g.uid);
     if (ownGroups.length) {

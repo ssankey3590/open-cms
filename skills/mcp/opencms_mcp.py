@@ -659,15 +659,19 @@ TOOLS: list[dict] = [
                      "expires_at": S("create: e.g. 2027-12-31"),
                      "token": S("revoke: id or name")}, "required": ["project"]}},
     {"name": "opencms_webhooks",
-     "description": "A project's webhooks, or change them: action create (name, url, events such as entry.published, optional "
-                    "environments), update (webhook, changes = any of name, url, events, environments, enabled), rotate_secret, delete, "
-                    "test (sends a test event) or deliveries (how recent ones went). A new webhook's (or rotated) secret is shown only "
-                    "once: create or rotate only when the user asks, and give it to them.",
+     "description": "A project's webhooks, or change them: action create (name, url, events such as entry.published, asset.uploaded, "
+                    "release.released, optional environments, content_types, headers), update (webhook, changes = any of name, url, "
+                    "events, environments, contentTypes, headers, enabled), rotate_secret, delete, test (sends a test event), "
+                    "deliveries (how recent ones went) or retry_delivery (webhook, delivery_id: re-queues a past delivery). "
+                    "A new webhook's (or rotated) secret is shown only once: create or rotate only when the user asks, and give it to them.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT,
-                     "action": S("default list", enum=["list", "create", "update", "rotate_secret", "delete", "test", "deliveries"]),
+                     "action": S("default list", enum=["list", "create", "update", "rotate_secret", "delete", "test", "deliveries", "retry_delivery"]),
                      "webhook": S("id or name"), "name": S("create"), "url": S("create"),
                      "events": {"type": "array", "items": {"type": "string"}, "description": "create"},
                      "environments": {"type": "array", "items": {"type": "string"}, "description": "create: only these (default all)"},
+                     "content_types": {"type": "array", "items": {"type": "string"}, "description": "create: only these content types for entry.* events (default all)"},
+                     "headers": OBJ("create: custom HTTP headers sent on every delivery"),
+                     "delivery_id": S("retry_delivery: the delivery's id"),
                      "changes": OBJ("update")}, "required": ["project"]}},
     {"name": "opencms_types",
      "description": "Save the TypeScript types of what the Delivery API returns for a project's content, as a .ts file for a website's code.",
@@ -1085,7 +1089,8 @@ def call_tool(name: str, a: dict):
         return g.delivery_tokens(p)
     if name == "opencms_webhooks":
         action, p = a.get("action") or "list", pid()
-        if action == "create": return g.create_webhook(p, a["name"], a["url"], a["events"], a.get("environments"))
+        if action == "create":
+            return g.create_webhook(p, a["name"], a["url"], a["events"], a.get("environments"), True, a.get("content_types"), a.get("headers"))
         if action == "list": return g.webhooks(p)
         ref = a["webhook"]
         if action == "update": return g.update_webhook(p, ref, a.get("changes") or {})
@@ -1093,6 +1098,7 @@ def call_tool(name: str, a: dict):
         if action == "delete": return g.delete_webhook(p, ref)
         if action == "test": return g.test_webhook(p, ref)
         if action == "deliveries": return g.webhook_deliveries(p, ref)
+        if action == "retry_delivery": return g.retry_webhook_delivery(p, ref, a["delivery_id"])
         raise OpenCMSError(400, f"Unknown action {action}")
     if name == "opencms_types":
         saved = g.types(pid(), local_path(a["out_dir"]) if a.get("out_dir") else None)

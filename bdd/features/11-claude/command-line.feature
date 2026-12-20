@@ -1425,6 +1425,16 @@ Feature: Claude's command line
       """
       [{ "event": "ping", "status": "succeeded", "responseStatus": 204 }]
       """
+    And the command's output "0.id" is remembered as "delivery id"
+    When Claude runs `opencms.py retry-webhook-delivery "Harbor Site" "Search index" {var:delivery id}`
+    Then the command succeeds
+    When the job worker runs
+    Then the receiver has received 2 requests
+    When Claude runs `opencms.py update-webhook "Harbor Site" "Search index" '{"enabled": false, "contentTypes": ["press_release"], "headers": {"X-Source": "cli"}}'`
+    Then the command's output contains:
+      """
+      { "enabled": false, "contentTypes": ["press_release"], "headers": { "X-Source": "cli" } }
+      """
     When Claude runs `opencms.py update-webhook "Harbor Site" "Search index" '{"enabled": false}'`
     Then the command's output contains:
       """

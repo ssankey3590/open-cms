@@ -907,17 +907,21 @@ class OpenCMS:
         return found[0]
 
     def create_webhook(self, pid: str, name: str, url: str, events: list[str], environments: list[str] | None = None,
-                       enabled: bool = True) -> dict:
-        """A webhook (settings.manage): url (public https), events (entry.published, entry.unpublished, entry.deleted, ...),
-        environments (only their publishes; default all). The response's secret, for checking signatures, is shown only this
-        once: create one only when the user asks, and give it to them."""
-        return self.post(f"/projects/{pid}/webhooks", {"name": name, "url": url, "events": events, "environments": environments or [],
-                                                       "enabled": enabled})
+                       enabled: bool = True, content_types: list[str] | None = None, headers: dict[str, str] | None = None) -> dict:
+        """A webhook (webhooks.manage): url (public https), events (entry.published, entry.unpublished, entry.deleted,
+        entry.workflow_changed, export.completed, asset.uploaded, asset.updated, asset.deleted, release.released),
+        environments (only their publishes/releases; default all), content_types (only these entry.* types; default all),
+        headers (custom HTTP headers sent on every delivery; sensitive values are masked on read). The response's secret,
+        for checking signatures, is shown only this once: create one only when the user asks, and give it to them."""
+        return self.post(f"/projects/{pid}/webhooks", {
+            "name": name, "url": url, "events": events, "environments": environments or [],
+            "contentTypes": content_types or [], "headers": headers or {}, "enabled": enabled,
+        })
 
     def update_webhook(self, pid: str, ref: str, changes: dict) -> dict:
-        """Changes a webhook: any of name, url, events, environments, enabled."""
+        """Changes a webhook: any of name, url, events, environments, contentTypes, headers, enabled."""
         cur = self._webhook(pid, ref)
-        body = {k: cur[k] for k in ("name", "url", "events", "environments", "enabled")}
+        body = {k: cur[k] for k in ("name", "url", "events", "environments", "contentTypes", "headers", "enabled") if k in cur}
         body.update(changes)
         return self.put(f"/projects/{pid}/webhooks/{cur['id']}", body)
 
@@ -937,6 +941,10 @@ class OpenCMS:
     def webhook_deliveries(self, pid: str, ref: str) -> list:
         """The webhook's recent deliveries, newest first: [{id, event, status, attempts, responseStatus?, error?, ...}]."""
         return self.get(f"/projects/{pid}/webhooks/{self._webhook(pid, ref)['id']}/deliveries")
+
+    def retry_webhook_delivery(self, pid: str, ref: str, delivery_id: str) -> dict:
+        """Re-queues a past webhook delivery with its original event and payload."""
+        return self.post(f"/projects/{pid}/webhooks/{self._webhook(pid, ref)['id']}/deliveries/{delivery_id}/retry")
 
     def types(self, pid: str, out: str | Path | None = None) -> dict:
         """Saves the TypeScript types of what the Delivery API returns for this project's content (a .ts file)."""
@@ -2755,15 +2763,18 @@ def main(argv: list[str] | None = None) -> int:
     cmd("revoke-delivery-token", "revoke a delivery token at once", pid, (("delivery_token",), {"metavar": "token", "help": "id or name"}))
     cmd("webhooks", "a project's webhooks", pid)
     cmd("create-webhook", "a webhook (its secret is shown once: only when the user asks)", pid, (("name",), {}), (("webhook_url",), {"metavar": "url"}),
-        (("--events",), {"required": True, "help": "comma-separated, e.g. entry.published,entry.unpublished"}),
+        (("--events",), {"required": True, "help": "comma-separated, e.g. entry.published,asset.uploaded,release.released"}),
         (("--env",), {"default": "", "help": "only these environments (comma-separated; default all)"}),
+        (("--content-types",), {"default": "", "help": "only these content types for entry.* events (comma-separated; default all)"}),
+        (("--headers",), {"help": "custom HTTP headers as JSON object, @file or -"}),
         (("--disabled",), {"action": "store_true"}))
-    cmd("update-webhook", "change a webhook (JSON with any of name, url, events, environments, enabled)", pid,
+    cmd("update-webhook", "change a webhook (JSON with any of name, url, events, environments, contentTypes, headers, enabled)", pid,
         (("webhook",), {"help": "id or name"}), (("changes",), {"help": "JSON, @file or -"}))
     cmd("rotate-webhook-secret", "a new signing secret (shown once)", pid, (("webhook",), {}))
     cmd("delete-webhook", "delete a webhook", pid, (("webhook",), {}))
     cmd("test-webhook", "send a test event now", pid, (("webhook",), {}))
     cmd("webhook-deliveries", "a webhook's recent deliveries", pid, (("webhook",), {}))
+    cmd("retry-webhook-delivery", "re-queue a past webhook delivery", pid, (("webhook",), {}), (("delivery_id",), {}))
     cmd("types", "save the TypeScript types of the Delivery API's content", pid, (("--out",), {"help": "file or folder"}))
     cmd("languages", "a project's languages (the default one first)", pid)
     cmd("add-language", "add a language to a project (settings.manage)", pid, (("code",), {"help": "e.g. fr-fr"}), (("name",), {"help": "e.g. French"}),
@@ -3100,12 +3111,14 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "webhooks": result = g.webhooks(project())
             elif c == "create-webhook":
                 csv = lambda v: [x.strip() for x in v.split(",") if x.strip()]  # noqa: E731
-                result = g.create_webhook(project(), args.name, args.webhook_url, csv(args.events), csv(args.env), not args.disabled)
+                hdrs = read_json(args.headers) if args.headers else None
+                result = g.create_webhook(project(), args.name, args.webhook_url, csv(args.events), csv(args.env), not args.disabled, csv(args.content_types), hdrs)
             elif c == "update-webhook": result = g.update_webhook(project(), args.webhook, read_json(args.changes))
             elif c == "rotate-webhook-secret": result = g.rotate_webhook_secret(project(), args.webhook)
             elif c == "delete-webhook": result = g.delete_webhook(project(), args.webhook)
             elif c == "test-webhook": result = g.test_webhook(project(), args.webhook)
             elif c == "webhook-deliveries": result = g.webhook_deliveries(project(), args.webhook)
+            elif c == "retry-webhook-delivery": result = g.retry_webhook_delivery(project(), args.webhook, args.delivery_id)
             elif c == "types": result = g.types(project(), args.out)
             elif c == "languages": result = g.languages(project())
             elif c == "add-language": result = g.add_language(project(), args.code, args.name, args.fallback)

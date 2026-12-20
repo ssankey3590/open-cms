@@ -473,8 +473,23 @@ Given('webhooks may only call public addresses', function (this: OpenCMSWorld) {
 
 const list = (text: string) => text.split(',').map(s => s.trim()).filter(Boolean);
 
-async function addWebhook(world: OpenCMSWorld, actor: string, name: string, url: string, events: string, environments = '') {
-  const res = await world.sendInProject(actor, 'POST', '/webhooks', { name, url, events: list(events), environments: list(environments) });
+async function addWebhook(
+  world: OpenCMSWorld,
+  actor: string,
+  name: string,
+  url: string,
+  events: string,
+  environments = '',
+  opts: { contentTypes?: string[]; headers?: Record<string, string> } = {},
+) {
+  const res = await world.sendInProject(actor, 'POST', '/webhooks', {
+    name,
+    url,
+    events: list(events),
+    environments: list(environments),
+    ...(opts.contentTypes && { contentTypes: opts.contentTypes }),
+    ...(opts.headers && { headers: opts.headers }),
+  });
   if (res.status === 201) {
     world.vars.set('webhook id', res.body.id);
     world.vars.set('webhook secret', res.body.secret);
@@ -488,6 +503,27 @@ When('{string} adds a webhook {string} for {string}', async function (this: Open
 
 When('{string} adds a webhook {string} for {string} in {string}', async function (this: OpenCMSWorld, actor: string, name: string, events: string, environments: string) {
   await addWebhook(this, actor, name, receiver(this).url, events, environments);
+});
+
+When('{string} adds a webhook {string} for {string} on content types {string}', async function (this: OpenCMSWorld, actor: string, name: string, events: string, contentTypes: string) {
+  await addWebhook(this, actor, name, receiver(this).url, events, '', { contentTypes: list(contentTypes) });
+});
+
+When('{string} adds a webhook {string} for {string} with headers:', async function (this: OpenCMSWorld, actor: string, name: string, events: string, headersJson: string) {
+  await addWebhook(this, actor, name, receiver(this).url, events, '', { headers: this.json(headersJson) as Record<string, string> });
+});
+
+When('{string} retries the webhook\'s latest delivery', async function (this: OpenCMSWorld, actor: string) {
+  const hookId = String(this.vars.get('webhook id'));
+  const listed = await this.must(actor, 'GET', this.projectPath(`/webhooks/${hookId}/deliveries`));
+  const deliveries = listed.body as { id: string }[];
+  assert.ok(deliveries.length > 0, 'The webhook has no deliveries to retry');
+  await this.sendInProject(actor, 'POST', `/webhooks/${hookId}/deliveries/${deliveries[0]!.id}/retry`);
+});
+
+Then('the receiver\'s last request has header {string} equal to {string}', function (this: OpenCMSWorld, name: string, expected: string) {
+  const { headers } = lastRequest(this);
+  assert.equal(headers[name.toLowerCase()], expected);
 });
 
 When('{string} adds a webhook {string} calling {string} for {string}', async function (this: OpenCMSWorld, actor: string, name: string, url: string, events: string) {

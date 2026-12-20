@@ -1435,7 +1435,7 @@ Feature: Claude Desktop's connector
     Given a webhook receiver is listening
     When Claude Desktop calls the tool "opencms_webhooks" with:
       """
-      { "project": "Harbor Site", "action": "create", "name": "Search index", "url": "{var:receiver url}", "events": ["entry.published"] }
+      { "project": "Harbor Site", "action": "create", "name": "Search index", "url": "{var:receiver url}", "events": ["entry.published", "asset.uploaded", "release.released"], "content_types": ["press_release"], "headers": { "X-Source": "mcp" } }
       """
     Then the tool call succeeds
     When Claude Desktop calls the tool "opencms_webhooks" with:
@@ -1444,6 +1444,7 @@ Feature: Claude Desktop's connector
       """
     And the job worker runs
     Then the receiver has received 1 request
+    And the receiver's last request has header "X-Source" equal to "mcp"
     When Claude Desktop calls the tool "opencms_webhooks" with:
       """
       { "project": "Harbor Site", "action": "deliveries", "webhook": "Search index" }
@@ -1452,6 +1453,14 @@ Feature: Claude Desktop's connector
       """
       [{ "event": "ping", "status": "succeeded" }]
       """
+    And the tool's result "0.id" is remembered as "mcp delivery id"
+    When Claude Desktop calls the tool "opencms_webhooks" with:
+      """
+      { "project": "Harbor Site", "action": "retry_delivery", "webhook": "Search index", "delivery_id": "{var:mcp delivery id}" }
+      """
+    Then the tool call succeeds
+    When the job worker runs
+    Then the receiver has received 2 requests
 
   Scenario: Project settings, the audit log, the library and TypeScript types with tools
     When Claude Desktop calls the tool "opencms_settings" with:

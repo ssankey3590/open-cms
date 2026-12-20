@@ -532,7 +532,9 @@ export interface WebhookDoc {
   name: string;
   url: string;
   events: WebhookEvent[];
-  environments: string[];       // publish events only from these; empty = all
+  environments: string[];       // publish/release events only from these; empty = all
+  contentTypes?: string[];      // entry.* events only for these content types; empty/omitted = all
+  headers?: Record<string, string>; // custom HTTP headers sent on every delivery
   secret: string;
   enabled: boolean;
   createdBy: ObjectId;

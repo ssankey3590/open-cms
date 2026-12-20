@@ -13,6 +13,15 @@ import { assetDto, assetFile, deleteAssetFiles, fileHeaders, inspectUpload, orig
 import { recordAudit, target } from '../services/audit';
 import { notTrashed } from '../services/entries';
 import { getStore } from '../services/storage';
+import { emitEvent } from '../services/webhooks';
+
+const assetEventData = (a: AssetDoc) => ({
+  assetId: a._id.toHexString(),
+  filename: a.filename,
+  kind: a.kind,
+  contentType: a.contentType,
+  version: a.version,
+});
 
 // Mounted at /api/projects/:projectId/assets (after loadProject). Files are uploaded as
 // the raw request body: Content-Type is the file's type, X-Filename its (URI-encoded) name.
@@ -86,6 +95,7 @@ router.post('/', canUpload, rawBody, async (req: Request, res: Response) => {
     await repos.assets.insertOne(asset, { session });
     await recordAudit({ projectId: req.project!._id, actorId: req.user!.id, action: 'asset.uploaded', target: target('asset', asset._id), details: { filename: asset.filename } }, session);
   });
+  await emitEvent(req.project!._id, 'asset.uploaded', assetEventData(asset));
   res.status(201).json(assetDto(asset));
 });
 
@@ -149,7 +159,9 @@ router.patch('/:id', canUpload, async (req: Request<{ id: string }>, res: Respon
   const a = await loadAsset(req);
   const repos = forProject(req.project!._id);
   await repos.assets.updateOne({ _id: a._id }, { $set: { ...body, updatedBy: req.user!.id, updatedAt: new Date() } });
-  res.json(assetDto((await repos.assets.findOne({ _id: a._id }))!));
+  const updated = (await repos.assets.findOne({ _id: a._id }))!;
+  await emitEvent(req.project!._id, 'asset.updated', assetEventData(updated));
+  res.json(assetDto(updated));
 });
 
 // PUT /assets/:id/file — replace the file (same kind). Its URLs change with the version.
@@ -170,7 +182,9 @@ router.put('/:id/file', canUpload, rawBody, async (req: Request<{ id: string }>,
   if (result.matchedCount === 0) throw new HttpError(409, 'The file was replaced by someone else just now');
   await deleteAssetFiles(a);
   await recordAudit({ projectId: req.project!._id, actorId: req.user!.id, action: 'asset.replaced', target: target('asset', a._id), details: { filename: file.filename } });
-  res.json(assetDto((await repos.assets.findOne({ _id: a._id }))!));
+  const updated = (await repos.assets.findOne({ _id: a._id }))!;
+  await emitEvent(req.project!._id, 'asset.updated', assetEventData(updated));
+  res.json(assetDto(updated));
 });
 
 // DELETE /assets/:id — not while published content uses it. Uploaders can delete their own.
@@ -188,6 +202,7 @@ router.delete('/:id', canRead, async (req: Request<{ id: string }>, res: Respons
     await recordAudit({ projectId: req.project!._id, actorId: req.user!.id, action: 'asset.deleted', target: target('asset', a._id), details: { filename: a.filename } }, session);
   });
   await deleteAssetFiles(a);
+  await emitEvent(req.project!._id, 'asset.deleted', assetEventData(a));
   res.status(204).send();
 });
 

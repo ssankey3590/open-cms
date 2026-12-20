@@ -665,6 +665,8 @@ export interface Webhook {
   url: string;
   events: WebhookEvent[];
   environments: string[];
+  contentTypes: string[];
+  headers: Record<string, string>;
   enabled: boolean;
   createdAt: string;
   updatedAt: string;
