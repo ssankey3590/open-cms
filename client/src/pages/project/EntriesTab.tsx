@@ -28,6 +28,7 @@ import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
+import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { Card, CheckboxField, Dialog, EmptyState, ErrorText, Loading } from '../../components/ui';
 import { useAuth } from '../../contexts/AuthContext';
@@ -389,6 +390,7 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
                 <TableCell>Title</TableCell>
                 <TableCell>Content type</TableCell>
                 <TableCell>Stage</TableCell>
+                {locales.length > 1 && <TableCell>Translations</TableCell>}
                 <TableCell>Live in</TableCell>
                 <TableCell>Last changed</TableCell>
                 {canCreate && <TableCell align="right" sx={{ width: 56 }} />}
@@ -415,6 +417,28 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
                   </TableCell>
                   <TableCell sx={{ color: 'text.secondary' }}>{e.contentType.title}</TableCell>
                   <TableCell><Chip size="small" color={stageColor(e.workflowStage)} label={e.stageName} /></TableCell>
+                  {locales.length > 1 && (
+                    <TableCell>
+                      {e.translationStatus && e.translationStatus.length > 0 ? (
+                        <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                          {e.translationStatus.map(ts => {
+                            const locName = locales.find(l => l.code === ts.locale)?.name ?? ts.locale;
+                            const tip = `${locName} (${ts.locale}): ${ts.filled}/${ts.total} translated${ts.publishedIn.length ? ` · Live in ${ts.publishedIn.join(', ')}` : ' · Not published'}`;
+                            return (
+                              <Tooltip key={ts.locale} title={tip} arrow>
+                                <Chip
+                                  size="small"
+                                  label={ts.locale}
+                                  variant={ts.status === 'missing' ? 'outlined' : 'filled'}
+                                  color={ts.status === 'complete' ? 'success' : ts.status === 'partial' ? 'warning' : 'default'}
+                                />
+                              </Tooltip>
+                            );
+                          })}
+                        </Stack>
+                      ) : '—'}
+                    </TableCell>
+                  )}
                   <TableCell sx={{ color: 'text.secondary' }}>
                     {e.publishedIn.length > 0 ? (
                       <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>

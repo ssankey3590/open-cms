@@ -6,6 +6,7 @@ import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { closeDb, connectDb, getDb } from '../../server/src/db/mongo';
 import { runMigrations } from '../../server/src/db/migrations';
 import { resetApiRateLimits } from '../../server/src/http/rateLimit';
+import { resetForgotPasswordRateLimits } from '../../server/src/routes/auth';
 import { memoryStore, setStore } from '../../server/src/services/storage';
 import { renderers } from './env';
 import type { OpenCMSWorld } from './world';
@@ -35,6 +36,7 @@ After(async function (this: OpenCMSWorld) {
   await this.cleanup();
   setStore(null);
   await resetApiRateLimits();
+  await resetForgotPasswordRateLimits();
   const db = getDb();
   const colls = await db.listCollections({}, { nameOnly: true }).toArray();
   await Promise.all(colls.filter(c => c.name !== 'migrations').map(c => db.collection(c.name).deleteMany({})));

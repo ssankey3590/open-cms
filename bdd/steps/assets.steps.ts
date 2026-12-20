@@ -19,7 +19,7 @@ const TYPE_BY_EXT: Record<string, string> = Object.fromEntries(
 
 const extOf = (name: string) => name.toLowerCase().split('.').pop() ?? '';
 
-async function image(format: 'png' | 'jpeg' | 'gif' | 'webp', width = 64, height = 48): Promise<Buffer> {
+async function image(format: 'png' | 'jpeg' | 'gif' | 'webp' | 'avif', width = 64, height = 48): Promise<Buffer> {
   return sharp({ create: { width, height, channels: 3, background: '#1a5276' } }).toFormat(format).toBuffer();
 }
 
@@ -29,12 +29,20 @@ async function officeFile(): Promise<Buffer> {
 }
 
 const PDF = () => Buffer.from('%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n');
+const MEDIA_BYTES: Record<string, () => Buffer> = {
+  mp4: () => Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x18]), Buffer.from('ftypisom\x00\x00\x02\x00isommp41', 'ascii')]),
+  webm: () => Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01]),
+  mp3: () => Buffer.concat([Buffer.from('ID3', 'ascii'), Buffer.from([0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])]),
+  ogg: () => Buffer.concat([Buffer.from('OggS', 'ascii'), Buffer.alloc(16)]),
+  wav: () => Buffer.concat([Buffer.from('RIFF', 'ascii'), Buffer.from([0x24, 0x00, 0x00, 0x00]), Buffer.from('WAVEfmt ', 'ascii'), Buffer.alloc(16)]),
+};
 
 async function fileFor(name: string, width?: number, height?: number): Promise<{ data: Buffer; type: string }> {
   const ext = extOf(name);
   const type = TYPE_BY_EXT[ext];
-  if (!type) throw new Error(`Can't make a "${name}": use .png, .jpg, .gif, .webp, .pdf, .docx, .xlsx, .pptx, .txt or .csv`);
+  if (!type) throw new Error(`Can't make a "${name}": unsupported extension "${ext}"`);
   if (type.startsWith('image/')) return { data: await image(ext === 'jpg' ? 'jpeg' : ext as 'png', width, height), type };
+  if (MEDIA_BYTES[ext]) return { data: MEDIA_BYTES[ext]!(), type };
   if (type === 'application/pdf') return { data: PDF(), type };
   if (type.startsWith('text/')) return { data: Buffer.from(ext === 'csv' ? 'Item,Cost\nTea,2.50\n' : 'Meeting notes: café at ten.\n', 'utf8'), type };
   return { data: await officeFile(), type };
@@ -296,4 +304,37 @@ When('{string} renames the folder {string} to {string}', async function (this: O
 
 When('{string} deletes the folder {string}', async function (this: OpenCMSWorld, actor: string, name: string) {
   await this.sendInProject(actor, 'DELETE', `/asset-folders/${folderId(this, name)}`);
+});
+
+When('{string} makes the folder {string} inside {string}', async function (this: OpenCMSWorld, actor: string, name: string, parent: string) {
+  const res = await this.sendInProject(actor, 'POST', '/asset-folders', { name, parentId: folderId(this, parent) });
+  if (res.status === 201) this.vars.set(`folder ${res.body.name}`, res.body.id);
+});
+
+When('{string} moves the folder {string} inside {string}', async function (this: OpenCMSWorld, actor: string, name: string, parent: string) {
+  await this.sendInProject(actor, 'PATCH', `/asset-folders/${folderId(this, name)}`, { parentId: folderId(this, parent) });
+});
+
+When('{string} updates {string} with:', async function (this: OpenCMSWorld, actor: string, name: string, body: string) {
+  await this.sendInProject(actor, 'PATCH', `/assets/${assetId(this, name)}`, JSON.parse(body));
+});
+
+When('{string} filters the files by tag {string}', async function (this: OpenCMSWorld, actor: string, tag: string) {
+  await this.sendInProject(actor, 'GET', `/assets?tag=${encodeURIComponent(tag)}`);
+});
+
+When('{string} opens the Asset Trash', async function (this: OpenCMSWorld, actor: string) {
+  await this.sendInProject(actor, 'GET', '/assets/trash');
+});
+
+When('{string} restores the file {string} from the Asset Trash', async function (this: OpenCMSWorld, actor: string, name: string) {
+  await this.sendInProject(actor, 'POST', `/assets/${assetId(this, name)}/restore`);
+});
+
+When('{string} deletes the file {string} forever from the Asset Trash', async function (this: OpenCMSWorld, actor: string, name: string) {
+  await this.sendInProject(actor, 'DELETE', `/assets/trash/${assetId(this, name)}`);
+});
+
+When('{string} empties the Asset Trash', async function (this: OpenCMSWorld, actor: string) {
+  await this.sendInProject(actor, 'DELETE', '/assets/trash');
 });

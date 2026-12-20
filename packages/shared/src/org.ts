@@ -48,10 +48,11 @@ export interface UserPreferences {
   entryView: EntryView;
   entryPageSize: EntryPageSize;
   notifications: NotificationSettings;   // which notifications they get (notifications.ts)
+  emailNotifications?: boolean;          // optional SMTP email notifications (default true)
 }
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
-  colorScheme: 'system', entryView: 'form', entryPageSize: 25, notifications: DEFAULT_NOTIFICATION_SETTINGS,
+  colorScheme: 'system', entryView: 'form', entryPageSize: 25, notifications: DEFAULT_NOTIFICATION_SETTINGS, emailNotifications: true,
 };
 
 // Lowercase letters, digits and single hyphens: safe in URLs and as unique keys.

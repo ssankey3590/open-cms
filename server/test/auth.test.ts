@@ -35,7 +35,7 @@ describe('POST /api/auth/login', () => {
     const res = await api().post('/api/auth/login').send({ email: user.email, password: PASSWORD });
 
     expect(res.status).toBe(200);
-    expect(res.body.user).toEqual({ id: user._id.toHexString(), email: user.email, name: 'Ada', orgRole: 'member', mustChangePassword: false, preferences: DEFAULT_PREFERENCES });
+    expect(res.body.user).toEqual({ id: user._id.toHexString(), email: user.email, name: 'Ada', orgRole: 'member', mustChangePassword: false, mfaEnabled: false, preferences: DEFAULT_PREFERENCES });
     const cookie = ([] as string[]).concat(res.headers['set-cookie'] ?? []).find(c => c.startsWith('token='));
     expect(cookie).toMatch(/HttpOnly/i);
   });

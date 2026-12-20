@@ -162,7 +162,7 @@ export async function renderDocx(doc: DocumentIR, options: DocxOptions): Promise
       : new TextRun(opts);
   });
 
-  const richBlocks = (blocks: RichBlockIR[], depth = 0, quote = false): Paragraph[] => blocks.flatMap((b): Paragraph[] => {
+  const richBlocks = (blocks: RichBlockIR[], depth = 0, quote = false): FileChild[] => blocks.flatMap((b): FileChild[] => {
     const indent = quote ? { indent: { left: 720 } } : {};
     const quoteRun = quote ? { italics: true, color: '555555' } : {};
     switch (b.type) {
@@ -172,6 +172,23 @@ export async function renderDocx(doc: DocumentIR, options: DocxOptions): Promise
         return [new Paragraph({ children: richRuns(b.runs, { ...heading, size: SZ.h[b.level], bold: b.level === 2 }), spacing: { before: 160, after: 60 }, ...indent })];
       case 'quote':
         return richBlocks(b.blocks, depth, true);
+      case 'codeBlock':
+        return [new Paragraph({ children: runs(b.code, { font: 'Courier New', size: SZ.small, color: '111111' }), spacing: { before: 80, after: 80 }, ...indent })];
+      case 'table':
+        return b.rows.length ? [new Table({
+          layout: TableLayoutType.FIXED,
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          rows: b.rows.map(r => new TableRow({
+            children: r.cells.map(c => new TableCell({
+              children: richBlocks(c.blocks, depth, quote) as Paragraph[],
+              ...(c.header && { shading: { type: ShadingType.SOLID, color: 'F3F4F6', fill: 'F3F4F6' } }),
+              borders: { top: BORDER_LIGHT, bottom: BORDER_LIGHT, left: BORDER_LIGHT, right: BORDER_LIGHT },
+              margins: { top: 60, bottom: 60, left: 100, right: 100 },
+            })),
+          })),
+        })] : [];
+      case 'embeddedEntry':
+        return [new Paragraph({ children: [new TextRun({ ...body, bold: true, text: b.title || b.entryId })], spacing: { before: 80, after: 80 }, indent: { left: 360 } })];
       case 'image': {
         const p = b.src && b.width && b.height ? picture(b.src, b.width, b.height, b.alt, 100) : null;
         return p ? [p, ...(b.caption ? [paragraphFor({ kind: 'paragraph', style: 'caption', text: b.caption })] : [])] : [];
@@ -179,7 +196,7 @@ export async function renderDocx(doc: DocumentIR, options: DocxOptions): Promise
       case 'list': {
         const instance = b.ordered ? ++orderedLists : 0;
         const level = Math.min(depth, 3);
-        return b.items.flatMap(item => item.flatMap((inner, i): Paragraph[] => {
+        return b.items.flatMap(item => item.flatMap((inner, i): FileChild[] => {
           if (inner.type === 'list') return richBlocks([inner], depth + 1, quote);
           if (i > 0 || inner.type !== 'paragraph') return richBlocks([inner], depth, quote);
           return [new Paragraph({

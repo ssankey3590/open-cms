@@ -2,7 +2,7 @@
 // `multiple` fields, nested fieldsets for groups. Values follow the shape that
 // @opencms/shared's initialValues() and buildEntryValidator() use; errors are keyed
 // by dotted path ('contacts.0.email', see entryErrors()).
-import { BLOCK_KEY, SCHEMA_LIMITS, idListOf, blockSections, initialBlock, initialItem, initialValues, isMarkdownField, markdownBlocks, sectionOf, sectionsWithProblems, slugify, type EntryValues, type FieldDef } from '@opencms/shared';
+import { BLOCK_KEY, SCHEMA_LIMITS, idListOf, blockSections, initialBlock, initialItem, initialValues, isFieldVisible, isMarkdownField, markdownBlocks, sectionOf, sectionsWithProblems, slugify, type EntryValues, type FieldDef } from '@opencms/shared';
 import { lazy, Suspense, useMemo, useRef, useTransition, useState, type ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -70,6 +70,7 @@ export function FormRenderer({ fields, values, onChange, errors = {}, disabled, 
   return (
     <Stack spacing={2.5}>
       {fields.map((f, i) => {
+        if (!isFieldVisible(f, values)) return null;
         const path = pathPrefix ? `${pathPrefix}.${f.uid}` : f.uid;
         const value = f.uid in values ? values[f.uid] : initialValues([f])[f.uid];
         const slugSourceField = f.type === 'text' && !f.multiple && f.options?.format === 'slug' && f.options.slugSource

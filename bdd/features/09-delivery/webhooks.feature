@@ -199,3 +199,100 @@ Feature: Webhooks
     Then the request is refused with status 403
     When "Pia Publisher" sends GET "/api/projects/{project}/webhooks"
     Then the request is refused with status 403
+
+  Scenario: A webhook can be limited to specific content types
+    Given the project has a content type "Article" with fields:
+      | uid   | name  | type | required |
+      | title | Title | text | yes      |
+    And "Olive Owner" has created an "Article" entry with:
+      """
+      { "title": "Launch Notes" }
+      """
+    When "Olive Owner" adds a webhook "Articles only" for "entry.published" on content types "article"
+    Then the request succeeds with status 201
+    When "Olive Owner" publishes the entry "Mug" to "production"
+    And the job worker runs
+    Then the receiver has received 0 requests
+    When "Olive Owner" publishes the entry "Launch Notes" to "production"
+    And the job worker runs
+    Then the receiver has received 1 request
+    And the receiver's last request is the event "entry.published" with:
+      """
+      { "data": { "entry": { "contentType": "article", "title": "Launch Notes" } } }
+      """
+
+  Scenario: Custom HTTP headers are sent on deliveries and sensitive values are masked
+    When "Olive Owner" adds a webhook "Deploy hook" for "entry.published" with headers:
+      """
+      { "Authorization": "Bearer secret-deploy-token", "X-Source": "opencms" }
+      """
+    Then the request succeeds with status 201
+    And the response contains:
+      """
+      { "headers": { "Authorization": "••••••••", "X-Source": "opencms" } }
+      """
+    When "Olive Owner" sends the webhook a test
+    And the job worker runs
+    Then the receiver has received 1 request
+    And the receiver's last request has header "Authorization" equal to "Bearer secret-deploy-token"
+    And the receiver's last request has header "X-Source" equal to "opencms"
+    And the receiver's last request is signed with the webhook's secret
+
+  Scenario: Reserved and unsafe custom headers are refused
+    When "Olive Owner" adds a webhook "Bad header" for "entry.published" with headers:
+      """
+      { "X-OpenCMS-Signature": "forged" }
+      """
+    Then the request is refused with status 400
+    And the error message contains "reserved"
+
+  Scenario: A past webhook delivery can be retried on demand
+    Given "Olive Owner" has added a webhook "Website rebuild" for "entry.published"
+    And the webhook receiver fails the next 1 request
+    When "Olive Owner" sends the webhook a test
+    And the job worker runs
+    Then the receiver has received 1 request
+    When "Olive Owner" retries the webhook's latest delivery
+    Then the request succeeds with status 202
+    When the job worker runs
+    Then the receiver has received 2 requests
+    And the receiver's last request is the event "ping" with:
+      """
+      { "data": { "message": "A test from OpenCMS" } }
+      """
+
+  Scenario: Asset uploads, updates and deletions emit webhook events
+    Given "Olive Owner" has added a webhook "Asset sync" for "asset.uploaded, asset.updated, asset.deleted"
+    When "Olive Owner" uploads "banner.png"
+    And the job worker runs
+    Then the receiver has received 1 request
+    And the receiver's last request is the event "asset.uploaded" with:
+      """
+      { "data": { "filename": "banner.png", "kind": "image", "contentType": "image/png", "version": 1 } }
+      """
+    When "Olive Owner" gives "banner.png" the title "Hero Banner" and the alt text "Banner"
+    And the job worker runs
+    Then the receiver has received 2 requests
+    And the receiver's last request is the event "asset.updated" with:
+      """
+      { "data": { "filename": "banner.png", "version": 1 } }
+      """
+    When "Olive Owner" deletes the file "banner.png"
+    And the job worker runs
+    Then the receiver has received 3 requests
+    And the receiver's last request is the event "asset.deleted" with:
+      """
+      { "data": { "filename": "banner.png", "version": 1 } }
+      """
+
+  Scenario: Sending out a content release emits a release.released event
+    Given "Olive Owner" has added a webhook "Release notifier" for "release.released" in "production"
+    When "Pia Publisher" creates the release "Spring launch" for "production"
+    And "Pia Publisher" adds the entries "Mug" to the release "Spring launch" to publish
+    And "Pia Publisher" sends out the release "Spring launch"
+    And the job worker runs
+    Then the receiver has received 1 request
+    And the receiver's last request is the event "release.released" with:
+      """
+      { "data": { "name": "Spring launch", "environment": "production", "entries": 1 } }
+      """

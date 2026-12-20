@@ -291,11 +291,11 @@ export async function publishWithReferencesAs(
   access: ProjectAccess,
   userId: ObjectId,
   environments: string[],
-  opts: { version?: number; includeReferences?: boolean; referenceIds?: string[] } = {},
+  opts: { version?: number; includeReferences?: boolean; referenceIds?: string[]; locales?: string[] } = {},
 ): Promise<{ publishedReferences: { id: string; title: string; version: number }[] }> {
   const wantRefs = !!opts.includeReferences || (opts.referenceIds !== undefined && opts.referenceIds.length > 0);
   if (!wantRefs) {
-    await publishAs(entry, access, userId, environments, { version: opts.version });
+    await publishAs(entry, access, userId, environments, { version: opts.version, locales: opts.locales });
     return { publishedReferences: [] };
   }
 
@@ -367,7 +367,7 @@ export async function publishWithReferencesAs(
   // Also prepare the main entry itself.
   let mainPrepared: PreparedPublish | null = null;
   try {
-    mainPrepared = await preparePublish(entry.projectId, entry, environments, userId);
+    mainPrepared = await preparePublish(entry.projectId, entry, environments, userId, { locales: opts.locales });
   } catch (err) {
     if (problems.length === 0) throw err;
     problems.push({ entryId: entry._id.toHexString(), title: entry.title, reason: err instanceof HttpError ? readableReason(err) : 'Couldn’t validate this entry' });

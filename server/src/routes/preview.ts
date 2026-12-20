@@ -7,7 +7,7 @@
 import cors from 'cors';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { PREVIEW_TOKEN_PREFIX, UID_PATTERN, localizedValues, originOf, resolveSchema, type FieldDef } from '@opencms/shared';
+import { PREVIEW_TOKEN_PREFIX, UID_PATTERN, localizedValues, originOf, projectFields, resolveSchema, type FieldDef } from '@opencms/shared';
 import type { EntryDoc } from '../db/schema';
 import { collections } from '../db/mongo';
 import { forProject } from '../db/projectScope';
@@ -16,7 +16,7 @@ import { previewRateLimit } from '../http/rateLimit';
 import { parseId } from '../http/validate';
 import { assetsByIds, deliveryAsset, expandAssets } from '../services/assets';
 import { parseInclude, resolveIncludes } from '../services/deliveryInclude';
-import { QueryError, parseOrder, parseWhere } from '../services/deliveryQuery';
+import { QueryError, parseOrder, parseProjection, parseSearchQuery, parseWhere } from '../services/deliveryQuery';
 import { loadContentTypeContext, notTrashed } from '../services/entries';
 import { runGraphQL } from '../services/graphql';
 import { chainFor, projectLocales } from '../services/locales';
@@ -151,17 +151,24 @@ router.get('/content-types/:uid/singleton', async (req: Request<{ uid: string }>
   const ctx = await contextFor(req, req.params.uid);
   if (!ctx.doc.singleton) throw notFound('This content type is not a singleton');
   const include = await asQueryError(() => parseInclude(listQuery.shape.include.parse(req.query.include)));
+  const only = listQuery.shape.only.parse(req.query.only);
+  const except = listQuery.shape.except.parse(req.query.except);
+  const projection = await asQueryError(() => parseProjection(only, except, ctx.resolved));
   const e = await repos(req).entries.findOne({ contentTypeUid: ctx.doc.uid, ...notTrashed });
   if (!e) throw notFound('Entry not found');
   const chain = await localeChain(req, req.query.locale);
   const entry = localizedDraft(e, ctx.resolved, chain);
   await asQueryError(() => resolveIncludes(repos(req), req.delivery!.environment, ctx.resolved, [entry.fields], include, chain, { preview: true }));
   await expandAssets(repos(req), ctx.resolved, [entry.fields]);
+  if (projection) entry.fields = projectFields(entry.fields, ctx.resolved, projection);
   res.json({ entry });
 });
 
 const listQuery = z.object({
   where: z.string().optional(),
+  q: z.string().optional(),
+  only: z.string().max(1000).optional(),
+  except: z.string().max(1000).optional(),
   order: z.string().max(200).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(25),
   skip: z.coerce.number().int().min(0).max(10_000).default(0),
@@ -175,36 +182,47 @@ router.get('/content-types/:uid/entries', async (req: Request<{ uid: string }>, 
   const query = listQuery.parse(req.query);
   const ctx = await contextFor(req, req.params.uid);
   const r = repos(req);
+  const chain = await localeChain(req, query.locale);
+  const localeOpts = { locale: chain[0], defaultLocale: chain[chain.length - 1] };
   const taxonomies = query.where ? await loadTaxonomyMap(r) : {};
-  const { filter, sort, include } = await asQueryError(() => ({
-    filter: parseWhere(query.where, ctx.resolved, { preview: true, taxonomies }),
-    sort: parseOrder(query.order, ctx.resolved, { preview: true }),
+  const { filter, search, sort, include, projection } = await asQueryError(() => ({
+    filter: parseWhere(query.where, ctx.resolved, { preview: true, taxonomies, ...localeOpts }),
+    search: parseSearchQuery(query.q, ctx.resolved, { preview: true }),
+    sort: parseOrder(query.order, ctx.resolved, { preview: true, ...localeOpts }),
     include: parseInclude(query.include),
+    projection: parseProjection(query.only, query.except, ctx.resolved),
   }));
   const scope = { contentTypeUid: ctx.doc.uid, ...notTrashed };
+  const combined = { $and: [scope, filter, search] };
   const [entries, count] = await Promise.all([
-    r.entries.find({ $and: [scope, filter] }).sort(sort).skip(query.skip).limit(query.limit).toArray(),
-    query.count === 'true' ? r.entries.countDocuments({ $and: [scope, filter] }) : Promise.resolve(undefined),
+    r.entries.find(combined).sort(sort).skip(query.skip).limit(query.limit).toArray(),
+    query.count === 'true' ? r.entries.countDocuments(combined) : Promise.resolve(undefined),
   ]);
-  const chain = await localeChain(req, query.locale);
   const out = entries.map(e => localizedDraft(e, ctx.resolved, chain));
   await asQueryError(() => resolveIncludes(r, req.delivery!.environment, ctx.resolved, out.map(e => e.fields), include, chain, { preview: true }));
   await expandAssets(r, ctx.resolved, out.map(e => e.fields));
+  if (projection) {
+    for (const e of out) e.fields = projectFields(e.fields, ctx.resolved, projection);
+  }
   res.json({ entries: out, ...(count !== undefined && { count }) });
 });
 
 // GET /content-types/:uid/entries/:id — one live draft
 router.get('/content-types/:uid/entries/:id', async (req: Request<{ uid: string; id: string }>, res: Response) => {
   const include = await asQueryError(() => parseInclude(listQuery.shape.include.parse(req.query.include)));
+  const only = listQuery.shape.only.parse(req.query.only);
+  const except = listQuery.shape.except.parse(req.query.except);
   const e = await repos(req).entries.findOne({
     contentTypeUid: uidParam(req.params.uid), _id: parseId(req.params.id), ...notTrashed,
   });
   if (!e) throw notFound('Entry not found');
   const ctx = await contextFor(req, e.contentTypeUid);
+  const projection = await asQueryError(() => parseProjection(only, except, ctx.resolved));
   const chain = await localeChain(req, req.query.locale);
   const entry = localizedDraft(e, ctx.resolved, chain);
   await asQueryError(() => resolveIncludes(repos(req), req.delivery!.environment, ctx.resolved, [entry.fields], include, chain, { preview: true }));
   await expandAssets(repos(req), ctx.resolved, [entry.fields]);
+  if (projection) entry.fields = projectFields(entry.fields, ctx.resolved, projection);
   res.json({ entry });
 });
 

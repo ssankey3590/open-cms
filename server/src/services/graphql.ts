@@ -41,9 +41,9 @@ import { forProject, type ProjectRepos } from '../db/projectScope';
 import type { ContentTypeDoc, EntryDoc, GlobalFieldDoc, ProjectDoc, PublishedEntryDoc, TaxonomyDoc } from '../db/schema';
 import { HttpError } from '../http/errors';
 import { assetsByIds, deliveryAsset, expandAssets } from './assets';
-import { QueryError, buildFilter, parseOrder } from './deliveryQuery';
+import { QueryError, buildFilter, parseOrder, parseSearchQuery } from './deliveryQuery';
 import { notTrashed } from './entries';
-import { chainFor, projectLocales } from './locales';
+import { chainFor, projectLocales, publishedLocaleFilter, resolvePublishedChain } from './locales';
 import { deliveryEntry, draftDeliveryEntry } from './publishing';
 
 export const GRAPHQL_LIMITS = { maxQueryLength: 20_000, maxTokens: 5_000, maxDepth: 15, maxFields: 1_000, maxRootFields: 20, maxLimit: 100, maxSkip: 10_000 } as const;
@@ -154,7 +154,16 @@ const JSONScalar = new GraphQLScalarType({
 });
 
 const AssetFit = new GraphQLEnumType({ name: 'AssetFit', values: { cover: {}, contain: {}, inside: {} } });
-const AssetFormat = new GraphQLEnumType({ name: 'AssetFormat', values: { webp: {}, jpeg: {}, png: {} } });
+const AssetFormat = new GraphQLEnumType({ name: 'AssetFormat', values: { webp: {}, jpeg: {}, png: {}, avif: {} } });
+
+const FocalPointType = new GraphQLObjectType({
+  name: 'FocalPoint',
+  description: 'Normalized 0..1 coordinates marking an image subject for fit=cover cropping',
+  fields: {
+    x: { type: nn(GraphQLFloat) },
+    y: { type: nn(GraphQLFloat) },
+  },
+});
 
 const AssetType = new GraphQLObjectType<ReturnType<typeof deliveryAsset> & { caption?: string }>({
   name: 'Asset',
@@ -164,15 +173,26 @@ const AssetType = new GraphQLObjectType<ReturnType<typeof deliveryAsset> & { cap
     title: { type: nn(GraphQLString) },
     alt: { type: nn(GraphQLString) },
     contentType: { type: nn(GraphQLString) },
-    kind: { type: nn(GraphQLString), description: 'image or document' },
+    kind: { type: nn(GraphQLString), description: 'image, video, audio or document' },
     size: { type: nn(GraphQLInt), description: 'Bytes' },
     width: { type: GraphQLInt, description: 'Images only, in pixels' },
     height: { type: GraphQLInt },
+    focalPoint: { type: FocalPointType, description: 'Images only, normalized 0..1 focal point', resolve: a => a.focalPoint ?? null },
+    tags: { type: listOf(GraphQLString), description: 'Lowercased tags on this asset', resolve: a => a.tags ?? [] },
+    copyright: { type: nn(GraphQLString), resolve: a => a.copyright ?? '' },
+    credit: { type: nn(GraphQLString), resolve: a => a.credit ?? '' },
     caption: { type: nn(GraphQLString), description: 'The caption an entry gives the file (empty outside an entry)', resolve: a => a.caption ?? '' },
     url: {
       type: nn(GraphQLString),
       description: 'Public URL. Images can be resized and converted on the way.',
-      args: { w: { type: GraphQLInt }, h: { type: GraphQLInt }, fit: { type: AssetFit }, format: { type: AssetFormat }, q: { type: GraphQLInt } },
+      args: {
+        w: { type: GraphQLInt },
+        h: { type: GraphQLInt },
+        fit: { type: AssetFit },
+        format: { type: AssetFormat },
+        q: { type: GraphQLInt },
+        fp: { type: GraphQLString, description: 'Override focal point as "x,y" (0..1)' },
+      },
       resolve: (a, args: Record<string, string | number | null | undefined>) => {
         const params = new URLSearchParams(Object.entries(args).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v)]));
         return params.size ? `${a.url}?${params}` : a.url;
@@ -528,12 +548,13 @@ export function buildSchema(model: Model): { schema: GraphQLSchema; where: Map<s
       },
     });
     const locale = { type: GraphQLString, description: 'e.g. fr-fr; values fall back to the default locale' };
+    const strictLocale = { type: GraphQLBoolean, description: 'When true, only return entries directly published in the requested locale (no fallback)' };
 
     query[unique(camel(ct.uid), rootNames)] = {
       type,
       description: ct.singleton ? `The ${ct.title} singleton entry` : `One ${ct.title} entry`,
-      args: { id: { type: ct.singleton ? GraphQLID : nn(GraphQLID) }, locale },
-      resolve: async (_s, args: { id?: string | null; locale?: string | null }, ctx) => {
+      args: { id: { type: ct.singleton ? GraphQLID : nn(GraphQLID) }, locale, strictLocale },
+      resolve: async (_s, args: { id?: string | null; locale?: string | null; strictLocale?: boolean | null }, ctx) => {
         const chain = localeChain(ctx, args.locale);
         let doc: PublishedEntryDoc | EntryDoc | null;
         if (args.id) {
@@ -549,8 +570,12 @@ export function buildSchema(model: Model): { schema: GraphQLSchema; where: Map<s
           return null;
         }
         if (!doc) return null;
-        const [entry] = await deliver(ctx, [doc], chain, ctx.preview);
-        return { entry: entry!, chain };
+        const effectiveChain = ctx.preview
+          ? chain
+          : resolvePublishedChain((doc as PublishedEntryDoc).publishedLocales, chain, !!args.strictLocale);
+        if (!effectiveChain) return null;
+        const [entry] = await deliver(ctx, [doc], effectiveChain, ctx.preview);
+        return { entry: entry!, chain: effectiveChain };
       },
     };
     query[unique(`${camel(ct.uid)}List`, rootNames)] = {
@@ -558,33 +583,42 @@ export function buildSchema(model: Model): { schema: GraphQLSchema; where: Map<s
       description: `Published ${ct.title} entries`,
       args: {
         where: { type: whereType },
+        q: { type: GraphQLString, description: 'Full-text search across title and text fields' },
         order: { type: new GraphQLList(nn(orderInput)), description: 'Up to three; newest first by default' },
         limit: { type: GraphQLInt, defaultValue: 25, description: `At most ${GRAPHQL_LIMITS.maxLimit}` },
         skip: { type: GraphQLInt, defaultValue: 0 },
         locale,
+        strictLocale,
       },
-      resolve: async (_s, args: { where?: Values | null; order?: { field: string; direction: 'ASC' | 'DESC' }[] | null; limit: number; skip: number; locale?: string | null }, ctx) => {
+      resolve: async (_s, args: { where?: Values | null; q?: string | null; order?: { field: string; direction: 'ASC' | 'DESC' }[] | null; limit: number; skip: number; locale?: string | null; strictLocale?: boolean | null }, ctx) => {
         if (args.limit < 1 || args.limit > GRAPHQL_LIMITS.maxLimit) throw new GraphQLError(`limit must be 1 to ${GRAPHQL_LIMITS.maxLimit}`, { extensions: { code: 'BAD_USER_INPUT' } });
         if (args.skip < 0 || args.skip > GRAPHQL_LIMITS.maxSkip) throw new GraphQLError(`skip must be 0 to ${GRAPHQL_LIMITS.maxSkip}`, { extensions: { code: 'BAD_USER_INPUT' } });
         const chain = localeChain(ctx, args.locale);
-        const queryOpts = { preview: ctx.preview };
-        let filter, sort;
+        const queryOpts = { preview: ctx.preview, locale: chain[0], defaultLocale: chain[chain.length - 1] };
+        let filter, search, sort;
         try {
           filter = buildFilter(args.where ? toRestWhere(args.where, whereType.name, where) : {}, resolved, { ...queryOpts, taxonomies: ctx.model.taxonomyMap });
+          search = parseSearchQuery(args.q ?? undefined, resolved, queryOpts);
           sort = parseOrder(args.order?.map(o => `${o.direction === 'DESC' ? '-' : ''}${o.field}`).join(','), resolved, queryOpts);
         } catch (err) {
           userError(err);
         }
         if (ctx.preview) {
-          const q = { $and: [{ contentTypeUid: ct.uid, ...notTrashed }, filter] };
+          const q = { $and: [{ contentTypeUid: ct.uid, ...notTrashed }, filter, search] };
           const docs = await ctx.repos.entries.find(q).sort(sort).skip(args.skip).limit(args.limit).toArray();
           const entries = await deliver(ctx, docs, chain, true);
           return { items: entries.map(entry => ({ entry, chain })), total: () => ctx.repos.entries.countDocuments(q) };
         }
-        const q = { $and: [{ environment: ctx.environment, contentTypeUid: ct.uid }, filter] };
+        const localeVis = publishedLocaleFilter(chain, !!args.strictLocale);
+        const q = { $and: [{ environment: ctx.environment, contentTypeUid: ct.uid }, localeVis, filter, search] };
         const docs = await ctx.repos.published.find(q).sort(sort).skip(args.skip).limit(args.limit).toArray();
-        const entries = await deliver(ctx, docs, chain);
-        return { items: entries.map(entry => ({ entry, chain })), total: () => ctx.repos.published.countDocuments(q) };
+        const items: EntryNode[] = [];
+        for (const doc of docs) {
+          const effectiveChain = resolvePublishedChain(doc.publishedLocales, chain, !!args.strictLocale) ?? chain;
+          const [entry] = await deliver(ctx, [doc], effectiveChain);
+          items.push({ entry: entry!, chain: effectiveChain });
+        }
+        return { items, total: () => ctx.repos.published.countDocuments(q) };
       },
     };
   }

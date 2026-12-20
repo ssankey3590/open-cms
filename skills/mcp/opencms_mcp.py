@@ -517,10 +517,12 @@ TOOLS: list[dict] = [
                      "required": ["project", "entry_id"]}},
     {"name": "opencms_publish_entry",
      "description": "Publish an entry's saved version to environments (it must pass full validation), so websites get it from the "
-                    "Delivery API, or with unpublish true take it off them. Set with_references true (or pass reference_ids) to "
-                    "also publish unpublished or outdated referenced entries atomically in one transaction.",
+                    "Delivery API, or with unpublish true take it off them. Pass locales to publish or unpublish only specific "
+                    "languages. Set with_references true (or pass reference_ids) to also publish unpublished or outdated "
+                    "referenced entries atomically in one transaction.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
                      "environments": {"type": "array", "items": {"type": "string"}, "description": "environment uids (default [production])"},
+                     "locales": {"type": "array", "items": {"type": "string"}, "description": "optional locale codes to publish or unpublish (omit for all languages)"},
                      "unpublish": {"type": "boolean"},
                      "with_references": {"type": "boolean", "description": "also publish unpublished/outdated referenced entries atomically"},
                      "reference_ids": {"type": "array", "items": {"type": "string"}, "description": "specific referenced entry ids to publish alongside"}},
@@ -604,30 +606,37 @@ TOOLS: list[dict] = [
                      "action": S("default list", enum=["list", "restore", "delete_forever", "empty"]), "entry_id": S("restore / delete_forever: the entry")},
                      "required": ["project"]}},
     {"name": "opencms_assets",
-     "description": "A project's files (images and documents; search, kind), or one of them (asset: id, title or file name) with the "
-                    "entries using it, or change one: action update (title, alt: the description read out for an image), replace "
-                    "(path: a new file of the same kind; entries using it get it), download (out_dir; images optionally resized with "
-                    "width / height or converted with format) or delete (only once the user has confirmed; refused while published "
-                    "content uses it), or move (assets: a list of files, or asset: one; folder: id or name, or omit it to take them "
-                    "out of their folder). list takes folder too (a folder, or \"none\" for files in no folder). To add a file, use "
-                    "opencms_upload_file; folders themselves are opencms_asset_folders.",
+     "description": "A project's files (images, video, audio, and documents; search, kind, tag, folder), or one of them (asset: id, title or file name) with the "
+                    "entries using it, or change one: action update (title, alt, tags, copyright, credit, focal_point {x, y} or null), replace "
+                    "(path: a new file of the same kind), download (out_dir; images optionally resized with width / height / fit / fp or converted with format), "
+                    "delete (moves to Asset Trash, or permanently deletes from Trash with forever=true), trash (list Asset Trash), restore (restore trashed asset by id), "
+                    "empty_trash (permanently delete all trashed files), or move (assets: list of files; folder: id or name, or omit for no folder). "
+                    "To add a file, use opencms_upload_file; folders themselves are opencms_asset_folders.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT,
-                     "action": S("default: list, or get when asset is given", enum=["list", "get", "update", "replace", "download", "delete", "move"]),
+                     "action": S("default: list, or get when asset is given", enum=["list", "get", "update", "replace", "download", "delete", "move", "trash", "restore", "empty_trash"]),
                      "asset": S("id, title or file name"), "assets": {"type": "array", "items": {"type": "string"}, "description": "move: files (ids, titles or file names)"},
                      "folder": S("list: only this folder (id or name, or none); move: into this folder"),
                      "search": S("list: words in titles or file names"),
-                     "kind": S("list", enum=["image", "document"]), "title": S("update"), "alt": S("update"),
+                     "tag": S("list: filter by tag"),
+                     "kind": S("list", enum=["image", "video", "audio", "document"]),
+                     "title": S("update"), "alt": S("update"),
+                     "tags": {"type": "array", "items": {"type": "string"}, "description": "update: tags"},
+                     "copyright": S("update: copyright text"), "credit": S("update: credit/attribution"),
+                     "focal_point": {"type": ["object", "null"], "properties": {"x": {"type": "number"}, "y": {"type": "number"}}, "description": "update: focal point {x, y} (0..1) or null to clear"},
+                     "forever": {"type": "boolean", "description": "delete: permanently delete from Asset Trash"},
                      "path": S("replace: the new file"), "out_dir": S("download: where to save it"),
                      "width": {"type": "integer"}, "height": {"type": "integer"},
+                     "fit": S("download: resize fit", enum=["cover", "contain", "inside"]),
+                     "fp": S("download: focal point override x,y"),
                      "format": S("download: convert an image", enum=["jpeg", "png", "webp", "avif"])},
                      "required": ["project"]}},
     {"name": "opencms_asset_folders",
-     "description": "The project's asset folders (one level), by name, each with how many files it holds (assets), plus unfiled (files "
-                    "in no folder). action create (name), rename (folder: id or name; name) or delete (folder; only an empty one: move "
-                    "its files first with opencms_assets action move).",
+     "description": "The project's asset folders (nested up to 5 levels), by name, each with parentId and how many files it holds (assets), plus unfiled (files "
+                    "in no folder). action create (name, optional parent), rename (folder: id or name; name and/or parent: id, name or \"\" for top-level) or delete (folder; only an empty one with no files or subfolders).",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT,
                      "action": S("default list", enum=["list", "create", "rename", "delete"]),
-                     "folder": S("rename / delete: id or name"), "name": S("create / rename: the folder's name")},
+                     "folder": S("rename / delete: id or name"), "name": S("create / rename: the folder's name"),
+                     "parent": S("create / rename: parent folder id or name (empty string for top-level)")},
                      "required": ["project"]}},
     {"name": "opencms_template",
      "description": "One document template (id or name): a block template's layout, theme and page (see the 'templates' reference), "
@@ -658,16 +667,60 @@ TOOLS: list[dict] = [
                      "environment": S("create (default production)"), "preview": {"type": "boolean", "description": "create: true for a gpt_ preview token (/v1/preview drafts)"},
                      "expires_at": S("create: e.g. 2027-12-31"),
                      "token": S("revoke: id or name")}, "required": ["project"]}},
+    {"name": "opencms_delivery_entries",
+     "description": "Query published entries from /v1/delivery (or live drafts from /v1/preview) using a delivery token, with optional full-text search (q) and field projection (only or except).",
+     "inputSchema": {"type": "object", "properties": {
+                     "delivery_token": S("Delivery (gdt_…) or preview (gpt_…) token"),
+                     "content_type": S("Content type uid"),
+                     "q": S("Full-text search query"),
+                     "only": S("Comma-separated field uids to include"),
+                     "except": S("Comma-separated field uids to omit"),
+                     "locale": S("Locale code, e.g. fr-fr"),
+                     "limit": {"type": "integer", "description": "Max entries (1-100, default 25)"},
+                     "preview": {"type": "boolean", "description": "true to query /v1/preview drafts"}},
+                     "required": ["delivery_token", "content_type"]}},
+    {"name": "opencms_delivery_sync",
+     "description": "Initial paginated sync (initial=true) or incremental delta sync (sync_token) against GET /v1/delivery/sync, returning upserted entries and deleted_entry tombstones.",
+     "inputSchema": {"type": "object", "properties": {
+                     "delivery_token": S("Delivery token (gdt_…)"),
+                     "initial": {"type": "boolean", "description": "true for initial sync"},
+                     "sync_token": S("Opaque syncToken from a previous sync"),
+                     "next_page_token": S("Opaque nextPageToken when hasMore is true"),
+                     "content_type": S("Optional content type uid filter for initial sync"),
+                     "limit": {"type": "integer", "description": "Max items per page (1-100, default 100)"}},
+                     "required": ["delivery_token"]}},
+    {"name": "opencms_delivery_graphql",
+     "description": "Run a read-only GraphQL query against POST /v1/delivery/graphql (or /v1/preview/graphql).",
+     "inputSchema": {"type": "object", "properties": {
+                     "delivery_token": S("Delivery (gdt_…) or preview (gpt_…) token"),
+                     "query": S("GraphQL query string"),
+                     "variables": {"type": "object", "description": "Optional GraphQL variables"},
+                     "preview": {"type": "boolean", "description": "true to query /v1/preview/graphql"}},
+                     "required": ["delivery_token", "query"]}},
     {"name": "opencms_webhooks",
-     "description": "A project's webhooks, or change them: action create (name, url, events such as entry.published, optional "
-                    "environments), update (webhook, changes = any of name, url, events, environments, enabled), rotate_secret, delete, "
-                    "test (sends a test event) or deliveries (how recent ones went). A new webhook's (or rotated) secret is shown only "
-                    "once: create or rotate only when the user asks, and give it to them.",
+     "description": "A project's webhooks, or change them: action create (name, url, events such as entry.published, asset.uploaded, "
+                    "release.released, optional environments, content_types, headers), update (webhook, changes = any of name, url, "
+                    "events, environments, contentTypes, headers, enabled), rotate_secret, delete, test (sends a test event), "
+                    "deliveries (how recent ones went) or retry_delivery (webhook, delivery_id: re-queues a past delivery). "
+                    "A new webhook's (or rotated) secret is shown only once: create or rotate only when the user asks, and give it to them.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT,
-                     "action": S("default list", enum=["list", "create", "update", "rotate_secret", "delete", "test", "deliveries"]),
+                     "action": S("default list", enum=["list", "create", "update", "rotate_secret", "delete", "test", "deliveries", "retry_delivery"]),
                      "webhook": S("id or name"), "name": S("create"), "url": S("create"),
                      "events": {"type": "array", "items": {"type": "string"}, "description": "create"},
                      "environments": {"type": "array", "items": {"type": "string"}, "description": "create: only these (default all)"},
+                     "content_types": {"type": "array", "items": {"type": "string"}, "description": "create: only these content types for entry.* events (default all)"},
+                     "headers": OBJ("create: custom HTTP headers sent on every delivery"),
+                     "delivery_id": S("retry_delivery: the delivery's id"),
+                     "changes": OBJ("update")}, "required": ["project"]}},
+    {"name": "opencms_notification_channels",
+     "description": "A project's outbound Slack or Microsoft Teams notification channels: action list, create (name, type = slack | teams, "
+                    "webhook_url, events such as review_requested, entry.published), update (channel, changes), test (sends a test message) or delete.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "create", "update", "test", "delete"]),
+                     "channel": S("id or name"), "name": S("create"),
+                     "type": S("create: slack or teams", enum=["slack", "teams"]),
+                     "webhook_url": S("create: incoming webhook URL"),
+                     "events": {"type": "array", "items": {"type": "string"}, "description": "create: event names"},
                      "changes": OBJ("update")}, "required": ["project"]}},
     {"name": "opencms_types",
      "description": "Save the TypeScript types of what the Delivery API returns for a project's content, as a .ts file for a website's code.",
@@ -697,10 +750,21 @@ TOOLS: list[dict] = [
                     "reset_password (person, password: a temporary one that meets the rules, not your own) makes them choose a new "
                     "one at their next sign-in, refusing everything else until then; it signs them out everywhere, lifts a sign-in "
                     "pause and is audited. Accounts made with create start with a temporary password too.",
-     "inputSchema": {"type": "object", "properties": {"action": S("default list", enum=["list", "create", "update", "unlock", "sign_out", "reset_password"]),
-                     "person": S("update, unlock, sign_out, reset_password"), "name": S("create, update"), "email": S("create"),
+     "inputSchema": {"type": "object", "properties": {"action": S("default list", enum=["list", "create", "update", "unlock", "sign_out", "reset_password", "reset_mfa"]),
+                     "person": S("update, unlock, sign_out, reset_password, reset_mfa"), "name": S("create, update"), "email": S("create"),
                      "password": S("create, reset_password"),
                      "org_role": S("create, update", enum=["member", "org_admin"]), "active": {"type": "boolean"}}}},
+    {"name": "opencms_sso",
+     "description": "Manage enterprise SSO / OIDC identity providers (org admins: Entra ID, Okta, Google, generic OIDC). "
+                    "action list (default), create (data), update (id, data), or delete (id). Client secrets are encrypted at rest and never returned.",
+     "inputSchema": {"type": "object", "properties": {
+         "action": S("default list", enum=["list", "create", "update", "delete"]),
+         "id": S("update, delete: provider id"),
+         "data": {"type": "object", "description": "create/update: provider configuration fields"},
+     }}},
+    {"name": "opencms_mfa",
+     "description": "Check your account's two-factor authentication status ({enabled, enabledAt, recoveryCodesRemaining}).",
+     "inputSchema": {"type": "object", "properties": {}}},
     {"name": "opencms_overview",
      "description": "Live project overview dashboard: entry counts by workflow stage, entries waiting for your review "
                     "(respecting your role and content-type scope), stale published entries with unpublished changes, "
@@ -937,10 +1001,11 @@ def call_tool(name: str, a: dict):
         return g.publish_check(pid(), a["entry_id"], a.get("environment") or "production")
     if name == "opencms_publish_entry":
         envs = a.get("environments") or ["production"]
+        locales = a.get("locales") or None
         if a.get("unpublish"):
-            return g.unpublish(pid(), a["entry_id"], envs)
+            return g.unpublish(pid(), a["entry_id"], envs, locales=locales)
         return g.publish(pid(), a["entry_id"], envs, include_references=bool(a.get("with_references")),
-                         reference_ids=a.get("reference_ids"))
+                         reference_ids=a.get("reference_ids"), locales=locales)
     if name == "opencms_scheduled":
         p, action = pid(), a.get("action") or "list"
         if action == "list": return g.scheduled(p, a.get("entry_id"))
@@ -1024,7 +1089,9 @@ def call_tool(name: str, a: dict):
     if name == "opencms_assets":
         p, ref = pid(), a.get("asset")
         action = a.get("action") or ("get" if ref else "list")
-        if action == "list": return g.assets(p, a.get("search"), a.get("kind"), folder=a.get("folder"))
+        if action == "list": return g.assets(p, a.get("search"), a.get("kind"), folder=a.get("folder"), tag=a.get("tag"))
+        if action == "trash": return g.asset_trash(p)
+        if action == "empty_trash": return g.empty_asset_trash(p)
         if action == "move":
             refs = a.get("assets") or ([ref] if ref else [])
             if not refs:
@@ -1033,20 +1100,25 @@ def call_tool(name: str, a: dict):
         if not ref:
             raise OpenCMSError(400, "Say which file: asset = its id, title or file name")
         if action == "get": return g.asset(p, ref)
-        if action == "update": return g.update_asset(p, ref, a.get("title"), a.get("alt"))
+        if action == "restore": return g.restore_asset(p, ref)
+        if action == "update":
+            fp_val = a["focal_point"] if "focal_point" in a else ...
+            return g.update_asset(p, ref, a.get("title"), a.get("alt"), a.get("tags"), a.get("copyright"), a.get("credit"), fp_val)
         if action == "replace": return g.replace_asset(p, ref, local_path(a["path"]))
-        if action == "delete": return g.delete_asset(p, ref)
+        if action == "delete": return g.delete_asset(p, ref, bool(a.get("forever")))
         if action == "download":
-            saved = g.download_asset(p, ref, local_path(a["out_dir"]) if a.get("out_dir") else None, a.get("width"), a.get("height"), a.get("format"))
+            saved = g.download_asset(p, ref, local_path(a["out_dir"]) if a.get("out_dir") else None, a.get("width"), a.get("height"), a.get("format"), a.get("fit"), a.get("fp"))
             return {**saved, "path": shown_path(Path(saved["path"]))}
         raise OpenCMSError(400, f"Unknown action {action}")
     if name == "opencms_asset_folders":
         p, action = pid(), a.get("action") or "list"
         if action == "list": return g.folders(p)
-        if action == "create": return g.create_folder(p, a.get("name") or "")
+        if action == "create": return g.create_folder(p, a.get("name") or "", a.get("parent"))
         if not a.get("folder"):
             raise OpenCMSError(400, f"Say which folder to {action}: folder = its id or name")
-        if action == "rename": return g.rename_folder(p, a["folder"], a.get("name") or "")
+        if action == "rename":
+            parent_val = a["parent"] if "parent" in a else ...
+            return g.rename_folder(p, a["folder"], a.get("name"), parent_val)
         if action == "delete": return g.delete_folder(p, a["folder"])
         raise OpenCMSError(400, f"Unknown action {action}")
     if name == "opencms_template":
@@ -1072,9 +1144,16 @@ def call_tool(name: str, a: dict):
         if action == "create": return g.create_delivery_token(p, a["name"], a.get("environment") or "production", a.get("expires_at"), bool(a.get("preview")))
         if action == "revoke": return g.revoke_delivery_token(p, a["token"])
         return g.delivery_tokens(p)
+    if name == "opencms_delivery_entries":
+        return g.delivery_entries(a["delivery_token"], a["content_type"], a.get("q"), a.get("only"), a.get("except"), a.get("locale"), int(a.get("limit") or 25), bool(a.get("preview")))
+    if name == "opencms_delivery_sync":
+        return g.delivery_sync(a["delivery_token"], bool(a.get("initial")), a.get("sync_token"), a.get("next_page_token"), a.get("content_type"), int(a.get("limit") or 100))
+    if name == "opencms_delivery_graphql":
+        return g.delivery_graphql(a["delivery_token"], a["query"], a.get("variables"), bool(a.get("preview")))
     if name == "opencms_webhooks":
         action, p = a.get("action") or "list", pid()
-        if action == "create": return g.create_webhook(p, a["name"], a["url"], a["events"], a.get("environments"))
+        if action == "create":
+            return g.create_webhook(p, a["name"], a["url"], a["events"], a.get("environments"), True, a.get("content_types"), a.get("headers"))
         if action == "list": return g.webhooks(p)
         ref = a["webhook"]
         if action == "update": return g.update_webhook(p, ref, a.get("changes") or {})
@@ -1082,6 +1161,16 @@ def call_tool(name: str, a: dict):
         if action == "delete": return g.delete_webhook(p, ref)
         if action == "test": return g.test_webhook(p, ref)
         if action == "deliveries": return g.webhook_deliveries(p, ref)
+        if action == "retry_delivery": return g.retry_webhook_delivery(p, ref, a["delivery_id"])
+        raise OpenCMSError(400, f"Unknown action {action}")
+    if name == "opencms_notification_channels":
+        action, p = a.get("action") or "list", pid()
+        if action == "list": return g.notification_channels(p)
+        if action == "create": return g.create_notification_channel(p, a["name"], a["type"], a["webhook_url"], a["events"])
+        ref = a["channel"]
+        if action == "update": return g.update_notification_channel(p, ref, a.get("changes") or {})
+        if action == "test": return g.test_notification_channel(p, ref)
+        if action == "delete": return g.delete_notification_channel(p, ref)
         raise OpenCMSError(400, f"Unknown action {action}")
     if name == "opencms_types":
         saved = g.types(pid(), local_path(a["out_dir"]) if a.get("out_dir") else None)
@@ -1105,7 +1194,16 @@ def call_tool(name: str, a: dict):
         if action == "unlock": return g.unlock_user(a["person"])
         if action == "sign_out": return g.sign_out_user(a["person"])
         if action == "reset_password": return g.reset_password(a["person"], a["password"])
+        if action == "reset_mfa": return g.reset_user_mfa(a["person"])
         return g.users()
+    if name == "opencms_sso":
+        action = a.get("action") or "list"
+        if action == "create": return g.create_sso_provider(a["data"])
+        if action == "update": return g.update_sso_provider(a["id"], a["data"])
+        if action == "delete": return g.delete_sso_provider(a["id"])
+        return g.sso_providers()
+    if name == "opencms_mfa":
+        return g.mfa_status()
     if name == "opencms_overview":
         return g.overview(pid())
     if name == "opencms_audit":

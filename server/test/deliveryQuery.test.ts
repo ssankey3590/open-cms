@@ -83,3 +83,40 @@ describe('parseWhere and parseOrder', () => {
     expect(() => parseOrder('tags', schema)).toThrow(/holds a list/);
   });
 });
+
+describe('localized delivery queries', () => {
+  const localizedSchema: FieldDef[] = [
+    { uid: 'title', displayName: 'Title', type: 'text', required: true, localized: true },
+    { uid: 'summary', displayName: 'Summary', type: 'multiline', localized: true },
+    { uid: 'price', displayName: 'Price', type: 'number' },
+  ];
+
+  it('builds fallback-aware $or filters for localized fields in a non-default locale', () => {
+    expect(buildFilter({ summary: { $contains: 'tasse' } }, localizedSchema, { locale: 'fr-fr', defaultLocale: 'en-us' })).toEqual({
+      $or: [
+        { $and: [{ 'translations.fr-fr.summary': { $exists: true, $nin: [null, ''] } }, { 'translations.fr-fr.summary': { $regex: 'tasse', $options: 'i' } }] },
+        { $and: [{ $or: [{ 'translations.fr-fr.summary': { $exists: false } }, { 'translations.fr-fr.summary': { $in: [null, ''] } }] }, { 'fields.summary': { $regex: 'tasse', $options: 'i' } }] },
+      ],
+    });
+    // Non-localized fields stay on fields.<uid>
+    expect(buildFilter({ price: { $gte: 10 } }, localizedSchema, { locale: 'fr-fr', defaultLocale: 'en-us' })).toEqual({
+      'fields.price': { $gte: 10 },
+    });
+    // Default locale stays on fields.<uid> / title
+    expect(buildFilter({ title: 'Mug' }, localizedSchema, { locale: 'en-us', defaultLocale: 'en-us' })).toEqual({
+      title: 'Mug',
+    });
+  });
+
+  it('orders by the localized field path when sorting a localized field in a non-default locale', () => {
+    expect(parseOrder('title', localizedSchema, { locale: 'fr-fr', defaultLocale: 'en-us' })).toEqual({
+      'translations.fr-fr.title': 1,
+      'fields.title': 1,
+      _id: 1,
+    });
+    expect(parseOrder('-price', localizedSchema, { locale: 'fr-fr', defaultLocale: 'en-us' })).toEqual({
+      'fields.price': -1,
+      _id: 1,
+    });
+  });
+});

@@ -1,8 +1,8 @@
 // Response shapes from the API (see server/src/services/dto.ts and the routes).
 import type {
-  AssetKind, BlockDef, IncomingReferenceItem, NotificationType, PublishCheckItem, PublishCheckSummary, ReleaseAction, ReleaseItemState, ReleaseProblem, ReleaseStatus,
-  DocumentTemplateDef, EntryValues, FieldDef, FormLayout, LayoutIssue, MemberRole, OrgRole, OutputFormat, Permission, SchemaChange, SchemaIssue, TemplateKind,
-  CustomStage, IdCounters, Locale, ScheduleAction, ScheduledStatus, SearchPart, TaxonomyMap, TaxonomyTerm, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
+  AssetKind, BlockDef, IncomingReferenceItem, NotificationChannelType, NotificationType, OutboundNotificationEvent, PublishCheckItem, PublishCheckSummary, ReleaseAction, ReleaseItemState, ReleaseProblem, ReleaseStatus,
+  DocumentTemplateDef, EntryValues, FieldDef, FormLayout, LayoutIssue, MemberRole, OrgRole, OutputFormat, Permission, SchemaChange, SchemaIssue, SsoGroupMapping, SsoPreset, TemplateKind,
+  CustomStage, IdCounters, Locale, LocaleStatusSummary, ScheduleAction, ScheduledStatus, SearchPart, TaxonomyMap, TaxonomyTerm, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
 export interface User {
@@ -16,7 +16,43 @@ export interface User {
 export interface CurrentUser extends User {
   // Signed in with a temporary password from an org admin: must choose a new one first.
   mustChangePassword: boolean;
+  mfaEnabled: boolean;
   preferences: UserPreferences;
+}
+
+export interface MfaStatus {
+  enabled: boolean;
+  enabledAt: string | null;
+  recoveryCodesRemaining: number;
+}
+
+export interface MfaSetupResponse {
+  secret: string;
+  otpauthUri: string;
+}
+
+export interface PublicSsoProvider {
+  id: string;
+  name: string;
+  slug: string;
+  preset: SsoPreset;
+}
+
+export interface SsoProvider extends PublicSsoProvider {
+  issuer: string;
+  clientId: string;
+  hasClientSecret: boolean;
+  scopes: string;
+  enabled: boolean;
+  autoProvision: boolean;
+  defaultOrgRole: OrgRole;
+  groupClaim: string;
+  groupTeamMap: SsoGroupMapping[];
+  authorizationEndpoint: string;
+  tokenEndpoint: string;
+  userinfoEndpoint: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 // A diagram's rendered picture (POST /diagrams, and entries' `diagrams`). The URL is
@@ -31,6 +67,7 @@ export interface AdminUser extends User {
   isActive: boolean;
   // Holds a temporary password from an org admin they haven't replaced yet.
   mustChangePassword: boolean;
+  mfaEnabled: boolean;
   createdAt: string;
   // Sign-in paused after too many wrong passwords, until then; null if it isn't.
   signInLockedUntil: string | null;
@@ -397,6 +434,8 @@ export interface Entry {
   translations: Translations;      // other locales' translated fields
   locales: Locale[];
   defaultLocale: string;
+  publishedLocales?: Record<string, string[]>;
+  translationStatus?: LocaleStatusSummary[];
   // The current content type, global fields resolved.
   contentType: { uid: string; title: string; titleField: string; urlPattern: string | null; singleton?: boolean; version: number; schema: FieldDef[]; formLayout: FormLayout };
   createdBy: Person;
@@ -407,8 +446,8 @@ export interface Entry {
   actions: EntryActions;
 }
 
-// Where an entry is live, and which of its versions.
-export interface PublishedIn { environment: string; version: number; publishedAt: string }
+// Where an entry is live, and which of its versions (and which locales when partial).
+export interface PublishedIn { environment: string; version: number; publishedAt: string; locales?: string[] }
 
 export interface EntrySummary {
   id: string;
@@ -423,6 +462,8 @@ export interface EntrySummary {
   updatedAt: string;
   canEdit: boolean;
   publishedIn: string[];
+  publishedLocales?: Record<string, string[]>;
+  translationStatus?: LocaleStatusSummary[];
   staleIn: string[];
   hasUnpublishedChanges: boolean;
   match?: SearchPart;           // with a search: the field it was found in (not the title) and the words around it
@@ -628,6 +669,8 @@ export interface Webhook {
   url: string;
   events: WebhookEvent[];
   environments: string[];
+  contentTypes: string[];
+  headers: Record<string, string>;
   enabled: boolean;
   createdAt: string;
   updatedAt: string;
@@ -646,6 +689,17 @@ export interface WebhookDelivery {
   lastAttemptAt?: string;
 }
 
+export interface NotificationChannel {
+  id: string;
+  name: string;
+  type: NotificationChannelType;
+  webhookUrl: string;
+  events: OutboundNotificationEvent[];
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Asset {
   id: string;
   filename: string;
@@ -656,6 +710,10 @@ export interface Asset {
   size: number;
   width?: number;
   height?: number;
+  focalPoint: { x: number; y: number } | null;
+  tags: string[];
+  copyright: string;
+  credit: string;
   version: number;
   folderId: string | null;  // its asset folder, or null: in no folder
   fileUrl: string;      // the API's file URL (logged-in users); add ?w=&h=&fit=&format= to resize
@@ -668,7 +726,37 @@ export interface AssetDetail extends Asset { usedBy: { id: string; title: string
 
 export interface AssetList { items: Asset[]; total: number }
 
-export interface AssetFolder { id: string; name: string; assets: number; createdAt: string; updatedAt: string }
+export interface AssetTrashItem {
+  id: string;
+  filename: string;
+  title: string;
+  contentType: string;
+  kind: AssetKind;
+  size: number;
+  width?: number;
+  height?: number;
+  deletedBy: Person;
+  deletedAt: string;
+  purgeAt: string;
+  canRestore: boolean;
+  canDeleteForever: boolean;
+}
+
+export interface AssetTrashList {
+  items: AssetTrashItem[];
+  total: number;
+  retentionDays: number;
+  canEmpty: boolean;
+}
+
+export interface AssetFolder {
+  id: string;
+  parentId: string | null;
+  name: string;
+  assets: number;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface AssetFolderList { items: AssetFolder[]; total: number; unfiled: number }
 

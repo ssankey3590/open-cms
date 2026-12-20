@@ -2,9 +2,24 @@
 // Zod at the route edge, so these types describe what is already in the database.
 import type { ObjectId } from 'mongodb';
 import type {
-  AssetKind, BlockDef, CustomRole, CustomStage, IdCounters, NotificationSettings, NotificationType, DocxTag, FieldDef, FieldMove, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, TaxonomyTerm, TeamRole, TemplateBlock,
+  AssetKind, BlockDef, CustomRole, CustomStage, FocalPoint, IdCounters, NotificationChannelType, NotificationSettings, NotificationType, OutboundNotificationEvent, DocxTag, FieldDef, FieldMove, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, SsoPreset, TaxonomyTerm, TeamRole, TemplateBlock,
   TemplateTheme, Translations, UserPreferences, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
+
+export interface UserMfa {
+  enabled: boolean;
+  secretEncrypted?: string;
+  recoveryCodeHashes?: string[];
+  enabledAt?: Date;
+  pendingSecretEncrypted?: string;
+  pendingCreatedAt?: Date;
+}
+
+export interface UserSsoIdentity {
+  providerId: ObjectId;
+  subject: string;
+  linkedAt: Date;
+}
 
 export interface UserDoc {
   _id: ObjectId;
@@ -18,8 +33,47 @@ export interface UserDoc {
   mustChangePassword?: boolean;
   // Missing ones are DEFAULT_PREFERENCES (notifications kind by kind).
   preferences?: Partial<Omit<UserPreferences, 'notifications'>> & { notifications?: Partial<NotificationSettings> };
+  // TOTP multi-factor authentication (services/mfa.ts).
+  mfa?: UserMfa;
+  // Linked external OIDC identities (services/sso.ts).
+  ssoIdentities?: UserSsoIdentity[];
   createdAt: Date;
   updatedAt: Date;
+}
+
+// Org-level OIDC / SSO identity provider configuration (services/sso.ts).
+export interface SsoProviderDoc {
+  _id: ObjectId;
+  name: string;
+  slug: string;                   // unique URL segment for /api/auth/sso/:slug/*
+  preset: SsoPreset;
+  issuer: string;
+  clientId: string;
+  clientSecretEncrypted?: string; // encrypted via secretBox; never returned in API responses
+  scopes: string;
+  enabled: boolean;
+  autoProvision: boolean;
+  defaultOrgRole: OrgRole;
+  groupClaim?: string;
+  groupTeamMap: { group: string; teamId: ObjectId; teamRole: TeamRole }[];
+  authorizationEndpoint?: string;
+  tokenEndpoint?: string;
+  userinfoEndpoint?: string;
+  createdBy: ObjectId;
+  updatedBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// Short-lived OIDC PKCE + state + nonce record (TTL index on expiresAt).
+export interface SsoStateDoc {
+  _id: ObjectId;
+  state: string;
+  providerId: ObjectId;
+  nonce: string;
+  codeVerifier: string;
+  returnTo?: string;
+  expiresAt: Date;
 }
 
 export interface TeamDoc {
@@ -357,9 +411,26 @@ export interface PublishedEntryDoc {
   title: string;
   fields: Record<string, unknown>;   // validated against the schema; hidden fields left out
   translations?: Translations;       // published together with the entry
+  // Per-locale publishing: when set, only these locales are live in this environment.
+  // Omitted/undefined = all project locales are live (backwards compatible).
+  publishedLocales?: string[];
   assetIds?: ObjectId[];
+  search?: SearchPart[];             // full-text search parts for Delivery API ?q=
   publishedBy: ObjectId;
   publishedAt: Date;
+}
+
+// Project-scoped. Append-only change log of published/unpublished entries (and assets)
+// used by GET /v1/delivery/sync to return incremental upserts and deletion tombstones.
+export interface SyncEventDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  environment: string;
+  kind: 'entry' | 'asset';
+  action: 'upsert' | 'delete';
+  itemId: ObjectId;
+  contentTypeUid?: string;
+  at: Date;
 }
 
 // Project-scoped. Publishing or unpublishing an entry at a time chosen in advance
@@ -478,7 +549,9 @@ export interface WebhookDoc {
   name: string;
   url: string;
   events: WebhookEvent[];
-  environments: string[];       // publish events only from these; empty = all
+  environments: string[];       // publish/release events only from these; empty = all
+  contentTypes?: string[];      // entry.* events only for these content types; empty/omitted = all
+  headers?: Record<string, string>; // custom HTTP headers sent on every delivery
   secret: string;
   enabled: boolean;
   createdBy: ObjectId;
@@ -515,22 +588,29 @@ export interface AssetDoc {
   size: number;
   width?: number;               // images
   height?: number;
-  version: number;              // bumped when the file is replaced; part of its URLs
+  focalPoint?: FocalPoint;      // normalized 0..1 hotspot for fit=cover cropping (images)
+  tags?: string[];              // lowercased tags for filtering
+  copyright?: string;
+  credit?: string;
+  version: number;              // bumped when the file is replaced or trashed; part of its URLs
   variants: string[];           // transforms cached for this version
   folderId?: ObjectId | null;   // its asset folder; none (or null) = "No folder"
+  deletedAt?: Date;             // in the Asset Trash; purged TRASH_RETENTION_DAYS later
+  deletedBy?: ObjectId;
   createdBy: ObjectId;
   updatedBy: ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
 
-// Project-scoped. A folder in the asset library (one level, shared/assetFolders.ts).
-// nameKey (folderNameKey) is unique per project; version is bumped by every change that
+// Project-scoped. A folder in the asset library (nested up to FOLDER_MAX_DEPTH, shared/assetFolders.ts).
+// nameKey (folderNameKey) is unique per (projectId, parentId); version is bumped by every change that
 // depends on the folder existing (uploads into it, moves into it), so deleting it
 // write-conflicts with them instead of leaving files in a deleted folder.
 export interface AssetFolderDoc {
   _id: ObjectId;
   projectId: ObjectId;
+  parentId?: ObjectId | null;   // null = root folder
   name: string;
   nameKey: string;
   version: number;
@@ -674,4 +754,29 @@ export interface NotificationDoc {
   releaseId?: ObjectId;          // release_failed
   createdAt: Date;
   readAt?: Date;
+}
+
+// Org-level. Single-use time-limited token for self-service password reset (routes/auth.ts).
+// Only the sha256 hash is stored; TTL index deletes expired tokens automatically.
+export interface PasswordResetTokenDoc {
+  _id: ObjectId;
+  userId: ObjectId;
+  hash: string;
+  expiresAt: Date;
+  usedAt?: Date;
+  createdAt: Date;
+}
+
+// Project-scoped. Outbound Slack or Microsoft Teams incoming webhook channel (routes/notificationChannels.ts).
+export interface NotificationChannelDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  name: string;
+  type: NotificationChannelType;
+  webhookUrl: string;
+  events: OutboundNotificationEvent[];
+  enabled: boolean;
+  createdBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
 }

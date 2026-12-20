@@ -12,7 +12,7 @@ Feature: Preferences
   Scenario: Everyone starts with the defaults
     Then the preferences of "Ada Lovelace" are:
       """
-      { "colorScheme": "system", "entryView": "form", "entryPageSize": 25,
+      { "colorScheme": "system", "entryView": "form", "entryPageSize": 25, "emailNotifications": true,
         "notifications": { "review_requested": true, "approved": true, "returned_to_draft": true, "schedule_failed": true, "release_failed": true, "added_to_project": true, "added_to_team": true, "mentioned": true } }
       """
 
@@ -32,7 +32,7 @@ Feature: Preferences
       """
     Then the preferences of "Ada Lovelace" are:
       """
-      { "colorScheme": "dark", "entryView": "document", "entryPageSize": "all",
+      { "colorScheme": "dark", "entryView": "document", "entryPageSize": "all", "emailNotifications": true,
         "notifications": { "review_requested": true, "approved": true, "returned_to_draft": true, "schedule_failed": true, "release_failed": true, "added_to_project": true, "added_to_team": true, "mentioned": true } }
       """
 
@@ -55,7 +55,7 @@ Feature: Preferences
       """
     Then the preferences of "Charles Babbage" are:
       """
-      { "colorScheme": "system", "entryView": "form", "entryPageSize": 25,
+      { "colorScheme": "system", "entryView": "form", "entryPageSize": 25, "emailNotifications": true,
         "notifications": { "review_requested": true, "approved": true, "returned_to_draft": true, "schedule_failed": true, "release_failed": true, "added_to_project": true, "added_to_team": true, "mentioned": true } }
       """
 

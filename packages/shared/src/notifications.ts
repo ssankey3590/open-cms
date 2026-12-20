@@ -79,3 +79,62 @@ export function notificationText(n: NotificationTextInput): string {
       return one ? `${who} mentioned you in a comment on “${n.title}”` : `${who} mentioned you in comments on ${n.count} entries`;
   }
 }
+
+// ── Outbound notification channels (Slack / Microsoft Teams) ────────────────────────
+
+export const NOTIFICATION_CHANNEL_TYPES = ['slack', 'teams'] as const;
+export type NotificationChannelType = (typeof NOTIFICATION_CHANNEL_TYPES)[number];
+
+export const NOTIFICATION_CHANNEL_LABELS: Record<NotificationChannelType, string> = {
+  slack: 'Slack',
+  teams: 'Microsoft Teams',
+};
+
+export const OUTBOUND_NOTIFICATION_EVENTS = [
+  'review_requested',
+  'approved',
+  'returned_to_draft',
+  'schedule_failed',
+  'release_failed',
+  'mentioned',
+  'entry.published',
+  'entry.unpublished',
+] as const;
+export type OutboundNotificationEvent = (typeof OUTBOUND_NOTIFICATION_EVENTS)[number];
+
+export const OUTBOUND_EVENT_LABELS: Record<OutboundNotificationEvent, string> = {
+  review_requested: 'Entry submitted for review',
+  approved: 'Entry approved',
+  returned_to_draft: 'Entry returned to draft',
+  schedule_failed: 'Scheduled action failed',
+  release_failed: 'Scheduled release failed',
+  mentioned: 'Comment mention',
+  'entry.published': 'Entry published',
+  'entry.unpublished': 'Entry unpublished',
+};
+
+export interface OutboundChannelConfig {
+  name: string;
+  type: NotificationChannelType;
+  webhookUrl: string;
+  events: OutboundNotificationEvent[];
+  enabled?: boolean;
+}
+
+export const MAX_NOTIFICATION_CHANNELS = 20;
+
+export function outboundChannelProblem(cfg: Partial<OutboundChannelConfig>): string | null {
+  const name = typeof cfg.name === 'string' ? cfg.name.trim() : '';
+  if (!name) return 'Enter a channel name';
+  if (name.length > 100) return 'Channel name can be at most 100 characters';
+  if (!cfg.type || !(NOTIFICATION_CHANNEL_TYPES as readonly string[]).includes(cfg.type)) {
+    return 'Choose Slack or Microsoft Teams';
+  }
+  const url = typeof cfg.webhookUrl === 'string' ? cfg.webhookUrl.trim() : '';
+  if (!/^https?:\/\/[^\s<>"']+$/i.test(url)) return 'Enter a valid http:// or https:// webhook URL';
+  if (!Array.isArray(cfg.events) || cfg.events.length === 0) return 'Choose at least one event';
+  if (cfg.events.some(e => !(OUTBOUND_NOTIFICATION_EVENTS as readonly string[]).includes(e))) {
+    return 'Unknown notification event';
+  }
+  return null;
+}

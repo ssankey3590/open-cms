@@ -1,4 +1,4 @@
-import { AUTO_ID_LIMITS, FIELD_TYPE_INFO, ID_FIELD_TYPES, RECOUNT_LABELS, RECOUNT_MODES, TABLE_LIMITS, TEMPLATE_LIMITS, TEXT_FORMATS, DEFAULT_PATTERN_MESSAGE, formatId, tableCells, toUid, type BlockDef, type FieldDef, type SchemaIssue, type RecountMode, type TextFormat } from '@opencms/shared';
+import { AUTO_ID_LIMITS, FIELD_TYPE_INFO, ID_FIELD_TYPES, RECOUNT_LABELS, RECOUNT_MODES, SHOW_WHEN_OPERATORS, SHOW_WHEN_OPERATOR_LABELS, SHOW_WHEN_SOURCE_TYPES, TABLE_LIMITS, TEMPLATE_LIMITS, TEXT_FORMATS, DEFAULT_PATTERN_MESSAGE, formatId, tableCells, toUid, type BlockDef, type FieldDef, type SchemaIssue, type RecountMode, type ShowWhenCondition, type ShowWhenOperator, type TextFormat } from '@opencms/shared';
 import CloseIcon from '@mui/icons-material/Close';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -209,6 +209,115 @@ export function FieldSettings({ field, siblings, placement, uidLocked, isTitleFi
       )}
 
       {!isBlockType && <TypeOptions field={field} siblings={siblings} disabled={disabled} onChange={onChange} issueFor={issueFor} globalFields={globalFields} contentTypes={contentTypes} taxonomies={taxonomies} isTitleField={isTitleField} />}
+
+      {!isBlockType && !isTitleField && (
+        <ShowWhenSettings field={field} siblings={siblings} disabled={disabled} onChange={onChange} issue={issueFor('showWhen')} />
+      )}
+    </Stack>
+  );
+}
+
+function ShowWhenSettings({ field, siblings, disabled, onChange, issue }: {
+  field: FieldDef;
+  siblings: FieldDef[];
+  disabled: boolean;
+  onChange: (f: FieldDef) => void;
+  issue?: string;
+}) {
+  const sources = siblings.filter(s => s.uid !== field.uid && !s.multiple && SHOW_WHEN_SOURCE_TYPES.includes(s.type));
+  const cond = field.showWhen;
+  if (sources.length === 0 && !cond) return null;
+
+  const setCond = (next: ShowWhenCondition | undefined) => {
+    const updated = { ...field } as Record<string, unknown>;
+    if (!next) delete updated.showWhen;
+    else updated.showWhen = next;
+    onChange(updated as unknown as FieldDef);
+  };
+
+  const target = cond ? sources.find(s => s.uid === cond.field) : undefined;
+  const needsValue = cond && cond.operator !== 'is_set' && cond.operator !== 'is_empty';
+
+  return (
+    <Stack spacing={1.25} sx={{ pt: 1.5, borderTop: 1, borderColor: 'divider' }}>
+      <CheckboxField
+        label="Conditionally show this field"
+        checked={!!cond}
+        disabled={disabled}
+        onChange={e => {
+          if (e.target.checked && sources[0]) {
+            setCond({ field: sources[0].uid, operator: 'is_set' });
+          } else {
+            setCond(undefined);
+          }
+        }}
+      />
+      {cond && (
+        <Stack spacing={1.25}>
+          <TextField
+            select
+            label="Show when field"
+            value={cond.field}
+            disabled={disabled}
+            onChange={e => setCond({ ...cond, field: e.target.value })}
+          >
+            {sources.map(s => <MenuItem key={s.uid} value={s.uid}>{s.displayName} ({s.uid})</MenuItem>)}
+          </TextField>
+          <TextField
+            select
+            label="Condition"
+            value={cond.operator}
+            disabled={disabled}
+            onChange={e => {
+              const op = e.target.value as ShowWhenOperator;
+              if (op === 'is_set' || op === 'is_empty') setCond({ field: cond.field, operator: op });
+              else setCond({ field: cond.field, operator: op, value: cond.value ?? '' });
+            }}
+          >
+            {SHOW_WHEN_OPERATORS.map(op => <MenuItem key={op} value={op}>{SHOW_WHEN_OPERATOR_LABELS[op]}</MenuItem>)}
+          </TextField>
+          {needsValue && (
+            target?.type === 'select' ? (
+              <TextField
+                select
+                label="Value"
+                value={String(cond.value ?? '')}
+                disabled={disabled}
+                onChange={e => setCond({ ...cond, value: e.target.value })}
+              >
+                {target.options.choices.map(c => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+              </TextField>
+            ) : target?.type === 'boolean' ? (
+              <TextField
+                select
+                label="Value"
+                value={String(cond.value ?? 'true')}
+                disabled={disabled}
+                onChange={e => setCond({ ...cond, value: e.target.value === 'true' })}
+              >
+                <MenuItem value="true">Checked (true)</MenuItem>
+                <MenuItem value="false">Unchecked (false)</MenuItem>
+              </TextField>
+            ) : target?.type === 'number' ? (
+              <TextField
+                label="Value"
+                type="number"
+                value={cond.value === undefined ? '' : String(cond.value)}
+                disabled={disabled}
+                onChange={e => setCond({ ...cond, value: e.target.value === '' ? undefined : Number(e.target.value) })}
+              />
+            ) : (
+              <TextField
+                label="Value"
+                value={String(cond.value ?? '')}
+                disabled={disabled}
+                onChange={e => setCond({ ...cond, value: e.target.value })}
+              />
+            )
+          )}
+          <ErrorText>{issue}</ErrorText>
+        </Stack>
+      )}
     </Stack>
   );
 }

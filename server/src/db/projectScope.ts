@@ -16,7 +16,7 @@ import type {
   AssetDoc, AssetFolderDoc,
   DiagramRenderDoc,
   AuditDoc, ContentTypeDoc, EntryCommentDoc, EntryPresenceDoc, ContentTypeVersionDoc, DeliveryTokenDoc, DocumentTemplateDoc, EntryDoc, EntryVersionDoc, EnvironmentDoc, ExportDoc,
-  GlobalFieldDoc, ProjectMemberDoc, ReusableBlockDoc, ReusableBlockVersionDoc, BlockGroupDoc, BlockGroupVersionDoc, TaxonomyDoc, PublishedEntryDoc, ReleaseDoc, ScheduledActionDoc, WebhookDeliveryDoc, WebhookDoc,
+  GlobalFieldDoc, NotificationChannelDoc, ProjectMemberDoc, ReusableBlockDoc, ReusableBlockVersionDoc, BlockGroupDoc, BlockGroupVersionDoc, TaxonomyDoc, PublishedEntryDoc, ReleaseDoc, ScheduledActionDoc, SyncEventDoc, WebhookDeliveryDoc, WebhookDoc,
 } from './schema';
 
 type Scoped = { _id: ObjectId; projectId: ObjectId };
@@ -68,11 +68,13 @@ export function forProject(projectId: ObjectId) {
     exports: scopedCollection<ExportDoc>(c.exports, projectId),
     environments: scopedCollection<EnvironmentDoc>(c.environments, projectId),
     published: scopedCollection<PublishedEntryDoc>(c.publishedEntries, projectId),
+    syncEvents: scopedCollection<SyncEventDoc>(c.syncEvents, projectId),
     scheduled: scopedCollection<ScheduledActionDoc>(c.scheduledActions, projectId),
     releases: scopedCollection<ReleaseDoc>(c.releases, projectId),
     tokens: scopedCollection<DeliveryTokenDoc>(c.deliveryTokens, projectId),
     webhooks: scopedCollection<WebhookDoc>(c.webhooks, projectId),
     webhookDeliveries: scopedCollection<WebhookDeliveryDoc>(c.webhookDeliveries, projectId),
+    notificationChannels: scopedCollection<NotificationChannelDoc>(c.notificationChannels, projectId),
     assets: scopedCollection<AssetDoc>(c.assets, projectId),
     assetFolders: scopedCollection<AssetFolderDoc>(c.assetFolders, projectId),
     diagramRenders: scopedCollection<DiagramRenderDoc>(c.diagramRenders, projectId),

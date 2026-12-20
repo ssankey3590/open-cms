@@ -1435,7 +1435,7 @@ Feature: Claude Desktop's connector
     Given a webhook receiver is listening
     When Claude Desktop calls the tool "opencms_webhooks" with:
       """
-      { "project": "Harbor Site", "action": "create", "name": "Search index", "url": "{var:receiver url}", "events": ["entry.published"] }
+      { "project": "Harbor Site", "action": "create", "name": "Search index", "url": "{var:receiver url}", "events": ["entry.published", "asset.uploaded", "release.released"], "content_types": ["press_release"], "headers": { "X-Source": "mcp" } }
       """
     Then the tool call succeeds
     When Claude Desktop calls the tool "opencms_webhooks" with:
@@ -1444,6 +1444,7 @@ Feature: Claude Desktop's connector
       """
     And the job worker runs
     Then the receiver has received 1 request
+    And the receiver's last request has header "X-Source" equal to "mcp"
     When Claude Desktop calls the tool "opencms_webhooks" with:
       """
       { "project": "Harbor Site", "action": "deliveries", "webhook": "Search index" }
@@ -1452,6 +1453,14 @@ Feature: Claude Desktop's connector
       """
       [{ "event": "ping", "status": "succeeded" }]
       """
+    And the tool's result "0.id" is remembered as "mcp delivery id"
+    When Claude Desktop calls the tool "opencms_webhooks" with:
+      """
+      { "project": "Harbor Site", "action": "retry_delivery", "webhook": "Search index", "delivery_id": "{var:mcp delivery id}" }
+      """
+    Then the tool call succeeds
+    When the job worker runs
+    Then the receiver has received 2 requests
 
   Scenario: Project settings, the audit log, the library and TypeScript types with tools
     When Claude Desktop calls the tool "opencms_settings" with:
@@ -1799,6 +1808,123 @@ Feature: Claude Desktop's connector
     And the tool's result contains:
       """
       { "publishedReferences": [{ "title": "Ada" }] }
+      """
+
+  Scenario: Managing SSO providers and MFA status via MCP
+    Given an org admin "Ada Admin"
+    And "Ada Admin" has given Claude a personal access token
+    When Claude Desktop calls the tool "opencms_mfa" with:
+      """
+      {}
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "enabled": false }
+      """
+    When Claude Desktop calls the tool "opencms_sso" with:
+      """
+      { "action": "create", "data": { "name": "Google Workspace", "slug": "google-ws", "preset": "google", "issuer": "https://accounts.google.com", "clientId": "g-1" } }
+      """
+    Then the tool call succeeds
+    And the tool's result "id" is remembered as "mcp_sso"
+    When Claude Desktop calls the tool "opencms_sso" with:
+      """
+      { "action": "list" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      [{ "slug": "google-ws" }]
+      """
+    When Claude Desktop calls the tool "opencms_sso" with:
+      """
+      { "action": "delete", "id": "{var:mcp_sso}" }
+      """
+    Then the tool call succeeds
+
+  Scenario: Publishing and unpublishing specific languages through MCP
+    Given the project delivers content in the locales:
+      | code  | name    |
+      | en-us | English |
+      | fr-fr | French  |
+    And the project has a content type "Poster" with fields:
+      | uid   | name  | type | required | localized |
+      | title | Title | text | yes      | yes       |
+    And "Olive Owner" has created a "Poster" entry with:
+      """
+      { "title": "Lighthouse" }
+      """
+    And "Olive Owner" has translated the entry "Lighthouse" into "fr-fr" with:
+      """
+      { "title": "Phare" }
+      """
+    When Claude Desktop calls the tool "opencms_publish_entry" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Lighthouse}", "environments": ["production"], "locales": ["fr-fr"] }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "publishedLocales": { "production": ["fr-fr"] } }
+      """
+    When Claude Desktop calls the tool "opencms_publish_entry" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Lighthouse}", "environments": ["production"], "locales": ["fr-fr"], "unpublish": true }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "published": [] }
+      """
+
+  Scenario: DAM upgrades via MCP: nested folders, asset metadata, and Asset Trash
+    Given "Olive Owner" has uploaded the file "banner.png", 400 by 200 pixels
+    When Claude Desktop calls the tool "opencms_asset_folders" with:
+      """
+      { "project": "Harbor Site", "action": "create", "name": "Brand" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_asset_folders" with:
+      """
+      { "project": "Harbor Site", "action": "create", "name": "Logos", "parent": "Brand" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "name": "Logos" }
+      """
+    When Claude Desktop calls the tool "opencms_assets" with:
+      """
+      { "project": "Harbor Site", "action": "update", "asset": "banner.png", "tags": ["hero"], "copyright": "© 2026", "credit": "Ada", "focal_point": { "x": 0.3, "y": 0.6 } }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "tags": ["hero"], "copyright": "© 2026", "credit": "Ada", "focalPoint": { "x": 0.3, "y": 0.6 } }
+      """
+    When Claude Desktop calls the tool "opencms_assets" with:
+      """
+      { "project": "Harbor Site", "action": "delete", "asset": "banner.png" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_assets" with:
+      """
+      { "project": "Harbor Site", "action": "trash" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "total": 1 }
+      """
+    When Claude Desktop calls the tool "opencms_assets" with:
+      """
+      { "project": "Harbor Site", "action": "empty_trash" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "deleted": 1 }
       """
 
   Scenario: A tool the connector doesn't have

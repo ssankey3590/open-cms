@@ -184,7 +184,7 @@ describe('captions in documents', () => {
 describe('captions in the Delivery API types', () => {
   it('are on every image, diagram and rich text picture', () => {
     const out = generateTypes({ project: 'P', contentTypes: [{ uid: 'page', title: 'Page', schema }], globalFields: [], locales: [] });
-    expect(out).toMatch(/export interface Asset \{[^}]*\n {2}caption: string;/);
+    expect(out).toMatch(/export interface Asset \{[\s\S]*?\n {2}caption: string;\n\}/);
     expect(out).toMatch(/export interface Diagram \{[^}]*\n {2}caption: string;/);
     expect(out).toContain("| { type: 'image'; attrs: { assetId: string; alt: string; caption?: string; url?: string; width?: number; height?: number } }");
   });

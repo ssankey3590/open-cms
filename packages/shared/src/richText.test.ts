@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { resolveDocument } from './document';
-import { buildEntryValidator, entryErrors, initialValues } from './entries';
+import { buildEntryValidator, collectReferences, entryErrors, initialValues } from './entries';
 import { validateSchema, type FieldDef } from './fields';
+import { MarkdownMedia, renderMarkdown } from './markdown';
 import { renderHtml } from './renderHtml';
-import { isRichTextEmpty, richTextPlain, sanitizeRichText, type RichTextDoc } from './richText';
+import { isRichTextEmpty, richTextEmbeddedEntries, richTextPlain, sanitizeRichText, type RichTextDoc } from './richText';
 import { DEFAULT_PAGE, DEFAULT_THEME, defaultTemplate, validateTemplate } from './templates';
+import { generateTypes } from './typegen';
 
 const text = (t: string, marks?: object[]) => ({ type: 'text', text: t, ...(marks && { marks }) });
 const p = (...content: object[]) => ({ type: 'paragraph', content });
@@ -37,7 +39,7 @@ describe('sanitizeRichText', () => {
   });
 
   it('refuses content the editor doesn\'t produce', () => {
-    for (const node of [{ type: 'html', text: '<script>' }, { type: 'codeBlock' }, { type: 'iframe' }]) {
+    for (const node of [{ type: 'html', text: '<script>' }, { type: 'script' }, { type: 'iframe' }]) {
       expect(sanitizeRichText(doc(node))).toEqual({ error: expect.stringMatching(/Unsupported content/) });
     }
     // Images are assets by id, never URLs.
@@ -104,5 +106,72 @@ describe('rich text fields', () => {
   it('are what a rich text template block takes', () => {
     const r = validateTemplate({ layout: [{ type: 'richText', path: 'title' }, { type: 'richText', path: 'body' }], theme: DEFAULT_THEME, page: DEFAULT_PAGE }, schema);
     expect(r.warnings).toEqual([{ path: [0], message: '"Title" isn\'t a rich text or Markdown field' }]);
+  });
+
+  it('supports codeBlock with language, inline tables, and embeddedEntry across sanitize, plain, refs, HTML, Markdown, and typegen', () => {
+    const entryId = 'b'.repeat(24);
+    const richDoc = doc(
+      { type: 'codeBlock', attrs: { language: 'typescript', extra: 'drop' }, content: [text('const x = 1 < 2;')] },
+      {
+        type: 'table',
+        content: [
+          {
+            type: 'tableRow',
+            content: [
+              { type: 'tableHeader', content: [p(text('Name'))] },
+              { type: 'tableHeader', content: [p(text('Role'))] },
+            ],
+          },
+          {
+            type: 'tableRow',
+            content: [
+              { type: 'tableCell', content: [p(text('Ada'))] },
+              { type: 'tableCell', content: [p(text('Engineer'))] },
+            ],
+          },
+        ],
+      },
+      { type: 'embeddedEntry', attrs: { entryId, contentTypeUid: 'author', title: 'Ada Lovelace', injected: 'drop' } },
+    );
+
+    const sanitized = sanitizeRichText(richDoc);
+    expect('doc' in sanitized).toBe(true);
+    if (!('doc' in sanitized)) return;
+    expect(sanitized.doc.content[0]).toEqual({ type: 'codeBlock', attrs: { language: 'typescript' }, content: [text('const x = 1 < 2;')] });
+    expect(sanitized.doc.content[2]).toEqual({ type: 'embeddedEntry', attrs: { entryId, contentTypeUid: 'author', title: 'Ada Lovelace' } });
+
+    // Invalid embeddedEntry id is rejected
+    expect(sanitizeRichText(doc({ type: 'embeddedEntry', attrs: { entryId: 'not-an-id' } }))).toEqual({ error: expect.stringMatching(/embedded entry/i) });
+
+    // Embedded entries are collected as references & count as non-empty
+    expect(richTextEmbeddedEntries(sanitized.doc)).toEqual([{ entryId, contentTypeUid: 'author', title: 'Ada Lovelace' }]);
+    expect(isRichTextEmpty(doc({ type: 'embeddedEntry', attrs: { entryId } }))).toBe(false);
+    expect(collectReferences(schema, { title: 'Post', body: sanitized.doc })).toEqual([{ path: 'body', id: entryId, refTo: [] }]);
+
+    // Plain text includes code, table cells, and embedded entry title
+    const plain = richTextPlain(sanitized.doc);
+    expect(plain).toContain('const x = 1 < 2;');
+    expect(plain).toContain('Ada');
+    expect(plain).toContain('Ada Lovelace');
+
+    // HTML & Markdown rendering
+    const ir = resolveDocument(defaultTemplate('Page', 'title', schema), schema, { title: 'Post', body: sanitized.doc }, 'pdf', 'Post', { [entryId]: 'Ada Lovelace (Live)' });
+    const html = renderHtml(ir);
+    expect(html).toContain('data-language="typescript"');
+    expect(html).toContain('const x = 1 &lt; 2;');
+    expect(html).toContain('<table class="rich-table">');
+    expect(html).toContain('<th><p>Name</p></th>');
+    expect(html).toContain('Ada Lovelace (Live)');
+
+    const md = renderMarkdown(ir, new MarkdownMedia('images'));
+    expect(md).toContain('```typescript\nconst x = 1 < 2;\n```');
+    expect(md).toContain('| Name | Role |');
+    expect(md).toContain('Ada Lovelace (Live)');
+
+    // Typegen includes codeBlock, table, and embeddedEntry
+    const dts = generateTypes({ project: 'Demo', contentTypes: [{ uid: 'page', title: 'Page', schema }], globalFields: [], locales: ['en'] });
+    expect(dts).toContain("type: 'codeBlock'");
+    expect(dts).toContain("type: 'table'");
+    expect(dts).toContain("type: 'embeddedEntry'");
   });
 });

@@ -18,10 +18,12 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import CloseIcon from '@mui/icons-material/Close';
 import { Card, CheckboxField, Dialog, ErrorText, Loading, Muted } from '../../components/ui';
-import type { DeliveryToken, Environment, ProjectAccess, Webhook, WebhookDelivery } from '../../types/api';
+import type { ContentType, DeliveryToken, Environment, ProjectAccess, Webhook, WebhookDelivery } from '../../types/api';
 import { api, errorMessage } from '../../utils/api';
 import { reloadAfterEnvironmentDeleted, webhookCaption } from '../../utils/delivery';
 import { useApi } from '../../utils/useApi';
+import { ApiExplorerCard } from './ApiExplorerCard';
+import { NotificationChannelsCard } from './NotificationChannelsCard';
 
 // A command or secret shown in full, on its own line.
 const codeBlock = { display: 'block', wordBreak: 'break-all', fontFamily: 'monospace', bgcolor: 'action.hover', color: 'text.primary', px: 1, py: 0.5, borderRadius: 1 } as const;
@@ -34,6 +36,7 @@ export function DeliveryTab({ projectId, access }: { projectId: string; access: 
   const environments = useApi<Environment[]>(`/projects/${projectId}/environments`);
   const tokens = useApi<DeliveryToken[]>(can('tokens.manage') ? `/projects/${projectId}/tokens` : null);
   const hooks = useApi<Webhook[]>(can('webhooks.manage') ? `/projects/${projectId}/webhooks` : null);
+  const contentTypes = useApi<ContentType[]>(can('webhooks.manage') ? `/projects/${projectId}/content-types` : null);
   const onDeleted = () => reloadAfterEnvironmentDeleted({
     environments,
     ...(can('tokens.manage') && { tokens }),
@@ -43,7 +46,11 @@ export function DeliveryTab({ projectId, access }: { projectId: string; access: 
     <Stack spacing={3}>
       <EnvironmentsCard projectId={projectId} environments={environments} canManage={can('environments.manage')} onDeleted={onDeleted} />
       {can('tokens.manage') && <TokensCard projectId={projectId} environments={environments.data ?? []} tokens={tokens} />}
-      {can('webhooks.manage') && <WebhooksCard projectId={projectId} environments={environments.data ?? []} hooks={hooks} />}
+      {can('webhooks.manage') && (
+        <WebhooksCard projectId={projectId} environments={environments.data ?? []} contentTypes={contentTypes.data ?? []} hooks={hooks} />
+      )}
+      {(can('webhooks.manage') || can('settings.manage')) && <NotificationChannelsCard projectId={projectId} />}
+      {(can('entries.read') || can('tokens.manage')) && <ApiExplorerCard projectId={projectId} />}
       {(can('entries.read') || can('content_types.manage') || can('global_fields.manage')) && <TypesCard projectId={projectId} />}
     </Stack>
   );
@@ -281,8 +288,38 @@ function TokensCard({ projectId, environments, tokens }: { projectId: string; en
   );
 }
 
-function WebhooksCard({ projectId, environments, hooks }: { projectId: string; environments: Environment[]; hooks: ReturnType<typeof useApi<Webhook[]>> }) {
+type HeaderRow = { name: string; value: string };
+
+function headersToRows(headers?: Record<string, string>): HeaderRow[] {
+  return Object.entries(headers ?? {}).map(([name, value]) => ({ name, value }));
+}
+
+function rowsToHeaders(rows: HeaderRow[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const row of rows) {
+    const name = row.name.trim();
+    if (name) out[name] = row.value;
+  }
+  return out;
+}
+
+interface WebhookInput {
+  name: string;
+  url: string;
+  events: WebhookEvent[];
+  environments: string[];
+  contentTypes: string[];
+  headers: Record<string, string>;
+}
+
+function WebhooksCard({ projectId, environments, contentTypes, hooks }: {
+  projectId: string;
+  environments: Environment[];
+  contentTypes: ContentType[];
+  hooks: ReturnType<typeof useApi<Webhook[]>>;
+}) {
   const [secret, setSecret] = useState<{ name: string; secret: string } | null>(null);
+  const [editing, setEditing] = useState<Webhook | null>(null);
   const [error, setError] = useState('');
   const base = `/projects/${projectId}/webhooks`;
 
@@ -298,7 +335,7 @@ function WebhooksCard({ projectId, environments, hooks }: { projectId: string; e
 
   return (
     <Card title="Webhooks">
-      <Muted>OpenCMS POSTs a signed JSON message to these URLs when the chosen events happen. Verify the X-Open-Signature header with the webhook’s secret.</Muted>
+      <Muted>OpenCMS POSTs a signed JSON message to these URLs when the chosen events happen. Verify the X-OpenCMS-Signature header with the webhook’s secret.</Muted>
       {secret && (
         <Alert severity="warning" role="status" sx={{ mt: 2 }}>
           <AlertTitle>The signing secret for “{secret.name}”. Copy it now; it won’t be shown again.</AlertTitle>
@@ -315,7 +352,8 @@ function WebhooksCard({ projectId, environments, hooks }: { projectId: string; e
             key={h.id}
             hook={h}
             base={base}
-            onToggle={() => act(() => api(`${base}/${h.id}`, 'PUT', { ...h, enabled: !h.enabled }))}
+            onEdit={() => setEditing(h)}
+            onToggle={() => act(() => api(`${base}/${h.id}`, 'PATCH', { enabled: !h.enabled }))}
             onTest={() => act(() => api(`${base}/${h.id}/test`, 'POST'))}
             onRotate={() => act(async () => {
               if (!confirm(`Rotate the secret of "${h.name}"? The old one stops working at once.`)) return;
@@ -327,26 +365,55 @@ function WebhooksCard({ projectId, environments, hooks }: { projectId: string; e
           />
         ))}
       </List>
-      <NewWebhook environments={environments} onCreate={async body => {
+      <NewWebhook environments={environments} contentTypes={contentTypes} onCreate={async body => {
         const created = await api<Webhook>(base, 'POST', body);
         setSecret({ name: created.name, secret: created.secret! });
         hooks.reload();
       }} />
+      <EditWebhookDialog
+        hook={editing}
+        environments={environments}
+        contentTypes={contentTypes}
+        onClose={() => setEditing(null)}
+        onSave={async body => {
+          if (!editing) return;
+          await api(`${base}/${editing.id}`, 'PATCH', body);
+          setEditing(null);
+          hooks.reload();
+        }}
+      />
     </Card>
   );
 }
 
-function WebhookRow({ hook, base, onToggle, onTest, onRotate, onDelete }: {
+function WebhookRow({ hook, base, onEdit, onToggle, onTest, onRotate, onDelete }: {
   hook: Webhook;
   base: string;
+  onEdit: () => void;
   onToggle: () => void;
   onTest: () => void;
   onRotate: () => void;
   onDelete: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [retryError, setRetryError] = useState('');
+  const [retryingId, setRetryingId] = useState<string | null>(null);
   const deliveries = useApi<WebhookDelivery[]>(open ? `${base}/${hook.id}/deliveries` : null);
   const color = { succeeded: 'success', failed: 'warning', pending: 'default' } as const;
+
+  async function retry(deliveryId: string) {
+    setRetryError('');
+    setRetryingId(deliveryId);
+    try {
+      await api(`${base}/${hook.id}/deliveries/${deliveryId}/retry`, 'POST');
+      deliveries.reload();
+    } catch (err) {
+      setRetryError(errorMessage(err));
+    } finally {
+      setRetryingId(null);
+    }
+  }
+
   return (
     <ListItem divider disableGutters sx={{ display: 'block', py: 1.5 }}>
       <Stack direction="row" spacing={2} sx={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
@@ -361,6 +428,7 @@ function WebhookRow({ hook, base, onToggle, onTest, onRotate, onDelete }: {
           </Typography>
         </Box>
         <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', flexShrink: 0, alignItems: 'center' }}>
+          <Button variant="outlined" onClick={onEdit}>Edit</Button>
           <Button variant="outlined" onClick={onTest}>Send test</Button>
           <Button variant="outlined" onClick={() => setOpen(o => !o)}>{open ? 'Hide deliveries' : 'Deliveries'}</Button>
           <Button variant="outlined" onClick={onToggle}>{hook.enabled ? 'Disable' : 'Enable'}</Button>
@@ -373,6 +441,7 @@ function WebhookRow({ hook, base, onToggle, onTest, onRotate, onDelete }: {
       {open && (
         <Paper variant="outlined" sx={{ mt: 1, p: 1 }}>
           <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}><Button variant="outlined" size="small" onClick={deliveries.reload}>Refresh</Button></Box>
+          <ErrorText>{retryError}</ErrorText>
           {deliveries.data?.length === 0 && <Muted>Nothing sent yet.</Muted>}
           <List dense disablePadding>
             {deliveries.data?.map(d => (
@@ -383,9 +452,19 @@ function WebhookRow({ hook, base, onToggle, onTest, onRotate, onDelete }: {
                   {d.responseStatus && <Typography component="span" variant="caption">HTTP {d.responseStatus}</Typography>}
                   {d.error && <Typography component="span" variant="caption" color="error">{d.error}</Typography>}
                 </Stack>
-                <Typography component="span" variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>
-                  {d.attempts} attempt{d.attempts === 1 ? '' : 's'} · {when(d.lastAttemptAt ?? d.createdAt)}
-                </Typography>
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexShrink: 0 }}>
+                  <Typography component="span" variant="caption" color="text.secondary">
+                    {d.attempts} attempt{d.attempts === 1 ? '' : 's'} · {when(d.lastAttemptAt ?? d.createdAt)}
+                  </Typography>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    disabled={retryingId === d.id}
+                    onClick={() => void retry(d.id)}
+                  >
+                    Retry
+                  </Button>
+                </Stack>
               </ListItem>
             ))}
           </List>
@@ -395,32 +474,28 @@ function WebhookRow({ hook, base, onToggle, onTest, onRotate, onDelete }: {
   );
 }
 
-function NewWebhook({ environments, onCreate }: {
+function WebhookFormFields({
+  name, setName, url, setUrl, events, setEvents, envs, setEnvs, cts, setCts, headerRows, setHeaderRows, environments, contentTypes,
+}: {
+  name: string;
+  setName: (v: string) => void;
+  url: string;
+  setUrl: (v: string) => void;
+  events: WebhookEvent[];
+  setEvents: (v: WebhookEvent[]) => void;
+  envs: string[];
+  setEnvs: (v: string[]) => void;
+  cts: string[];
+  setCts: (v: string[]) => void;
+  headerRows: HeaderRow[];
+  setHeaderRows: (v: HeaderRow[]) => void;
   environments: Environment[];
-  onCreate: (body: { name: string; url: string; events: WebhookEvent[]; environments: string[] }) => Promise<void>;
+  contentTypes: ContentType[];
 }) {
-  const [name, setName] = useState('');
-  const [url, setUrl] = useState('');
-  const [events, setEvents] = useState<WebhookEvent[]>(['entry.published', 'entry.unpublished']);
-  const [envs, setEnvs] = useState<string[]>([]);
-  const [error, setError] = useState('');
   const toggle = <T,>(list: T[], set: (l: T[]) => void, v: T, on: boolean) => set(on ? [...list, v] : list.filter(x => x !== v));
 
-  async function submit(e: SubmitEvent) {
-    e.preventDefault();
-    setError('');
-    try {
-      await onCreate({ name, url, events, environments: envs });
-      setName('');
-      setUrl('');
-    } catch (err) {
-      setError(errorMessage(err));
-    }
-  }
-
   return (
-    <Stack component="form" onSubmit={e => void submit(e)} spacing={2} sx={{ mt: 2, pt: 2, borderTop: 1, borderColor: 'divider' }}>
-      <Typography variant="subtitle2" component="p">New webhook</Typography>
+    <>
       <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
         <TextField label="Webhook name" value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Rebuild website" required />
         <TextField type="url" label="URL" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://example.com/hooks/opencms" required />
@@ -441,6 +516,164 @@ function NewWebhook({ environments, onCreate }: {
           ))}
         </FormGroup>
       </FormControl>
+      {contentTypes.length > 0 && (
+        <FormControl component="fieldset">
+          <FormLabel component="legend" sx={{ typography: 'subtitle2' }}>Only for these content types (entry events; none ticked: all)</FormLabel>
+          <FormGroup row>
+            {contentTypes.map(ct => (
+              <CheckboxField key={ct.uid} label={ct.title} checked={cts.includes(ct.uid)} onChange={e => toggle(cts, setCts, ct.uid, e.target.checked)} />
+            ))}
+          </FormGroup>
+        </FormControl>
+      )}
+      <Box>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
+          <Typography variant="subtitle2" component="p">Custom headers (optional)</Typography>
+          <Button size="small" variant="outlined" type="button" onClick={() => setHeaderRows([...headerRows, { name: '', value: '' }])}>
+            Add header
+          </Button>
+        </Stack>
+        <Muted>Sent on every delivery, e.g. Authorization or X-Custom-Token. Sensitive values are masked after saving.</Muted>
+        <Stack spacing={1} sx={{ mt: 1 }}>
+          {headerRows.map((row, idx) => (
+            <Stack key={idx} direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+              <TextField
+                size="small"
+                label="Header name"
+                value={row.name}
+                onChange={e => setHeaderRows(headerRows.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r)))}
+                placeholder="Authorization"
+                sx={{ flex: 1 }}
+              />
+              <TextField
+                size="small"
+                label="Value"
+                value={row.value}
+                onChange={e => setHeaderRows(headerRows.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r)))}
+                placeholder="Bearer …"
+                sx={{ flex: 2 }}
+              />
+              <IconButton
+                size="small"
+                color="error"
+                aria-label={`Remove header ${row.name || idx + 1}`}
+                onClick={() => setHeaderRows(headerRows.filter((_, i) => i !== idx))}
+              >
+                <CloseIcon fontSize="small" />
+              </IconButton>
+            </Stack>
+          ))}
+        </Stack>
+      </Box>
+    </>
+  );
+}
+
+function EditWebhookDialog({ hook, environments, contentTypes, onClose, onSave }: {
+  hook: Webhook | null;
+  environments: Environment[];
+  contentTypes: ContentType[];
+  onClose: () => void;
+  onSave: (body: WebhookInput) => Promise<void>;
+}) {
+  const [name, setName] = useState(hook?.name ?? '');
+  const [url, setUrl] = useState(hook?.url ?? '');
+  const [events, setEvents] = useState<WebhookEvent[]>(hook?.events ?? []);
+  const [envs, setEnvs] = useState<string[]>(hook?.environments ?? []);
+  const [cts, setCts] = useState<string[]>(hook?.contentTypes ?? []);
+  const [headerRows, setHeaderRows] = useState<HeaderRow[]>(headersToRows(hook?.headers));
+  const [error, setError] = useState('');
+  const [loadedId, setLoadedId] = useState<string | null>(hook?.id ?? null);
+
+  if (hook && hook.id !== loadedId) {
+    setLoadedId(hook.id);
+    setName(hook.name);
+    setUrl(hook.url);
+    setEvents(hook.events);
+    setEnvs(hook.environments);
+    setCts(hook.contentTypes ?? []);
+    setHeaderRows(headersToRows(hook.headers));
+    setError('');
+  } else if (!hook && loadedId !== null) {
+    setLoadedId(null);
+  }
+
+  async function submit(e: SubmitEvent) {
+    e.preventDefault();
+    setError('');
+    try {
+      await onSave({ name, url, events, environments: envs, contentTypes: cts, headers: rowsToHeaders(headerRows) });
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
+
+  return (
+    <Dialog
+      open={!!hook}
+      onClose={onClose}
+      title={hook ? `Edit ${hook.name}` : ''}
+      actions={
+        <>
+          <Button variant="outlined" onClick={onClose}>Cancel</Button>
+          <Button type="submit" form="edit-webhook-form" variant="contained" disabled={!name.trim() || !url.trim() || events.length === 0}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      {hook && (
+        <Stack id="edit-webhook-form" component="form" onSubmit={e => void submit(e)} spacing={2} sx={{ pt: 1 }}>
+          <WebhookFormFields
+            name={name} setName={setName} url={url} setUrl={setUrl}
+            events={events} setEvents={setEvents} envs={envs} setEnvs={setEnvs}
+            cts={cts} setCts={setCts} headerRows={headerRows} setHeaderRows={setHeaderRows}
+            environments={environments} contentTypes={contentTypes}
+          />
+          <ErrorText>{error}</ErrorText>
+        </Stack>
+      )}
+    </Dialog>
+  );
+}
+
+function NewWebhook({ environments, contentTypes, onCreate }: {
+  environments: Environment[];
+  contentTypes: ContentType[];
+  onCreate: (body: WebhookInput) => Promise<void>;
+}) {
+  const [name, setName] = useState('');
+  const [url, setUrl] = useState('');
+  const [events, setEvents] = useState<WebhookEvent[]>(['entry.published', 'entry.unpublished']);
+  const [envs, setEnvs] = useState<string[]>([]);
+  const [cts, setCts] = useState<string[]>([]);
+  const [headerRows, setHeaderRows] = useState<HeaderRow[]>([]);
+  const [error, setError] = useState('');
+
+  async function submit(e: SubmitEvent) {
+    e.preventDefault();
+    setError('');
+    try {
+      await onCreate({ name, url, events, environments: envs, contentTypes: cts, headers: rowsToHeaders(headerRows) });
+      setName('');
+      setUrl('');
+      setEnvs([]);
+      setCts([]);
+      setHeaderRows([]);
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
+
+  return (
+    <Stack component="form" onSubmit={e => void submit(e)} spacing={2} sx={{ mt: 2, pt: 2, borderTop: 1, borderColor: 'divider' }}>
+      <Typography variant="subtitle2" component="p">New webhook</Typography>
+      <WebhookFormFields
+        name={name} setName={setName} url={url} setUrl={setUrl}
+        events={events} setEvents={setEvents} envs={envs} setEnvs={setEnvs}
+        cts={cts} setCts={setCts} headerRows={headerRows} setHeaderRows={setHeaderRows}
+        environments={environments} contentTypes={contentTypes}
+      />
       <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
         <Button type="submit" variant="contained" disabled={!name.trim() || !url.trim() || events.length === 0}>Add webhook</Button>
         <ErrorText>{error}</ErrorText>

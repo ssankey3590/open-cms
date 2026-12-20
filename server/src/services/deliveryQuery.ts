@@ -5,7 +5,16 @@
 // and the Mongo filter is built here. There is no regex operator: $contains and
 // $startsWith match literal text, so a client can't run an expensive pattern.
 import type { Document, Sort } from 'mongodb';
-import { termSubtreeUids, type FieldDef, type TaxonomyMap } from '@opencms/shared';
+import {
+  DELIVERY_SEARCH_MAX_LENGTH,
+  LOCALE_CODE,
+  parseFieldProjection,
+  termSubtreeUids,
+  validateFieldProjection,
+  type FieldDef,
+  type FieldProjection,
+  type TaxonomyMap,
+} from '@opencms/shared';
 
 export class QueryError extends Error {}
 
@@ -18,7 +27,21 @@ type Operator = (typeof OPERATORS)[number];
 type Primitive = string | number | boolean | null;
 type ValueKind = 'string' | 'number' | 'boolean';
 
-interface Target { key: string; kind: ValueKind; label: string; taxonomy?: string }
+interface Target { key: string; localizedKey?: string; kind: ValueKind; label: string; taxonomy?: string }
+
+export interface DeliveryQueryOptions {
+  preview?: boolean;
+  taxonomies?: TaxonomyMap;
+  locale?: string;
+  defaultLocale?: string;
+}
+
+function nonDefaultLocale(opts: Pick<DeliveryQueryOptions, 'locale' | 'defaultLocale'>): string | undefined {
+  if (!opts.locale || !opts.defaultLocale || opts.locale === opts.defaultLocale) return undefined;
+  const code = opts.locale.toLowerCase();
+  if (!LOCALE_CODE.test(code)) throw new QueryError(`"${opts.locale}" isn't a valid locale code`);
+  return code;
+}
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -35,14 +58,22 @@ function kindOf(f: FieldDef): ValueKind | null {
 // A queryable path: `title`, or a field path through groups and modular blocks (into
 // lists too: a list matches when any item does). `forSort` refuses paths through lists.
 // Inside blocks, a uid must mean the same type of field in every block type that has it.
-export function resolvePath(path: string, schema: FieldDef[], forSort = false, opts: { preview?: boolean } = {}): Target {
-  if (path === 'title') return { key: 'title', kind: 'string', label: path };
+export function resolvePath(path: string, schema: FieldDef[], forSort = false, opts: DeliveryQueryOptions = {}): Target {
+  const loc = nonDefaultLocale(opts);
+  if (path === 'title') {
+    const titleField = schema.find(f => f.uid === 'title');
+    if (loc && titleField?.localized) {
+      return { key: 'fields.title', localizedKey: `translations.${loc}.title`, kind: 'string', label: path };
+    }
+    return { key: 'title', kind: 'string', label: path };
+  }
   if (path === 'updated_at') return { key: 'updatedAt', kind: 'string', label: path };
   if (path === 'published_at') return { key: opts.preview ? 'updatedAt' : 'publishedAt', kind: 'string', label: path };
   if (!/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/.test(path)) throw new QueryError(`"${path}" isn't a field path`);
+  const parts = path.split('.');
   let candidates: FieldDef[][] = [schema];   // one list per block type when inside blocks
   let field: FieldDef | undefined;
-  for (const part of path.split('.')) {
+  for (const part of parts) {
     if (field && field.type !== 'group' && field.type !== 'blocks') throw new QueryError(`"${path}" goes inside a field that has no subfields`);
     const found = candidates.map(fs => fs.find(f => f.uid === part)).filter((f): f is FieldDef => !!f);
     field = found[0];
@@ -56,7 +87,8 @@ export function resolvePath(path: string, schema: FieldDef[], forSort = false, o
   if (!kind && field!.type === 'table') throw new QueryError(`"${path}" is a table, which can't be queried`);
   if (!kind && field!.type === 'diagram') throw new QueryError(`"${path}" is a diagram, which can't be queried`);
   if (!kind) throw new QueryError(`"${path}" is a ${field!.type === 'blocks' ? 'blocks field' : 'group'}; query one of its fields`);
-  return { key: `fields.${path}`, kind, label: path, ...(field!.type === 'taxonomy' && { taxonomy: field!.taxonomy }) };
+  const localizedKey = loc && parts.length === 1 && field!.localized ? `translations.${loc}.${path}` : undefined;
+  return { key: `fields.${path}`, ...(localizedKey && { localizedKey }), kind, label: path, ...(field!.type === 'taxonomy' && { taxonomy: field!.taxonomy }) };
 }
 
 function checkValue(v: unknown, t: Target, op: string): Primitive {
@@ -67,8 +99,8 @@ function checkValue(v: unknown, t: Target, op: string): Primitive {
   return v as Primitive;
 }
 
-function condition(t: Target, spec: unknown, taxonomies: TaxonomyMap): Document {
-  if (spec === null || typeof spec !== 'object' || Array.isArray(spec)) return { [t.key]: checkValue(spec, t, '$eq') };
+function conditionOnKey(key: string, t: Target, spec: unknown, taxonomies: TaxonomyMap): Document {
+  if (spec === null || typeof spec !== 'object' || Array.isArray(spec)) return { [key]: checkValue(spec, t, '$eq') };
 
   const out: Document = {};
   for (const [op, v] of Object.entries(spec)) {
@@ -89,7 +121,7 @@ function condition(t: Target, spec: unknown, taxonomies: TaxonomyMap): Document 
         if (typeof v !== 'boolean') throw new QueryError('$exists needs true or false');
         // Empty text counts as not filled in, as in the editor.
         Object.assign(out, v ? { $exists: true, $nin: [null, ''] } : {});
-        if (!v) return { $or: [{ [t.key]: { $exists: false } }, { [t.key]: { $in: [null, ''] } }] };
+        if (!v) return { $or: [{ [key]: { $exists: false } }, { [key]: { $in: [null, ''] } }] };
         break;
       case '$contains': case '$startsWith': {
         if (t.kind !== 'string') throw new QueryError(`${op} only works on text`);
@@ -103,10 +135,21 @@ function condition(t: Target, spec: unknown, taxonomies: TaxonomyMap): Document 
     }
   }
   if (Object.keys(out).length === 0) throw new QueryError(`Give "${t.label}" a value or an operator`);
-  return { [t.key]: out };
+  return { [key]: out };
 }
 
-export function buildFilter(where: unknown, schema: FieldDef[], opts: { preview?: boolean; taxonomies?: TaxonomyMap } = {}): Document {
+function condition(t: Target, spec: unknown, taxonomies: TaxonomyMap): Document {
+  if (!t.localizedKey) return conditionOnKey(t.key, t, spec, taxonomies);
+  const loc = t.localizedKey;
+  return {
+    $or: [
+      { $and: [{ [loc]: { $exists: true, $nin: [null, ''] } }, conditionOnKey(loc, t, spec, taxonomies)] },
+      { $and: [{ $or: [{ [loc]: { $exists: false } }, { [loc]: { $in: [null, ''] } }] }, conditionOnKey(t.key, t, spec, taxonomies)] },
+    ],
+  };
+}
+
+export function buildFilter(where: unknown, schema: FieldDef[], opts: DeliveryQueryOptions = {}): Document {
   let count = 0;
   const walk = (node: unknown, depth: number): Document => {
     if (depth > QUERY_LIMITS.maxDepth) throw new QueryError(`$and / $or can be nested at most ${QUERY_LIMITS.maxDepth} deep`);
@@ -127,7 +170,7 @@ export function buildFilter(where: unknown, schema: FieldDef[], opts: { preview?
 }
 
 // `where` as sent in the query string.
-export function parseWhere(raw: string | undefined, schema: FieldDef[], opts: { preview?: boolean; taxonomies?: TaxonomyMap } = {}): Document {
+export function parseWhere(raw: string | undefined, schema: FieldDef[], opts: DeliveryQueryOptions = {}): Document {
   if (!raw) return {};
   if (raw.length > QUERY_LIMITS.maxJson) throw new QueryError(`The query can be at most ${QUERY_LIMITS.maxJson} characters`);
   let parsed: unknown;
@@ -137,14 +180,62 @@ export function parseWhere(raw: string | undefined, schema: FieldDef[], opts: { 
 }
 
 // `order=-published_at,title`: up to three keys, "-" for descending.
-export function parseOrder(raw: string | undefined, schema: FieldDef[], opts: { preview?: boolean } = {}): Sort {
+export function parseOrder(raw: string | undefined, schema: FieldDef[], opts: DeliveryQueryOptions = {}): Sort {
   const keys = (raw || (opts.preview ? '-updated_at' : '-published_at')).split(',').map(s => s.trim()).filter(Boolean);
   if (keys.length > 3) throw new QueryError('Order by at most three fields');
   const sort: Record<string, 1 | -1> = {};
   for (const k of keys) {
     const desc = k.startsWith('-');
-    sort[resolvePath(desc ? k.slice(1) : k, schema, true, opts).key] = desc ? -1 : 1;
+    const dir = desc ? -1 : 1;
+    const t = resolvePath(desc ? k.slice(1) : k, schema, true, opts);
+    if (t.localizedKey) sort[t.localizedKey] = dir;
+    sort[t.key] = dir;
   }
   sort._id = 1;   // a stable order for paging
   return sort;
+}
+
+function collectTextPaths(fields: FieldDef[], prefix = '', out: string[] = []): string[] {
+  for (const f of fields) {
+    const path = prefix ? `${prefix}.${f.uid}` : f.uid;
+    if (f.type === 'text' || f.type === 'multiline' || f.type === 'select' || f.type === 'auto_id' || f.type === 'parent_id' || f.type === 'child_ids') {
+      out.push(`fields.${path}`);
+    } else if (f.type === 'group') {
+      collectTextPaths(f.fields, path, out);
+    } else if (f.type === 'blocks') {
+      for (const b of f.blocks) collectTextPaths(b.fields, path, out);
+    }
+  }
+  return out;
+}
+
+// Full-text search (?q=): literal case-insensitive match against `title`, indexed `search.text`,
+// and (for published entries that predate `search`) direct text/multiline field paths.
+export function parseSearchQuery(raw: string | undefined, schema: FieldDef[], opts: { preview?: boolean } = {}): Document {
+  if (!raw) return {};
+  const q = raw.trim();
+  if (!q) return {};
+  if (q.length > DELIVERY_SEARCH_MAX_LENGTH) {
+    throw new QueryError(`Search query can be at most ${DELIVERY_SEARCH_MAX_LENGTH} characters`);
+  }
+  const pattern = { $regex: escapeRegex(q.normalize('NFC')), $options: 'i' };
+  const clauses: Document[] = [{ title: pattern }, { 'search.text': pattern }];
+  if (!opts.preview) {
+    const seen = new Set<string>();
+    for (const key of collectTextPaths(schema)) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      clauses.push({ [key]: pattern });
+    }
+  }
+  return { $or: clauses };
+}
+
+// REST field projection (?only=a,b or ?except=a,b), validated against the content type schema.
+export function parseProjection(only: string | undefined, except: string | undefined, schema: FieldDef[]): FieldProjection {
+  const { projection, error } = parseFieldProjection(only, except);
+  if (error) throw new QueryError(error);
+  const schemaError = validateFieldProjection(projection, schema);
+  if (schemaError) throw new QueryError(schemaError);
+  return projection;
 }

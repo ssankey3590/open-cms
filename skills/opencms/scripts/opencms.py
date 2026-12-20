@@ -747,6 +747,32 @@ class OpenCMS:
         mustChangePassword true and endedSessions."""
         return self.post(f"/users/{self._user(person)['id']}/password", {"password": password})
 
+    def reset_user_mfa(self, person: str) -> dict:
+        """Resets two-factor authentication for a user (org admins; audited). Returns the user with mfaEnabled false."""
+        return self.delete(f"/users/{self._user(person)['id']}/mfa")
+
+    def mfa_status(self) -> dict:
+        """Returns the signed-in user's two-factor authentication status ({enabled, enabledAt, recoveryCodesRemaining})."""
+        return self.get("/account/mfa")
+
+    # ── Enterprise SSO / OIDC providers (org admins) ──────────────────────────
+
+    def sso_providers(self) -> list:
+        """Lists configured OIDC identity providers (org admins; secrets are never returned)."""
+        return self.get("/settings/sso")
+
+    def create_sso_provider(self, data: dict) -> dict:
+        """Creates an OIDC identity provider (org admins; audited)."""
+        return self.post("/settings/sso", data)
+
+    def update_sso_provider(self, provider_id: str, data: dict) -> dict:
+        """Updates an OIDC identity provider (org admins; audited)."""
+        return self.put(f"/settings/sso/{provider_id}", data)
+
+    def delete_sso_provider(self, provider_id: str) -> dict:
+        """Deletes an OIDC identity provider (org admins; audited)."""
+        return self.delete(f"/settings/sso/{provider_id}")
+
     # ── Data retention (org admins) ───────────────────────────────────────────
 
     def retention(self) -> dict:
@@ -870,6 +896,52 @@ class OpenCMS:
         self.delete(f"/projects/{pid}/tokens/{found[0]['id']}")
         return {"revoked": found[0]["id"], "name": found[0]["name"]}
 
+    def _delivery_request(self, method: str, path: str, delivery_token: str, body: dict | None = None) -> dict:
+        url = f"{self.url}{path}"
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {"Authorization": f"Bearer {delivery_token}", "Accept": "application/json"}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            raw = e.read().decode("utf-8", errors="replace")
+            try:
+                parsed = json.loads(raw)
+                raise OpenCMSError(e.code, parsed.get("error") or raw, parsed.get("details"))
+            except json.JSONDecodeError:
+                raise OpenCMSError(e.code, raw)
+
+    def delivery_entries(self, delivery_token: str, content_type: str, q: str | None = None, only: str | None = None,
+                         except_fields: str | None = None, locale: str | None = None, limit: int = 25, preview: bool = False) -> dict:
+        """Queries published entries via /v1/delivery (or drafts via /v1/preview) with optional ?q=, ?only=, ?except=."""
+        params: dict[str, str] = {"limit": str(limit)}
+        if q: params["q"] = q
+        if only: params["only"] = only
+        if except_fields: params["except"] = except_fields
+        if locale: params["locale"] = locale
+        base = "/v1/preview" if preview else "/v1/delivery"
+        return self._delivery_request("GET", f"{base}/content-types/{urllib.parse.quote(content_type)}/entries?{urllib.parse.urlencode(params)}", delivery_token)
+
+    def delivery_sync(self, delivery_token: str, initial: bool = False, sync_token: str | None = None,
+                      next_page_token: str | None = None, content_type: str | None = None, limit: int = 100) -> dict:
+        """Paginated initial sync (?initial=true) or incremental delta sync (?syncToken=) from /v1/delivery/sync."""
+        params: dict[str, str] = {"limit": str(limit)}
+        if initial: params["initial"] = "true"
+        if sync_token: params["syncToken"] = sync_token
+        if next_page_token: params["nextPageToken"] = next_page_token
+        if content_type: params["contentType"] = content_type
+        return self._delivery_request("GET", f"/v1/delivery/sync?{urllib.parse.urlencode(params)}", delivery_token)
+
+    def delivery_graphql(self, delivery_token: str, query: str, variables: dict | None = None, preview: bool = False) -> dict:
+        """Runs a GraphQL query against /v1/delivery/graphql (or /v1/preview/graphql)."""
+        base = "/v1/preview" if preview else "/v1/delivery"
+        payload: dict = {"query": query}
+        if variables is not None: payload["variables"] = variables
+        return self._delivery_request("POST", f"{base}/graphql", delivery_token, payload)
+
     def webhooks(self, pid: str) -> list:
         """[{id, name, url, events, environments, enabled}]: URLs OpenCMS POSTs signed events to."""
         return self.get(f"/projects/{pid}/webhooks")
@@ -881,17 +953,21 @@ class OpenCMS:
         return found[0]
 
     def create_webhook(self, pid: str, name: str, url: str, events: list[str], environments: list[str] | None = None,
-                       enabled: bool = True) -> dict:
-        """A webhook (settings.manage): url (public https), events (entry.published, entry.unpublished, entry.deleted, ...),
-        environments (only their publishes; default all). The response's secret, for checking signatures, is shown only this
-        once: create one only when the user asks, and give it to them."""
-        return self.post(f"/projects/{pid}/webhooks", {"name": name, "url": url, "events": events, "environments": environments or [],
-                                                       "enabled": enabled})
+                       enabled: bool = True, content_types: list[str] | None = None, headers: dict[str, str] | None = None) -> dict:
+        """A webhook (webhooks.manage): url (public https), events (entry.published, entry.unpublished, entry.deleted,
+        entry.workflow_changed, export.completed, asset.uploaded, asset.updated, asset.deleted, release.released),
+        environments (only their publishes/releases; default all), content_types (only these entry.* types; default all),
+        headers (custom HTTP headers sent on every delivery; sensitive values are masked on read). The response's secret,
+        for checking signatures, is shown only this once: create one only when the user asks, and give it to them."""
+        return self.post(f"/projects/{pid}/webhooks", {
+            "name": name, "url": url, "events": events, "environments": environments or [],
+            "contentTypes": content_types or [], "headers": headers or {}, "enabled": enabled,
+        })
 
     def update_webhook(self, pid: str, ref: str, changes: dict) -> dict:
-        """Changes a webhook: any of name, url, events, environments, enabled."""
+        """Changes a webhook: any of name, url, events, environments, contentTypes, headers, enabled."""
         cur = self._webhook(pid, ref)
-        body = {k: cur[k] for k in ("name", "url", "events", "environments", "enabled")}
+        body = {k: cur[k] for k in ("name", "url", "events", "environments", "contentTypes", "headers", "enabled") if k in cur}
         body.update(changes)
         return self.put(f"/projects/{pid}/webhooks/{cur['id']}", body)
 
@@ -908,9 +984,46 @@ class OpenCMS:
         """Sends a test event (ping) now; see webhook_deliveries for how it went."""
         return self.post(f"/projects/{pid}/webhooks/{self._webhook(pid, ref)['id']}/test")
 
+    def notification_channels(self, pid: str) -> list:
+        """[{id, name, type, webhookUrl, events, enabled}]: Slack / Microsoft Teams outbound notification channels."""
+        return self.get(f"/projects/{pid}/notification-channels")
+
+    def _notification_channel(self, pid: str, ref: str) -> dict:
+        found = [c for c in self.notification_channels(pid) if ref in (c["id"], c["name"])]
+        if len(found) != 1:
+            raise OpenCMSError(404, f'No notification channel "{ref}"' if not found else f'More than one channel is "{ref}": use its id')
+        return found[0]
+
+    def create_notification_channel(self, pid: str, name: str, channel_type: str, webhook_url: str,
+                                    events: list[str], enabled: bool = True) -> dict:
+        """Creates a Slack or Microsoft Teams outbound notification channel (webhooks.manage or settings.manage)."""
+        return self.post(f"/projects/{pid}/notification-channels", {
+            "name": name, "type": channel_type, "webhookUrl": webhook_url, "events": events, "enabled": enabled,
+        })
+
+    def update_notification_channel(self, pid: str, ref: str, changes: dict) -> dict:
+        """Updates a notification channel: any of name, type, webhookUrl, events, enabled."""
+        cur = self._notification_channel(pid, ref)
+        return self.patch(f"/projects/{pid}/notification-channels/{cur['id']}", changes)
+
+    def test_notification_channel(self, pid: str, ref: str) -> dict:
+        """Sends a test message to a Slack or Microsoft Teams notification channel."""
+        cur = self._notification_channel(pid, ref)
+        return self.post(f"/projects/{pid}/notification-channels/{cur['id']}/test")
+
+    def delete_notification_channel(self, pid: str, ref: str) -> dict:
+        """Deletes a notification channel."""
+        cur = self._notification_channel(pid, ref)
+        self.delete(f"/projects/{pid}/notification-channels/{cur['id']}")
+        return {"deleted": cur["id"], "name": cur["name"]}
+
     def webhook_deliveries(self, pid: str, ref: str) -> list:
         """The webhook's recent deliveries, newest first: [{id, event, status, attempts, responseStatus?, error?, ...}]."""
         return self.get(f"/projects/{pid}/webhooks/{self._webhook(pid, ref)['id']}/deliveries")
+
+    def retry_webhook_delivery(self, pid: str, ref: str, delivery_id: str) -> dict:
+        """Re-queues a past webhook delivery with its original event and payload."""
+        return self.post(f"/projects/{pid}/webhooks/{self._webhook(pid, ref)['id']}/deliveries/{delivery_id}/retry")
 
     def types(self, pid: str, out: str | Path | None = None) -> dict:
         """Saves the TypeScript types of what the Delivery API returns for this project's content (a .ts file)."""
@@ -1544,15 +1657,18 @@ class OpenCMS:
         return self.get(f"/projects/{pid}/entries/{eid}/publish-check", environment=environment)
 
     def publish(self, pid: str, eid: str, environments: list[str], include_references: bool = False,
-                reference_ids: list[str] | None = None) -> dict:
+                reference_ids: list[str] | None = None, locales: list[str] | None = None) -> dict:
         cur = self.entry(pid, eid)
         body: dict[str, Any] = {"environments": environments, "version": cur["version"]}
         if include_references: body["includeReferences"] = True
         if reference_ids: body["referenceIds"] = reference_ids
+        if locales: body["locales"] = locales
         return self.post(f"/projects/{pid}/entries/{eid}/publish", body)
 
-    def unpublish(self, pid: str, eid: str, environments: list[str]) -> dict:
-        return self.post(f"/projects/{pid}/entries/{eid}/unpublish", {"environments": environments})
+    def unpublish(self, pid: str, eid: str, environments: list[str], locales: list[str] | None = None) -> dict:
+        body: dict[str, Any] = {"environments": environments}
+        if locales: body["locales"] = locales
+        return self.post(f"/projects/{pid}/entries/{eid}/unpublish", body)
 
     def schedule(self, pid: str, eid: str, action: str, environments: list[str], at: str) -> list:
         """Publish (action publish) or unpublish (unpublish) the entry later, at `at`: an ISO 8601 time, in UTC with Z or an
@@ -1682,17 +1798,16 @@ class OpenCMS:
         return self.upload(f"/projects/{pid}/assets", file, query={"folder": self.find_folder(pid, folder) if folder else None})
 
     def assets(self, pid: str, q: str | None = None, kind: str | None = None, limit: int = 48, offset: int = 0,
-               folder: str | None = None) -> dict:
-        """{items: [{id, filename, title, alt, contentType, kind, size, width?, height?, version, folderId, publicUrl, ...}], total},
-        newest first; q searches titles and file names, kind is image or document, folder a folder (id or name) or "none"
-        (files in no folder)."""
+               folder: str | None = None, tag: str | None = None) -> dict:
+        """{items: [{id, filename, title, alt, contentType, kind, size, width?, height?, focalPoint, tags, copyright, credit, version, folderId, publicUrl, ...}], total},
+        newest first; q searches titles and file names, kind is image/video/audio/document, tag filters by tag, folder a folder (id or name) or "none"."""
         f = None if not folder else "none" if folder == "none" else self.find_folder(pid, folder)
-        return self.get(f"/projects/{pid}/assets", q=q, kind=kind, limit=limit, offset=offset, folder=f)
+        return self.get(f"/projects/{pid}/assets", q=q, kind=kind, tag=tag, limit=limit, offset=offset, folder=f)
 
-    # ── Asset folders (one level; names unique whatever their case) ───────────
+    # ── Asset folders (nested up to 5 levels; sibling names unique whatever their case) ──
 
     def folders(self, pid: str) -> dict:
-        """{items: [{id, name, assets (how many files it holds)}], total, unfiled (files in no folder)}, by name."""
+        """{items: [{id, parentId, name, assets (how many files it holds)}], total, unfiled (files in no folder)}, by name."""
         return self.get(f"/projects/{pid}/asset-folders")
 
     def find_folder(self, pid: str, ref: str) -> str:
@@ -1704,16 +1819,24 @@ class OpenCMS:
             raise OpenCMSError(404, f'No folder "{ref}" in this project')
         return found[0]["id"]
 
-    def create_folder(self, pid: str, name: str) -> dict:
-        """A new, empty folder (assets.upload). 409 folder_exists when the name is taken."""
-        return self.post(f"/projects/{pid}/asset-folders", {"name": name})
+    def create_folder(self, pid: str, name: str, parent: str | None = None) -> dict:
+        """A new, empty folder (assets.upload), optionally nested under parent (id or name). 409 folder_exists when taken."""
+        body: dict = {"name": name}
+        if parent is not None:
+            body["parentId"] = self.find_folder(pid, parent) if parent else None
+        return self.post(f"/projects/{pid}/asset-folders", body)
 
-    def rename_folder(self, pid: str, ref: str, name: str) -> dict:
-        """Renames a folder; its files stay in it."""
-        return self.patch(f"/projects/{pid}/asset-folders/{self.find_folder(pid, ref)}", {"name": name})
+    def rename_folder(self, pid: str, ref: str, name: str | None = None, parent: str | None = ..., ) -> dict:
+        """Renames and/or moves a folder (parent="" or None moves it to top-level); its files stay in it."""
+        body: dict = {}
+        if name is not None:
+            body["name"] = name
+        if parent is not ...:
+            body["parentId"] = self.find_folder(pid, parent) if parent else None
+        return self.patch(f"/projects/{pid}/asset-folders/{self.find_folder(pid, ref)}", body)
 
     def delete_folder(self, pid: str, ref: str) -> dict:
-        """Deletes an empty folder (409 folder_not_empty while it holds files: move them first)."""
+        """Deletes an empty folder (409 folder_not_empty while it holds files or subfolders)."""
         fid = self.find_folder(pid, ref)
         self.delete(f"/projects/{pid}/asset-folders/{fid}")
         return {"deleted": fid}
@@ -1737,25 +1860,36 @@ class OpenCMS:
         """One asset, with usedBy (entries using it) and publishedUses (published entries using it)."""
         return self.get(f"/projects/{pid}/assets/{self.find_asset(pid, ref)}")
 
-    def update_asset(self, pid: str, ref: str, title: str | None = None, alt: str | None = None) -> dict:
-        """Changes an asset's title and/or alt text (the description read out for an image)."""
+    def update_asset(self, pid: str, ref: str, title: str | None = None, alt: str | None = None,
+                     tags: list[str] | None = None, copyright_text: str | None = None, credit: str | None = None,
+                     focal_point: dict | None = ...) -> dict:
+        """Changes an asset's title, alt text, tags, copyright, credit, and/or focal point ({x, y} or None to clear)."""
         cur = self.asset(pid, ref)
-        return self.patch(f"/projects/{pid}/assets/{cur['id']}", {"title": title if title is not None else cur["title"],
-                                                                  "alt": alt if alt is not None else cur["alt"]})
+        body: dict = {"title": title if title is not None else cur["title"], "alt": alt if alt is not None else cur["alt"]}
+        if tags is not None:
+            body["tags"] = tags
+        if copyright_text is not None:
+            body["copyright"] = copyright_text
+        if credit is not None:
+            body["credit"] = credit
+        if focal_point is not ...:
+            body["focalPoint"] = focal_point
+        return self.patch(f"/projects/{pid}/assets/{cur['id']}", body)
 
     def replace_asset(self, pid: str, ref: str, file: str | Path) -> dict:
-        """Replaces an asset's file (an image with an image, a document with a document): entries using it get the new one,
+        """Replaces an asset's file (same kind: image, video, audio, or document): entries using it get the new one,
         and its version goes up."""
         return self.upload(f"/projects/{pid}/assets/{self.find_asset(pid, ref)}/file", file, method="PUT")
 
     def download_asset(self, pid: str, ref: str, out: str | Path | None = None, width: int | None = None,
-                       height: int | None = None, fmt: str | None = None) -> dict:
-        """Saves an asset's file (out: a file or folder); for images, optionally resized (width, height) or converted
+                       height: int | None = None, fmt: str | None = None, fit: str | None = None,
+                       fp: str | None = None) -> dict:
+        """Saves an asset's file (out: a file or folder); for images, optionally resized (width, height, fit, fp) or converted
         (fmt: jpeg, png, webp or avif). Returns {path, filename, size}."""
         a = self.asset(pid, ref)
         headers: dict = {}
         data = self.request("GET", f"/projects/{pid}/assets/{a['id']}/file", raw=True, response_headers=headers,
-                            query={"w": width, "h": height, "format": fmt})
+                            query={"w": width, "h": height, "fit": fit, "format": fmt, "fp": fp})
         name = a["filename"] if not fmt else f"{Path(a['filename']).stem}.{'jpg' if fmt == 'jpeg' else fmt}"
         path = Path(out) if out else Path(name)
         if path.is_dir():
@@ -1763,12 +1897,32 @@ class OpenCMS:
         path.write_bytes(data)
         return {"path": str(path.resolve()), "filename": path.name, "size": len(data)}
 
-    def delete_asset(self, pid: str, ref: str) -> dict:
-        """Deletes an asset (your own with assets.upload, anyone's with assets.delete.any). Refused (409 asset_in_use) while
-        published content uses it; drafts using it then show it as missing. Ask the user first."""
+    def asset_trash(self, pid: str) -> dict:
+        """Lists soft-deleted files in the project's Asset Trash."""
+        return self.get(f"/projects/{pid}/assets/trash")
+
+    def restore_asset(self, pid: str, asset_id: str) -> dict:
+        """Restores a trashed asset back to the library."""
+        return self.post(f"/projects/{pid}/assets/{asset_id}/restore", {})
+
+    def empty_asset_trash(self, pid: str) -> dict:
+        """Permanently deletes all files in the Asset Trash (requires assets.delete.any)."""
+        return self.delete(f"/projects/{pid}/assets/trash")
+
+    def delete_asset(self, pid: str, ref: str, forever: bool = False) -> dict:
+        """Moves an asset to the Asset Trash (or deletes it forever from Trash when forever=True, requiring assets.delete.any).
+        Refused (409 asset_in_use) while published content uses it. Ask the user first."""
+        if forever:
+            aid = ref if re.fullmatch(r"[0-9a-f]{24}", ref) else next(
+                (i["id"] for i in self.asset_trash(pid)["items"] if ref in (i["title"], i["filename"])), None
+            )
+            if not aid:
+                raise OpenCMSError(404, f'No trashed file "{ref}" in this project')
+            self.delete(f"/projects/{pid}/assets/trash/{aid}")
+            return {"deleted": aid, "forever": True}
         a = self.asset(pid, ref)
         self.delete(f"/projects/{pid}/assets/{a['id']}")
-        return {"deleted": a["id"], "title": a["title"], "usedBy": a["usedBy"]}
+        return {"deleted": a["id"], "title": a["title"], "usedBy": a["usedBy"], "trashed": True}
 
     # ── Templates and exports ─────────────────────────────────────────────────
 
@@ -2697,6 +2851,12 @@ def main(argv: list[str] | None = None) -> int:
     cmd("sign-out-user", "sign someone out of every browser; their tokens keep working (org admins)", (("person",), {"help": "email, name or id"}))
     cmd("reset-password", "give someone a temporary password they must change when they next sign in (org admins)",
         (("person",), {"help": "email, name or id"}), (("password",), {"help": "the temporary password; the password rules apply"}))
+    cmd("reset-user-mfa", "reset two-factor authentication for a locked-out user (org admins)", (("person",), {"help": "email, name or id"}))
+    cmd("mfa-status", "show your two-factor authentication status")
+    cmd("sso-providers", "list configured OIDC identity providers (org admins)")
+    cmd("create-sso-provider", "create an OIDC identity provider from JSON or - (org admins)", (("json",), {"help": "provider JSON or - for stdin"}))
+    cmd("update-sso-provider", "update an OIDC identity provider from JSON or - (org admins)", (("id",), {"help": "provider id"}), (("json",), {"help": "update JSON or - for stdin"}))
+    cmd("delete-sso-provider", "delete an OIDC identity provider (org admins)", (("id",), {"help": "provider id"}))
     cmd("retention", "how long the daily clean-up keeps each kind of record (org admins)")
     cmd("set-retention", "change how long some records are kept: days, or forever (org admins; audited)",
         *[((f"--{flag}",), {"metavar": "DAYS|forever", "help": label}) for flag, _, label in RETENTION_OPTIONS])
@@ -2721,17 +2881,41 @@ def main(argv: list[str] | None = None) -> int:
         (("--preview",), {"action": "store_true", "help": "mint a read-only preview token (gpt_) for /v1/preview drafts"}))
     # Not "token" / "url": those are the global --token and --url.
     cmd("revoke-delivery-token", "revoke a delivery token at once", pid, (("delivery_token",), {"metavar": "token", "help": "id or name"}))
+    cmd("delivery-entries", "query published entries via /v1/delivery (with --search, --only, --except)",
+        (("content_type",), {}), (("--delivery-token",), {"required": True}),
+        (("--search",), {"help": "full-text search (?q=)"}), (("--only",), {"help": "comma-separated field uids to include"}),
+        (("--except",), {"dest": "except_fields", "help": "comma-separated field uids to omit"}),
+        (("--locale",), {}), (("--limit",), {"type": int, "default": 25}), (("--preview",), {"action": "store_true"}))
+    cmd("delivery-sync", "initial or incremental delta sync via /v1/delivery/sync",
+        (("--delivery-token",), {"required": True}), (("--initial",), {"action": "store_true"}),
+        (("--sync-token",), {}), (("--next-page-token",), {}), (("--content-type",), {}), (("--limit",), {"type": int, "default": 100}))
+    cmd("delivery-graphql", "run a GraphQL query against /v1/delivery/graphql",
+        (("--delivery-token",), {"required": True}), (("--query",), {"required": True}),
+        (("--variables",), {"help": "JSON object"}), (("--preview",), {"action": "store_true"}))
     cmd("webhooks", "a project's webhooks", pid)
     cmd("create-webhook", "a webhook (its secret is shown once: only when the user asks)", pid, (("name",), {}), (("webhook_url",), {"metavar": "url"}),
-        (("--events",), {"required": True, "help": "comma-separated, e.g. entry.published,entry.unpublished"}),
+        (("--events",), {"required": True, "help": "comma-separated, e.g. entry.published,asset.uploaded,release.released"}),
         (("--env",), {"default": "", "help": "only these environments (comma-separated; default all)"}),
+        (("--content-types",), {"default": "", "help": "only these content types for entry.* events (comma-separated; default all)"}),
+        (("--headers",), {"help": "custom HTTP headers as JSON object, @file or -"}),
         (("--disabled",), {"action": "store_true"}))
-    cmd("update-webhook", "change a webhook (JSON with any of name, url, events, environments, enabled)", pid,
+    cmd("update-webhook", "change a webhook (JSON with any of name, url, events, environments, contentTypes, headers, enabled)", pid,
         (("webhook",), {"help": "id or name"}), (("changes",), {"help": "JSON, @file or -"}))
     cmd("rotate-webhook-secret", "a new signing secret (shown once)", pid, (("webhook",), {}))
     cmd("delete-webhook", "delete a webhook", pid, (("webhook",), {}))
     cmd("test-webhook", "send a test event now", pid, (("webhook",), {}))
     cmd("webhook-deliveries", "a webhook's recent deliveries", pid, (("webhook",), {}))
+    cmd("retry-webhook-delivery", "re-queue a past webhook delivery", pid, (("webhook",), {}), (("delivery_id",), {}))
+    cmd("notification-channels", "a project's Slack / Microsoft Teams notification channels", pid)
+    cmd("create-notification-channel", "add a Slack or Microsoft Teams notification channel", pid,
+        (("name",), {}), (("--type",), {"required": True, "choices": ["slack", "teams"], "dest": "channel_type"}),
+        (("webhook_url",), {"metavar": "url"}),
+        (("--events",), {"required": True, "help": "comma-separated, e.g. review_requested,entry.published"}),
+        (("--disabled",), {"action": "store_true"}))
+    cmd("update-notification-channel", "update a notification channel (JSON with any of name, type, webhookUrl, events, enabled)", pid,
+        (("channel",), {"help": "id or name"}), (("changes",), {"help": "JSON, @file or -"}))
+    cmd("test-notification-channel", "send a test notification to a Slack or Teams channel", pid, (("channel",), {}))
+    cmd("delete-notification-channel", "delete a notification channel", pid, (("channel",), {}))
     cmd("types", "save the TypeScript types of the Delivery API's content", pid, (("--out",), {"help": "file or folder"}))
     cmd("languages", "a project's languages (the default one first)", pid)
     cmd("add-language", "add a language to a project (settings.manage)", pid, (("code",), {"help": "e.g. fr-fr"}), (("name",), {"help": "e.g. French"}),
@@ -2827,8 +3011,11 @@ def main(argv: list[str] | None = None) -> int:
         (("--env",), {"default": "production", "help": "target environment uid"}))
     cmd("publish", "publish the saved entry", pid, (("entry",), {}),
         (("--env",), {"default": "production", "help": "comma-separated environment uids"}),
+        (("--locales",), {"help": "comma-separated locale codes to publish (default: all languages)"}),
         (("--with-references",), {"action": "store_true", "help": "also publish unpublished or outdated referenced entries atomically"}))
-    cmd("unpublish", "take an entry off environments", pid, (("entry",), {}), (("--env",), {"default": "production"}))
+    cmd("unpublish", "take an entry off environments", pid, (("entry",), {}),
+        (("--env",), {"default": "production"}),
+        (("--locales",), {"help": "comma-separated locale codes to unpublish (default: all languages)"}))
     at = (("--at",), {"required": True, "help": "when: ISO 8601, e.g. 2026-12-24T09:00 (local time) or 2026-12-24T15:00Z"})
     cmd("schedule-publish", "publish the entry later, as saved then", pid, (("entry",), {}), at, (("--env",), {"default": "production", "help": "comma-separated environment uids"}))
     cmd("schedule-unpublish", "take the entry off environments later", pid, (("entry",), {}), at, (("--env",), {"default": "production", "help": "comma-separated environment uids"}))
@@ -2858,21 +3045,34 @@ def main(argv: list[str] | None = None) -> int:
         (("--env",), {"default": "production", "help": "publish / unpublish: comma-separated environment uids"}),
         (("--at",), {"help": "publish / unpublish later: ISO 8601, e.g. 2026-12-24T09:00 (local time)"}))
     cmd("upload", "upload a file to the asset library", pid, (("file",), {}), (("--folder",), {"help": "into this folder (id or name)"}))
-    cmd("assets", "a project's files, newest first", pid, (("--search",), {}), (("--kind",), {"choices": ["image", "document"]}),
+    cmd("assets", "a project's files, newest first", pid, (("--search",), {}),
+        (("--kind",), {"choices": ["image", "video", "audio", "document"]}),
+        (("--tag",), {"help": "filter by tag"}),
         (("--folder",), {"help": "only this folder's files (id or name), or none: files in no folder"}),
         (("--limit",), {"type": int, "default": 48}))
     cmd("folders", "a project's asset folders, with how many files each holds", pid)
-    cmd("create-folder", "make an asset folder", pid, (("name",), {}))
-    cmd("rename-folder", "rename an asset folder (its files stay in it)", pid, (("folder",), {"help": "id or name"}), (("name",), {}))
+    cmd("create-folder", "make an asset folder", pid, (("name",), {}), (("--parent",), {"help": "parent folder id or name"}))
+    cmd("rename-folder", "rename or move an asset folder (its files stay in it)", pid, (("folder",), {"help": "id or name"}),
+        (("name",), {"nargs": "?"}), (("--parent",), {"help": "new parent folder id or name"}),
+        (("--top-level",), {"action": "store_true", "help": "move folder to top level"}))
     cmd("delete-folder", "delete an empty asset folder", pid, (("folder",), {"help": "id or name"}))
     cmd("move-assets", "move files into a folder, or out of their folder", pid, (("assets",), {"nargs": "+", "help": "ids, titles or file names"}),
         (("--folder",), {"help": "id or name"}), (("--no-folder",), {"action": "store_true", "help": "out of any folder"}))
     cmd("asset", "one file, with the entries using it", pid, (("asset",), {"help": "id, title or file name"}))
-    cmd("update-asset", "change a file's title or alt text", pid, (("asset",), {}), (("--title",), {}), (("--alt",), {}))
+    cmd("update-asset", "change a file's title, alt text, tags, copyright, credit, or focal point", pid, (("asset",), {}),
+        (("--title",), {}), (("--alt",), {}), (("--tags",), {"help": "comma-separated tags"}),
+        (("--copyright",), {"dest": "copyright_text"}), (("--credit",), {}),
+        (("--focal-point",), {"help": "x,y between 0 and 1 (images only)"}),
+        (("--clear-focal-point",), {"action": "store_true"}))
     cmd("replace-asset", "replace a file (entries using it get the new one)", pid, (("asset",), {}), (("file",), {}))
     cmd("download-asset", "save a file; images optionally resized or converted", pid, (("asset",), {}), (("--out",), {"help": "file or folder"}),
-        (("--width",), {"type": int}), (("--height",), {"type": int}), (("--format",), {"choices": ["jpeg", "png", "webp", "avif"]}))
-    cmd("delete-asset", "delete a file no published content uses; can't be undone", pid, (("asset",), {}))
+        (("--width",), {"type": int}), (("--height",), {"type": int}), (("--fit",), {"choices": ["cover", "contain", "inside"]}),
+        (("--fp",), {"help": "focal point override x,y"}), (("--format",), {"choices": ["jpeg", "png", "webp", "avif"]}))
+    cmd("delete-asset", "move a file to Asset Trash, or permanently delete from Trash with --forever", pid,
+        (("asset",), {}), (("--forever",), {"action": "store_true", "help": "permanently delete from Asset Trash"}))
+    cmd("asset-trash", "list files in the project's Asset Trash", pid)
+    cmd("restore-asset", "restore a file from the Asset Trash", pid, (("asset_id",), {"help": "trashed asset id"}))
+    cmd("empty-asset-trash", "permanently delete all files in the Asset Trash", pid)
     cmd("templates", "a project's document templates", pid, (("--content-type",), {}))
     cmd("create-template", "a block template (optionally from JSON {layout, theme, page})", pid, (("content_type",), {}), (("name",), {}),
         (("--definition",), {"help": "JSON, @file or -"}))
@@ -3044,6 +3244,12 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "unlock-user": result = g.unlock_user(args.person)
             elif c == "sign-out-user": result = g.sign_out_user(args.person)
             elif c == "reset-password": result = g.reset_password(args.person, args.password)
+            elif c == "reset-user-mfa": result = g.reset_user_mfa(args.person)
+            elif c == "mfa-status": result = g.mfa_status()
+            elif c == "sso-providers": result = g.sso_providers()
+            elif c == "create-sso-provider": result = g.create_sso_provider(read_json(args.json))
+            elif c == "update-sso-provider": result = g.update_sso_provider(args.id, read_json(args.json))
+            elif c == "delete-sso-provider": result = g.delete_sso_provider(args.id)
             elif c == "retention": result = g.retention()
             elif c == "set-retention": result = g.set_retention(retention_changes(args))
             elif c == "notifications": result = g.notifications(args.unread)
@@ -3059,15 +3265,30 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "delivery-tokens": result = g.delivery_tokens(project())
             elif c == "create-delivery-token": result = g.create_delivery_token(project(), args.name, args.env, args.expires, args.preview)
             elif c == "revoke-delivery-token": result = g.revoke_delivery_token(project(), args.delivery_token)
+            elif c == "delivery-entries":
+                result = g.delivery_entries(args.delivery_token, args.content_type, args.search, args.only, args.except_fields, args.locale, args.limit, args.preview)
+            elif c == "delivery-sync":
+                result = g.delivery_sync(args.delivery_token, args.initial, args.sync_token, args.next_page_token, args.content_type, args.limit)
+            elif c == "delivery-graphql":
+                result = g.delivery_graphql(args.delivery_token, args.query, read_json(args.variables) if args.variables else None, args.preview)
             elif c == "webhooks": result = g.webhooks(project())
             elif c == "create-webhook":
                 csv = lambda v: [x.strip() for x in v.split(",") if x.strip()]  # noqa: E731
-                result = g.create_webhook(project(), args.name, args.webhook_url, csv(args.events), csv(args.env), not args.disabled)
+                hdrs = read_json(args.headers) if args.headers else None
+                result = g.create_webhook(project(), args.name, args.webhook_url, csv(args.events), csv(args.env), not args.disabled, csv(args.content_types), hdrs)
             elif c == "update-webhook": result = g.update_webhook(project(), args.webhook, read_json(args.changes))
             elif c == "rotate-webhook-secret": result = g.rotate_webhook_secret(project(), args.webhook)
             elif c == "delete-webhook": result = g.delete_webhook(project(), args.webhook)
             elif c == "test-webhook": result = g.test_webhook(project(), args.webhook)
             elif c == "webhook-deliveries": result = g.webhook_deliveries(project(), args.webhook)
+            elif c == "retry-webhook-delivery": result = g.retry_webhook_delivery(project(), args.webhook, args.delivery_id)
+            elif c == "notification-channels": result = g.notification_channels(project())
+            elif c == "create-notification-channel":
+                csv = lambda v: [x.strip() for x in v.split(",") if x.strip()]  # noqa: E731
+                result = g.create_notification_channel(project(), args.name, args.channel_type, args.webhook_url, csv(args.events), not args.disabled)
+            elif c == "update-notification-channel": result = g.update_notification_channel(project(), args.channel, read_json(args.changes))
+            elif c == "test-notification-channel": result = g.test_notification_channel(project(), args.channel)
+            elif c == "delete-notification-channel": result = g.delete_notification_channel(project(), args.channel)
             elif c == "types": result = g.types(project(), args.out)
             elif c == "languages": result = g.languages(project())
             elif c == "add-language": result = g.add_language(project(), args.code, args.name, args.fallback)
@@ -3144,8 +3365,8 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "publish-check":
                 result = g.publish_check(project(), args.entry, args.env)
             elif c == "publish":
-                result = g.publish(project(), args.entry, args.env.split(","), include_references=bool(args.with_references))
-            elif c == "unpublish": result = g.unpublish(project(), args.entry, args.env.split(","))
+                result = g.publish(project(), args.entry, args.env.split(","), include_references=bool(args.with_references), locales=split_list(args.locales))
+            elif c == "unpublish": result = g.unpublish(project(), args.entry, args.env.split(","), locales=split_list(args.locales))
             elif c in ("schedule-publish", "schedule-unpublish"):
                 result = g.schedule(project(), args.entry, c.removeprefix("schedule-"), args.env.split(","), args.at)
             elif c == "scheduled": result = g.scheduled(project(), args.entry)
@@ -3168,8 +3389,10 @@ def main(argv: list[str] | None = None) -> int:
                                 args.mine, args.env.split(","), args.at, args.to)
             elif c == "upload": result = g.upload_asset(project(), args.file, args.folder)
             elif c == "folders": result = g.folders(project())
-            elif c == "create-folder": result = g.create_folder(project(), args.name)
-            elif c == "rename-folder": result = g.rename_folder(project(), args.folder, args.name)
+            elif c == "create-folder": result = g.create_folder(project(), args.name, args.parent)
+            elif c == "rename-folder":
+                parent_arg = "" if args.top_level else (args.parent if args.parent is not None else ...)
+                result = g.rename_folder(project(), args.folder, args.name, parent_arg)
             elif c == "delete-folder": result = g.delete_folder(project(), args.folder)
             elif c == "move-assets":
                 if bool(args.folder) == bool(args.no_folder):
@@ -3181,12 +3404,25 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "delete-template": result = g.delete_template(project(), args.template)
             elif c == "download-word-template": result = g.download_word_template(project(), args.template, args.out)
             elif c == "replace-word-template": result = g.replace_word_template(project(), args.template, args.file)
-            elif c == "assets": result = g.assets(project(), args.search, args.kind, args.limit, folder=args.folder)
+            elif c == "assets": result = g.assets(project(), args.search, args.kind, args.limit, folder=args.folder, tag=args.tag)
             elif c == "asset": result = g.asset(project(), args.asset)
-            elif c == "update-asset": result = g.update_asset(project(), args.asset, args.title, args.alt)
+            elif c == "update-asset":
+                tags_arg = [t.strip() for t in args.tags.split(",") if t.strip()] if args.tags is not None else None
+                fp_arg: dict | None = ...
+                if args.clear_focal_point:
+                    fp_arg = None
+                elif args.focal_point:
+                    parts = args.focal_point.split(",")
+                    if len(parts) != 2:
+                        raise OpenCMSError(400, "focal-point must be x,y (e.g. 0.5,0.3)")
+                    fp_arg = {"x": float(parts[0]), "y": float(parts[1])}
+                result = g.update_asset(project(), args.asset, args.title, args.alt, tags_arg, args.copyright_text, args.credit, fp_arg)
             elif c == "replace-asset": result = g.replace_asset(project(), args.asset, args.file)
-            elif c == "download-asset": result = g.download_asset(project(), args.asset, args.out, args.width, args.height, args.format)
-            elif c == "delete-asset": result = g.delete_asset(project(), args.asset)
+            elif c == "download-asset": result = g.download_asset(project(), args.asset, args.out, args.width, args.height, args.format, args.fit, args.fp)
+            elif c == "delete-asset": result = g.delete_asset(project(), args.asset, args.forever)
+            elif c == "asset-trash": result = g.asset_trash(project())
+            elif c == "restore-asset": result = g.restore_asset(project(), args.asset_id)
+            elif c == "empty-asset-trash": result = g.empty_asset_trash(project())
             elif c == "create-template":
                 result = g.create_template(project(), args.content_type, args.name, read_json(args.definition) if args.definition else None)
             elif c == "upload-word-template": result = g.upload_word_template(project(), args.content_type, args.name, args.file)

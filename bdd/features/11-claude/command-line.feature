@@ -1425,6 +1425,16 @@ Feature: Claude's command line
       """
       [{ "event": "ping", "status": "succeeded", "responseStatus": 204 }]
       """
+    And the command's output "0.id" is remembered as "delivery id"
+    When Claude runs `opencms.py retry-webhook-delivery "Harbor Site" "Search index" {var:delivery id}`
+    Then the command succeeds
+    When the job worker runs
+    Then the receiver has received 2 requests
+    When Claude runs `opencms.py update-webhook "Harbor Site" "Search index" '{"enabled": false, "contentTypes": ["press_release"], "headers": {"X-Source": "cli"}}'`
+    Then the command's output contains:
+      """
+      { "enabled": false, "contentTypes": ["press_release"], "headers": { "X-Source": "cli" } }
+      """
     When Claude runs `opencms.py update-webhook "Harbor Site" "Search index" '{"enabled": false}'`
     Then the command's output contains:
       """
@@ -1879,6 +1889,103 @@ Feature: Claude's command line
       """
     When Claude runs `opencms.py delete-taxonomy "Harbor Site" topics`
     Then the command succeeds
+
+  Scenario: Managing SSO providers and checking/resetting MFA via CLI
+    Given an org admin "Ada Admin"
+    And "Ada Admin" has given Claude a personal access token
+    When Claude runs `opencms.py mfa-status`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "enabled": false }
+      """
+    When Claude runs `opencms.py create-sso-provider '{"name": "Okta Corp", "slug": "okta-corp", "preset": "okta", "issuer": "https://corp.okta.com/oauth2/default", "clientId": "okta-1", "clientSecret": "sec-1"}'`
+    Then the command succeeds
+    And the command's output "id" is remembered as "sso_provider"
+    And the command's output contains:
+      """
+      { "slug": "okta-corp", "hasClientSecret": true, "enabled": true }
+      """
+    When Claude runs `opencms.py sso-providers`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      [{ "slug": "okta-corp" }]
+      """
+    When Claude runs `opencms.py update-sso-provider {var:sso_provider} '{"enabled": false}'`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "enabled": false }
+      """
+    When Claude runs `opencms.py delete-sso-provider {var:sso_provider}`
+    Then the command succeeds
+
+  Scenario: Publishing and unpublishing specific languages from the command line
+    Given the project delivers content in the locales:
+      | code  | name    |
+      | en-us | English |
+      | fr-fr | French  |
+    And the project has a content type "Poster" with fields:
+      | uid   | name  | type | required | localized |
+      | title | Title | text | yes      | yes       |
+    And "Olive Owner" has created a "Poster" entry with:
+      """
+      { "title": "Lighthouse" }
+      """
+    And "Olive Owner" has translated the entry "Lighthouse" into "fr-fr" with:
+      """
+      { "title": "Phare" }
+      """
+    When Claude runs `opencms.py publish "Harbor Site" {entry:Lighthouse} --env production --locales fr-fr`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "publishedLocales": { "production": ["fr-fr"] } }
+      """
+    When Claude runs `opencms.py unpublish "Harbor Site" {entry:Lighthouse} --env production --locales fr-fr`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "published": [] }
+      """
+
+  Scenario: DAM upgrades via CLI: nested folders, asset metadata, and Asset Trash
+    Given "Olive Owner" has uploaded the file "banner.png", 400 by 200 pixels
+    When Claude runs `opencms.py create-folder "Harbor Site" "Brand"`
+    Then the command succeeds
+    When Claude runs `opencms.py create-folder "Harbor Site" "Logos" --parent "Brand"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "name": "Logos" }
+      """
+    When Claude runs `opencms.py update-asset "Harbor Site" "banner.png" --tags "hero,homepage" --copyright "© 2026 Harbor" --credit "Ada" --focal-point 0.25,0.5`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "tags": ["hero", "homepage"], "copyright": "© 2026 Harbor", "credit": "Ada", "focalPoint": { "x": 0.25, "y": 0.5 } }
+      """
+    When Claude runs `opencms.py assets "Harbor Site" --tag hero`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "total": 1 }
+      """
+    When Claude runs `opencms.py delete-asset "Harbor Site" "banner.png"`
+    Then the command succeeds
+    When Claude runs `opencms.py asset-trash "Harbor Site"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "total": 1 }
+      """
+    When Claude runs `opencms.py empty-asset-trash "Harbor Site"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "deleted": 1 }
+      """
 
   Scenario: A revoked token stops working at once
     Given "Olive Owner" has revoked Claude's token

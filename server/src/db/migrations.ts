@@ -331,6 +331,50 @@ const MIGRATIONS: Migration[] = [
       await c.entries.createIndex({ projectId: 1, title: 1 });
     },
   },
+  {
+    id: '029-enterprise-identity',
+    async up(db) {
+      const c = collections(db);
+      // Enterprise SSO / OIDC providers and short-lived PKCE/state records (services/sso.ts).
+      await c.ssoProviders.createIndex({ slug: 1 }, { unique: true });
+      await c.ssoStates.createIndex({ state: 1 }, { unique: true });
+      await c.ssoStates.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+    },
+  },
+  {
+    id: '030-dam-upgrades',
+    async up(db) {
+      const c = collections(db);
+      // Asset Trash and tag filtering indexes (services/assetTrash.ts, routes/assets.ts).
+      await c.assets.createIndex({ projectId: 1, deletedAt: 1 });
+      await c.assets.createIndex({ projectId: 1, tags: 1 });
+      // Nested asset folders: backfill parentId: null on existing root folders and switch
+      // uniqueness from (projectId, nameKey) to (projectId, parentId, nameKey).
+      await c.assetFolders.updateMany({ parentId: { $exists: false } }, { $set: { parentId: null } });
+      await c.assetFolders.dropIndex('projectId_1_nameKey_1').catch(() => undefined);
+      await c.assetFolders.createIndex({ projectId: 1, parentId: 1, nameKey: 1 }, { unique: true });
+    },
+  },
+  {
+    id: '031-outbound-notifications',
+    async up(db) {
+      const c = collections(db);
+      // Self-service password reset tokens (routes/auth.ts): lookup by hash, expire automatically.
+      await c.passwordResetTokens.createIndex({ hash: 1 }, { unique: true });
+      await c.passwordResetTokens.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+      // Project-scoped Slack / Teams notification channels (routes/notificationChannels.ts).
+      await c.notificationChannels.createIndex({ projectId: 1, createdAt: -1 });
+    },
+  },
+  {
+    id: '032-delivery-dx',
+    async up(db) {
+      const c = collections(db);
+      // Sync / Delta API (services/sync.ts): incremental change log & paginated initial sync.
+      await c.syncEvents.createIndex({ projectId: 1, environment: 1, at: 1, _id: 1 });
+      await c.publishedEntries.createIndex({ projectId: 1, environment: 1, publishedAt: 1, _id: 1 });
+    },
+  },
 ];
 
 // Not safe to run from two processes at once; the stack runs a single app container.

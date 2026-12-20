@@ -18,9 +18,12 @@ export async function earlier<T>(ms: number, fn: () => Promise<T>): Promise<T> {
 // and release is that much nearer, so the Trash's purges and scheduled publishing come due as they
 // would. Run the jobs afterwards ("the job worker runs").
 export async function passTime(ms: number): Promise<void> {
-  const { entries, jobs, scheduledActions, releases } = collections();
+  const { entries, assets, jobs, scheduledActions, releases } = collections();
   for (const e of await entries.find({ deletedAt: { $exists: true } }).toArray()) {
     await entries.updateOne({ _id: e._id }, { $set: { deletedAt: new Date(e.deletedAt!.getTime() - ms) } });
+  }
+  for (const a of await assets.find({ deletedAt: { $exists: true } }).toArray()) {
+    await assets.updateOne({ _id: a._id }, { $set: { deletedAt: new Date(a.deletedAt!.getTime() - ms) } });
   }
   for (const j of await jobs.find({ status: 'queued' }).toArray()) {
     await jobs.updateOne({ _id: j._id }, { $set: { runAt: new Date(j.runAt.getTime() - ms) } });

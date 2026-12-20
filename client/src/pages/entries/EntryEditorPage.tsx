@@ -372,7 +372,7 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
   }
 
   // Publishes what's saved, so pending changes are saved first.
-  async function publish(environments: string[], referenceIds?: string[]) {
+  async function publish(environments: string[], referenceIds?: string[], locales?: string[]) {
     if (firstStepWithErrors !== -1) {
       setShowRequired(true);
       goTo(firstStepWithErrors);
@@ -383,6 +383,7 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
       environments,
       version: versionRef.current,
       ...(referenceIds?.length ? { referenceIds } : {}),
+      ...(locales?.length ? { locales } : {}),
     });
     applyEntry(res);
   }
@@ -424,8 +425,8 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
     }
   }
 
-  async function unpublish(environments: string[]) {
-    applyEntry(await api<Entry>(`${base}/unpublish`, 'POST', { environments }));
+  async function unpublish(environments: string[], locales?: string[]) {
+    applyEntry(await api<Entry>(`${base}/unpublish`, 'POST', { environments, ...(locales?.length ? { locales } : {}) }));
   }
 
   // Scheduled publishing goes out as the entry is saved then; pending changes are saved now.
@@ -717,7 +718,7 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
           )}
           <ErrorText>{actionError}</ErrorText>
           {!meta.actions.canEdit && <Muted>You can view this entry but not change it.</Muted>}
-          {meta.actions.canEdit && meta.workflowStage === 'approved' && <Muted>This entry is approved. Changing it returns it to draft.</Muted>}
+          {meta.actions.canEdit && meta.workflowStage === 'approved' && !translating && <Muted>This entry is approved. Changing it returns it to draft.</Muted>}
           {saved.hiddenFields.length > 0 && (
             <Muted>This entry also has values for fields that were removed from the content type ({saved.hiddenFields.join(', ')}). They’re kept, but not shown.</Muted>
           )}
@@ -900,6 +901,8 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
             entryId={saved.id}
             version={meta.version}
             published={meta.published}
+            locales={saved.locales}
+            defaultLocale={saved.defaultLocale}
             canPublish={meta.actions.canPublish}
             canUnpublish={meta.actions.canUnpublish}
             scheduled={upcoming}

@@ -32,8 +32,9 @@ export interface TypegenInput {
 
 // Names the generated file declares itself; content types and global fields get others.
 const FIXED_NAMES = [
-  'Entry', 'Reference', 'Asset', 'Table', 'Diagram', 'DiagramImage', 'RichText', 'RichTextBlock', 'RichTextInline', 'RichTextMark', 'RichTextListItem',
+  'Entry', 'Reference', 'Asset', 'Table', 'Diagram', 'DiagramImage', 'RichText', 'RichTextBlock', 'RichTextInline', 'RichTextMark', 'RichTextListItem', 'RichTextTableCell', 'RichTextTableRow',
   'TaxonomyTerm', 'Taxonomy', 'TaxonomiesResponse', 'TaxonomyResponse',
+  'SyncEntryItem', 'SyncDeletedEntryItem', 'SyncItem', 'SyncResponse',
   'EntryTypes', 'ContentTypeUid', 'SingletonContentTypeUid', 'Locale', 'EntriesResponse', 'EntryResponse',
 ];
 
@@ -59,13 +60,19 @@ export interface Asset {
   title: string;
   alt: string;
   contentType: string;
-  kind: 'image' | 'document';
+  kind: 'image' | 'video' | 'audio' | 'document';
   /** Bytes */
   size: number;
   /** Images only, in pixels */
   width?: number;
   height?: number;
-  /** Public URL; add ?w=, ?h=, ?fit=, ?format= to resize or convert images. */
+  /** Normalized 0..1 focal point for fit=cover cropping (images only). */
+  focalPoint?: { x: number; y: number };
+  /** Lowercased tags for filtering and organizing assets. */
+  tags?: string[];
+  copyright?: string;
+  credit?: string;
+  /** Public URL; add ?w=, ?h=, ?fit=, ?format=, ?fp=x,y to resize or convert images. */
   url: string;
   /** The caption the entry gives the file, printed under the picture ('' when none). */
   caption: string;
@@ -105,12 +112,25 @@ export interface RichTextListItem {
   content: RichTextBlock[];
 }
 
+export interface RichTextTableCell {
+  type: 'tableHeader' | 'tableCell';
+  content: RichTextBlock[];
+}
+
+export interface RichTextTableRow {
+  type: 'tableRow';
+  content: RichTextTableCell[];
+}
+
 export type RichTextBlock =
   | { type: 'paragraph'; content?: RichTextInline[] }
   | { type: 'heading'; attrs: { level: 2 | 3 | 4 }; content?: RichTextInline[] }
   | { type: 'bulletList'; content: RichTextListItem[] }
   | { type: 'orderedList'; attrs: { start: number }; content: RichTextListItem[] }
   | { type: 'blockquote'; content: RichTextBlock[] }
+  | { type: 'codeBlock'; attrs?: { language?: string }; content?: { type: 'text'; text: string }[] }
+  | { type: 'table'; content: RichTextTableRow[] }
+  | { type: 'embeddedEntry'; attrs: { entryId: string; contentTypeUid?: string; title?: string } }
   | { type: 'image'; attrs: { assetId: string; alt: string; caption?: string; url?: string; width?: number; height?: number } }
   /** A draw.io diagram, delivered like a diagram field's value. */
   | { type: 'diagram'; attrs: Diagram };
@@ -134,6 +154,32 @@ export interface Taxonomy {
   name: string;
   description: string;
   terms: TaxonomyTerm[];
+}
+
+/** An upserted published entry returned by GET /v1/delivery/sync. */
+export interface SyncEntryItem<C extends string = string, F = Record<string, unknown>> extends Entry<C, F> {
+  type: 'entry';
+}
+
+/** A deleted or unpublished entry tombstone returned by GET /v1/delivery/sync. */
+export interface SyncDeletedEntryItem {
+  type: 'deleted_entry';
+  id: string;
+  contentType: string;
+  /** ISO 8601 */
+  deletedAt: string;
+}
+
+export type SyncItem<C extends string = string, F = Record<string, unknown>> =
+  | SyncEntryItem<C, F>
+  | SyncDeletedEntryItem;
+
+/** GET /v1/delivery/sync */
+export interface SyncResponse<C extends string = string, F = Record<string, unknown>> {
+  items: SyncItem<C, F>[];
+  nextPageToken?: string;
+  syncToken: string;
+  hasMore: boolean;
 }`;
 
 const pascal = (uid: string) => uid.split('_').filter(Boolean).map(p => p[0]!.toUpperCase() + p.slice(1)).join('');

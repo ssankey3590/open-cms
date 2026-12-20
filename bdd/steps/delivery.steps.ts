@@ -473,8 +473,23 @@ Given('webhooks may only call public addresses', function (this: OpenCMSWorld) {
 
 const list = (text: string) => text.split(',').map(s => s.trim()).filter(Boolean);
 
-async function addWebhook(world: OpenCMSWorld, actor: string, name: string, url: string, events: string, environments = '') {
-  const res = await world.sendInProject(actor, 'POST', '/webhooks', { name, url, events: list(events), environments: list(environments) });
+async function addWebhook(
+  world: OpenCMSWorld,
+  actor: string,
+  name: string,
+  url: string,
+  events: string,
+  environments = '',
+  opts: { contentTypes?: string[]; headers?: Record<string, string> } = {},
+) {
+  const res = await world.sendInProject(actor, 'POST', '/webhooks', {
+    name,
+    url,
+    events: list(events),
+    environments: list(environments),
+    ...(opts.contentTypes && { contentTypes: opts.contentTypes }),
+    ...(opts.headers && { headers: opts.headers }),
+  });
   if (res.status === 201) {
     world.vars.set('webhook id', res.body.id);
     world.vars.set('webhook secret', res.body.secret);
@@ -488,6 +503,27 @@ When('{string} adds a webhook {string} for {string}', async function (this: Open
 
 When('{string} adds a webhook {string} for {string} in {string}', async function (this: OpenCMSWorld, actor: string, name: string, events: string, environments: string) {
   await addWebhook(this, actor, name, receiver(this).url, events, environments);
+});
+
+When('{string} adds a webhook {string} for {string} on content types {string}', async function (this: OpenCMSWorld, actor: string, name: string, events: string, contentTypes: string) {
+  await addWebhook(this, actor, name, receiver(this).url, events, '', { contentTypes: list(contentTypes) });
+});
+
+When('{string} adds a webhook {string} for {string} with headers:', async function (this: OpenCMSWorld, actor: string, name: string, events: string, headersJson: string) {
+  await addWebhook(this, actor, name, receiver(this).url, events, '', { headers: this.json(headersJson) as Record<string, string> });
+});
+
+When('{string} retries the webhook\'s latest delivery', async function (this: OpenCMSWorld, actor: string) {
+  const hookId = String(this.vars.get('webhook id'));
+  const listed = await this.must(actor, 'GET', this.projectPath(`/webhooks/${hookId}/deliveries`));
+  const deliveries = listed.body as { id: string }[];
+  assert.ok(deliveries.length > 0, 'The webhook has no deliveries to retry');
+  await this.sendInProject(actor, 'POST', `/webhooks/${hookId}/deliveries/${deliveries[0]!.id}/retry`);
+});
+
+Then('the receiver\'s last request has header {string} equal to {string}', function (this: OpenCMSWorld, name: string, expected: string) {
+  const { headers } = lastRequest(this);
+  assert.equal(headers[name.toLowerCase()], expected);
 });
 
 When('{string} adds a webhook {string} calling {string} for {string}', async function (this: OpenCMSWorld, actor: string, name: string, url: string, events: string) {
@@ -740,4 +776,44 @@ When('{string} cancels the scheduled action for the entry {string}', async funct
 
 When('{string} cancels the last scheduled action', async function (this: OpenCMSWorld, actor: string) {
   await this.sendInProject(actor, 'DELETE', `/scheduled/${String(this.vars.get('last scheduled action'))}`);
+});
+
+// ── Sync / Delta API ────────────────────────────────────────────────────────────────
+
+When('the website starts a delivery sync', async function (this: OpenCMSWorld) {
+  const res = await deliver(this, 'GET', '/v1/delivery/sync?initial=true');
+  if (res.status === 200 && typeof res.body.syncToken === 'string') {
+    this.vars.set('last sync token', res.body.syncToken);
+  }
+});
+
+When('the website continues the delivery sync with the last sync token', async function (this: OpenCMSWorld) {
+  const token = String(this.vars.get('last sync token'));
+  const res = await deliver(this, 'GET', `/v1/delivery/sync?syncToken=${encodeURIComponent(token)}`);
+  if (res.status === 200 && typeof res.body.syncToken === 'string') {
+    this.vars.set('last sync token', res.body.syncToken);
+  }
+});
+
+Then('the sync returns {int} item(s)', function (this: OpenCMSWorld, n: number) {
+  const res = this.lastResponse();
+  assert.equal(res.status, 200, describeResponse(res));
+  assert.equal((res.body.items as unknown[]).length, n, describeResponse(res));
+});
+
+Then('the sync returns a sync token', function (this: OpenCMSWorld) {
+  const res = this.lastResponse();
+  assert.equal(res.status, 200, describeResponse(res));
+  assert.equal(typeof res.body.syncToken, 'string', describeResponse(res));
+  assert.ok((res.body.syncToken as string).length > 10);
+});
+
+Then('the sync returns a deleted_entry tombstone for {string}', function (this: OpenCMSWorld, title: string) {
+  const res = this.lastResponse();
+  assert.equal(res.status, 200, describeResponse(res));
+  const id = this.entryId(title);
+  const found = (res.body.items as { type: string; id: string; deletedAt?: string }[])
+    .find(i => i.type === 'deleted_entry' && i.id === id);
+  assert.ok(found, `Expected deleted_entry for "${title}" (${id}) in ${describeResponse(res)}`);
+  assert.equal(typeof found.deletedAt, 'string');
 });

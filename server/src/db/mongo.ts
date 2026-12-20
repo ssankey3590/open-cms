@@ -3,7 +3,7 @@ import type {
   AssetDoc, AssetFolderDoc,
   DiagramRenderDoc,
   AuditDoc, ContentTypeDoc, EntryCommentDoc, EntryPresenceDoc, ContentTypeVersionDoc, DeliveryTokenDoc, DocumentTemplateDoc, EntryDoc, EntryVersionDoc, EnvironmentDoc, ExportDoc,
-  GlobalFieldDoc, JobDoc, ReusableBlockDoc, BlockGroupDoc, BlockGroupVersionDoc, ReusableBlockVersionDoc, TaxonomyDoc, LoginFailureDoc, MigrationDoc, NotificationDoc, OrgSettingsDoc, PublishedEntryDoc, PersonalTokenDoc, ScheduledActionDoc, ReleaseDoc, SessionDoc, TeamBlueprintDoc, TeamSectionDoc, WebhookDeliveryDoc, WebhookDoc, ProjectDoc, ProjectMemberDoc, TeamDoc, TeamMemberDoc, UserDoc,
+  GlobalFieldDoc, JobDoc, ReusableBlockDoc, BlockGroupDoc, BlockGroupVersionDoc, ReusableBlockVersionDoc, TaxonomyDoc, LoginFailureDoc, MigrationDoc, NotificationChannelDoc, NotificationDoc, OrgSettingsDoc, PasswordResetTokenDoc, PublishedEntryDoc, PersonalTokenDoc, ScheduledActionDoc, ReleaseDoc, SessionDoc, SsoProviderDoc, SsoStateDoc, SyncEventDoc, TeamBlueprintDoc, TeamSectionDoc, WebhookDeliveryDoc, WebhookDoc, ProjectDoc, ProjectMemberDoc, TeamDoc, TeamMemberDoc, UserDoc,
 } from './schema';
 
 let client: MongoClient | null = null;
@@ -53,6 +53,7 @@ export function collections(d: Db = getDb()) {
     jobs: d.collection<JobDoc>('jobs'),
     environments: d.collection<EnvironmentDoc>('environments'),
     publishedEntries: d.collection<PublishedEntryDoc>('published_entries'),
+    syncEvents: d.collection<SyncEventDoc>('sync_events'),
     scheduledActions: d.collection<ScheduledActionDoc>('scheduled_actions'),
     releases: d.collection<ReleaseDoc>('releases'),
     deliveryTokens: d.collection<DeliveryTokenDoc>('delivery_tokens'),
@@ -68,8 +69,12 @@ export function collections(d: Db = getDb()) {
     personalTokens: d.collection<PersonalTokenDoc>('personal_tokens'),
     loginFailures: d.collection<LoginFailureDoc>('login_failures'),
     sessions: d.collection<SessionDoc>('sessions'),
+    ssoProviders: d.collection<SsoProviderDoc>('sso_providers'),
+    ssoStates: d.collection<SsoStateDoc>('sso_states'),
     orgSettings: d.collection<OrgSettingsDoc>('org_settings'),
     notifications: d.collection<NotificationDoc>('notifications'),
+    notificationChannels: d.collection<NotificationChannelDoc>('notification_channels'),
+    passwordResetTokens: d.collection<PasswordResetTokenDoc>('password_reset_tokens'),
     migrations: d.collection<MigrationDoc>('migrations'),
   };
 }

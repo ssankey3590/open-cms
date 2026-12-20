@@ -24,6 +24,7 @@ import {
   announcePublish, announceUnpublish, checkEnvironments, preparePublish, prepareUnpublish, writePublish, writeUnpublish,
   type PreparedPublish, type PreparedUnpublish,
 } from './publishing';
+import { emitEvent } from './webhooks';
 
 const JOB = 'release';
 const LIST_MAX = 200;
@@ -184,6 +185,12 @@ async function attempt(r: ReleaseDoc, access: ProjectAccess, userId: ObjectId, o
   });
   for (const p of publishes) await announcePublish(p);
   for (const p of unpublishes) await announceUnpublish(p);
+  await emitEvent(r.projectId, 'release.released', {
+    releaseId: r._id.toHexString(),
+    name: r.name,
+    environment: r.environment,
+    entries: r.items.length,
+  }, r.environment);
   return { ok: true };
 }
 

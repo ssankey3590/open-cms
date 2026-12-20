@@ -13,6 +13,7 @@ export const API_RATE_LIMIT = { perMinute: 1000, windowMs: 60_000 } as const;
 
 const store = new MemoryStore();
 const previewStore = new MemoryStore();
+const publicAssetStore = new MemoryStore();
 
 // Who a request counts for. Only the cookie's signature is checked here (no database), so
 // only a cookie the app made names a person; requireAuth then checks its session as usual.
@@ -53,7 +54,18 @@ export const previewRateLimit = rateLimit({
   handler: tooManyRequests,
 });
 
+// IP-level guard for public signed asset URLs (/v1/assets/:id/:version/:sig/:filename).
+export const publicAssetRateLimit = rateLimit({
+  windowMs: API_RATE_LIMIT.windowMs,
+  limit: () => Number(process.env.PUBLIC_ASSET_RATE_LIMIT) || Math.max(API_RATE_LIMIT.perMinute, 1000),
+  keyGenerator: (req: Request) => `address:${ipKeyGenerator(req.ip ?? '')}`,
+  store: publicAssetStore,
+  legacyHeaders: false,
+  standardHeaders: false,
+  handler: tooManyRequests,
+});
+
 // Tests start each case with fresh counts.
 export async function resetApiRateLimits(): Promise<void> {
-  await Promise.all([store.resetAll(), previewStore.resetAll()]);
+  await Promise.all([store.resetAll(), previewStore.resetAll(), publicAssetStore.resetAll()]);
 }

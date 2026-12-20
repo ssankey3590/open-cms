@@ -1,18 +1,21 @@
 import { useRef, useState, type DragEvent, type ReactNode } from 'react';
-import { ASSET_TYPES, acceptedAssetTypes, type AssetKind } from '@opencms/shared';
+import { ASSET_TYPES, acceptedAssetTypes, orderFoldersTree, type AssetKind } from '@opencms/shared';
 import type { Asset, AssetFolder, AssetFolderList, AssetList } from '../../types/api';
 import { errorMessage, formatBytes, uploadFile } from '../../utils/api';
 import { pageOffset, pageRange } from '../../utils/paging';
 import { useApi } from '../../utils/useApi';
 import { useDebounced } from '../../utils/useDebounced';
+import AudioFileOutlinedIcon from '@mui/icons-material/AudioFileOutlined';
 import CloudUploadOutlinedIcon from '@mui/icons-material/CloudUploadOutlined';
 import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
 import PermMediaOutlinedIcon from '@mui/icons-material/PermMediaOutlined';
 import SearchIcon from '@mui/icons-material/Search';
+import VideocamOutlinedIcon from '@mui/icons-material/VideocamOutlined';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardActionArea from '@mui/material/CardActionArea';
+import Chip from '@mui/material/Chip';
 import InputAdornment from '@mui/material/InputAdornment';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -22,7 +25,7 @@ import { EmptyState, ErrorText, Loading, Muted } from '../ui';
 
 const PAGE_SIZE = 48;
 
-// A small preview: the image itself (resized by the server), or the file type.
+// A small preview: the image itself (resized by the server), or an icon + file type badge.
 export function AssetThumb({ asset, size = 160 }: { asset: Asset; size?: number }) {
   if (asset.kind === 'image') {
     return (
@@ -30,13 +33,14 @@ export function AssetThumb({ asset, size = 160 }: { asset: Asset; size?: number 
         sx={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }} />
     );
   }
+  const Icon = asset.kind === 'video' ? VideocamOutlinedIcon : asset.kind === 'audio' ? AudioFileOutlinedIcon : InsertDriveFileOutlinedIcon;
   return (
     <Stack
       component="span"
       spacing={0.5}
       sx={{ width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center', bgcolor: 'background.default', color: 'text.secondary' }}
     >
-      <InsertDriveFileOutlinedIcon fontSize="medium" sx={{ color: 'primary.main', opacity: 0.75 }} aria-hidden="true" />
+      <Icon fontSize="medium" sx={{ color: 'primary.main', opacity: 0.75 }} aria-hidden="true" />
       <Typography component="span" variant="caption" sx={{ fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
         {ASSET_TYPES[asset.contentType]?.ext ?? 'file'}
       </Typography>
@@ -44,7 +48,7 @@ export function AssetThumb({ asset, size = 160 }: { asset: Asset; size?: number 
   );
 }
 
-// The project's assets as a grid, with search, kind and folder filters and uploading
+// The project's assets as a grid, with search, kind, tag and nested folder filters and uploading
 // (button or drag and drop; into the folder shown). `onPick` is called with the asset clicked.
 export function AssetLibrary({ projectId, kind, canUpload, onPick, pickUploaded = false, reloadKey = 0, folder: shownFolder, onFolderChange, folderActions }: {
   projectId: string;
@@ -55,12 +59,13 @@ export function AssetLibrary({ projectId, kind, canUpload, onPick, pickUploaded 
   reloadKey?: number;               // change it to reload the list
   folder?: string;                  // the folder shown ('' all, 'none', or an id), when the parent keeps it
   onFolderChange?: (folder: string) => void;
-  folderActions?: (folder: AssetFolder | null) => ReactNode;   // buttons for the folder shown (the Assets tab's)
+  folderActions?: (folder: AssetFolder | null, folders: AssetFolder[]) => ReactNode;   // buttons for the folder shown (the Assets tab's)
 }) {
   const [ownFolder, setOwnFolder] = useState('');
   const folder = shownFolder ?? ownFolder;
   const setFolder = (f: string) => { (onFolderChange ?? setOwnFolder)(f); setOffset(0); };
   const [search, setSearch] = useState('');
+  const [tagInput, setTagInput] = useState('');
   const [filter, setFilter] = useState<AssetKind | ''>(kind ?? '');
   const [offset, setOffset] = useState(0);
   const [uploading, setUploading] = useState(0);
@@ -68,11 +73,21 @@ export function AssetLibrary({ projectId, kind, canUpload, onPick, pickUploaded 
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const q = useDebounced(search.trim(), 300);
+  const tag = useDebounced(tagInput.trim(), 300);
 
-  const query = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset), ...(q && { q }), ...(filter && { kind: filter }), ...(folder && { folder }) });
+  const query = new URLSearchParams({
+    limit: String(PAGE_SIZE),
+    offset: String(offset),
+    ...(q && { q }),
+    ...(tag && { tag }),
+    ...(filter && { kind: filter }),
+    ...(folder && { folder }),
+  });
   const list = useApi<AssetList>(`/projects/${projectId}/assets?${query}&r=${reloadKey}`);
   const folders = useApi<AssetFolderList>(`/projects/${projectId}/asset-folders?r=${reloadKey}`);
-  const current = folders.data?.items.find(f => f.id === folder) ?? null;
+  const folderItems = folders.data?.items ?? [];
+  const orderedFolders = orderFoldersTree(folderItems);
+  const current = folderItems.find(f => f.id === folder) ?? null;
   const uploadPath = `/projects/${projectId}/assets${current ? `?folder=${current.id}` : ''}`;
 
   async function upload(files: FileList | File[]) {
@@ -133,11 +148,20 @@ export function AssetLibrary({ projectId, kind, canUpload, onPick, pickUploaded 
               },
             }}
           />
+          <TextField
+            type="search"
+            label="Filter by tag"
+            value={tagInput}
+            onChange={e => { setTagInput(e.target.value); setOffset(0); }}
+            sx={{ width: 150, bgcolor: 'background.paper', borderRadius: 1 }}
+          />
           {!kind && (
             <TextField select label="Show" value={filter} onChange={e => { setFilter(e.target.value as AssetKind | ''); setOffset(0); }} sx={{ minWidth: 140, bgcolor: 'background.paper', borderRadius: 1 }}
               slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
               <MenuItem value="">All files</MenuItem>
               <MenuItem value="image">Images</MenuItem>
+              <MenuItem value="video">Videos</MenuItem>
+              <MenuItem value="audio">Audio</MenuItem>
               <MenuItem value="document">Documents</MenuItem>
             </TextField>
           )}
@@ -145,9 +169,13 @@ export function AssetLibrary({ projectId, kind, canUpload, onPick, pickUploaded 
             slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
             <MenuItem value="">All folders</MenuItem>
             <MenuItem value="none">No folder ({folders.data?.unfiled ?? 0})</MenuItem>
-            {folders.data?.items.map(f => <MenuItem key={f.id} value={f.id}>{f.name} ({f.assets})</MenuItem>)}
+            {orderedFolders.map(f => (
+              <MenuItem key={f.id} value={f.id}>
+                {'\u00A0\u00A0'.repeat(f.depth)}{f.name} ({f.assets})
+              </MenuItem>
+            ))}
           </TextField>
-          {folderActions?.(current)}
+          {folderActions?.(current, folderItems)}
           {canUpload && (
             <>
               <input ref={input} type="file" multiple hidden aria-label="Files to upload" accept={acceptedAssetTypes(kind)}
@@ -164,7 +192,7 @@ export function AssetLibrary({ projectId, kind, canUpload, onPick, pickUploaded 
       {list.loading && !list.data && <Loading />}
       {list.data?.total === 0 && (
         <EmptyState icon={<PermMediaOutlinedIcon fontSize="small" />}>
-          {q || filter ? 'No files match.' : folder ? 'No files in this folder.' : 'No files yet.'}
+          {q || tag || filter ? 'No files match.' : folder ? 'No files in this folder.' : 'No files yet.'}
         </EmptyState>
       )}
 
@@ -181,9 +209,16 @@ export function AssetLibrary({ projectId, kind, canUpload, onPick, pickUploaded 
               <CardActionArea onClick={() => onPick(a)} aria-label={`${a.title}, ${a.filename}`}>
                 <Box component="span" sx={{ display: 'block', height: 120, borderBottom: 1, borderColor: 'divider' }}><AssetThumb asset={a} /></Box>
                 <Typography component="span" variant="body2" noWrap sx={{ display: 'block', fontWeight: 500, px: 1.25, pt: 1 }}>{a.title}</Typography>
-                <Typography component="span" variant="caption" color="text.secondary" noWrap sx={{ display: 'block', px: 1.25, pb: 1, fontVariantNumeric: 'tabular-nums' }}>
+                <Typography component="span" variant="caption" color="text.secondary" noWrap sx={{ display: 'block', px: 1.25, pb: a.tags?.length ? 0.5 : 1, fontVariantNumeric: 'tabular-nums' }}>
                   {a.width ? `${a.width}×${a.height} · ` : ''}{formatBytes(a.size)}
                 </Typography>
+                {a.tags?.length > 0 && (
+                  <Stack component="span" direction="row" spacing={0.5} sx={{ px: 1.25, pb: 1, flexWrap: 'wrap', gap: 0.5 }}>
+                    {a.tags.slice(0, 3).map(t => (
+                      <Chip key={t} label={t} size="small" variant="outlined" sx={{ height: 20, '& .MuiChip-label': { px: 0.75, fontSize: '0.7rem' } }} />
+                    ))}
+                  </Stack>
+                )}
               </CardActionArea>
             </Card>
           </li>

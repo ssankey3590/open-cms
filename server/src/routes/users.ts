@@ -76,6 +76,19 @@ router.delete('/:userId/sessions', async (req: Request<{ userId: string }>, res:
   res.json({ ended });
 });
 
+// DELETE /api/users/:userId/mfa — org admin resets two-factor authentication for a locked-out user.
+router.delete('/:userId/mfa', async (req: Request<{ userId: string }>, res: Response) => {
+  const id = parseId(req.params.userId);
+  const updated = await collections().users.findOneAndUpdate(
+    { _id: id },
+    { $unset: { mfa: '' }, $set: { updatedAt: new Date() } },
+    { returnDocument: 'after' },
+  );
+  if (!updated) throw notFound('User not found');
+  await recordAudit({ actorId: req.user!.id, action: 'user.mfa_reset', target: target('user', id) });
+  res.json((await adminUsers([updated]))[0]);
+});
+
 const resetBody = z.object({ password: z.string() });
 
 // POST /api/users/:userId/password — gives someone a temporary password (not yourself:

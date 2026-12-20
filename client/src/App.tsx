@@ -5,12 +5,15 @@ import { ProtectedRoute } from './components/ProtectedRoute';
 import { ColorSchemeSync } from './components/ColorSchemeSync';
 import { RouteErrorBoundary } from './components/ErrorBoundary';
 import { LoginPage } from './pages/LoginPage';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { HomePage } from './pages/HomePage';
 import { TeamPage } from './pages/TeamPage';
 import { ProjectPage } from './pages/project/ProjectPage';
 import { UsersPage } from './pages/UsersPage';
 import { RetentionPage } from './pages/RetentionPage';
 import { OrgAuditPage } from './pages/OrgAuditPage';
+import { SsoSettingsPage } from './pages/SsoSettingsPage';
 import { AccessTokensPage } from './pages/AccessTokensPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { BlockGroupBuilderPage, ReusableBlockBuilderPage, SchemaBuilderPage, SectionBuilderPage } from './pages/schema/SchemaBuilderPage';
@@ -31,6 +34,8 @@ function AppRoutes() {
         <ColorSchemeSync />
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/" element={<ProtectedRoute><HomePage /></ProtectedRoute>} />
           <Route path="/teams/:teamId" element={<ProtectedRoute><TeamPage /></ProtectedRoute>} />
           <Route path="/teams/:teamId/sections/:uid" element={<ProtectedRoute><SectionBuilderPage /></ProtectedRoute>} />
@@ -47,6 +52,7 @@ function AppRoutes() {
           <Route path="/admin/users" element={<ProtectedRoute requireOrgAdmin><UsersPage /></ProtectedRoute>} />
           <Route path="/admin/retention" element={<ProtectedRoute requireOrgAdmin><RetentionPage /></ProtectedRoute>} />
           <Route path="/admin/audit" element={<ProtectedRoute requireOrgAdmin><OrgAuditPage /></ProtectedRoute>} />
+          <Route path="/admin/sso" element={<ProtectedRoute requireOrgAdmin><SsoSettingsPage /></ProtectedRoute>} />
           {/* No sign-in needed: it's how-to help, and it opens in its own tab. */}
           <Route path="/help/*" element={<Suspense fallback={<Loading />}><HelpPage /></Suspense>} />
           <Route path="*" element={<Navigate to="/" replace />} />

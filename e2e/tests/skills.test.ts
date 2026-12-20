@@ -1545,6 +1545,72 @@ describe.skipIf(!hasPython)('Claude skills', { timeout: 60_000 + MAX_RATE_LIMIT_
     expect(opencms('revoke-delivery-token', 'Demo Project', 'R11 Preview').code).toBe(0);
   });
 
+  it('cover Release 12 Tier 2 features via CLI and MCP', async () => {
+    // Pillar 1: Enterprise Identity (SSO & MFA)
+    const mfa = opencms('mfa-status');
+    expect(mfa.code, mfa.stderr).toBe(0);
+    expect(mfa.out).toMatchObject({ enabled: false });
+
+    const sso = opencms('create-sso-provider', JSON.stringify({
+      name: 'R12 Okta',
+      slug: 'r12-okta',
+      preset: 'okta',
+      issuer: 'https://r12.okta.com/oauth2/default',
+      clientId: 'r12-client',
+    }));
+    expect(sso.code, sso.stderr).toBe(0);
+    expect(sso.out).toMatchObject({ slug: 'r12-okta', enabled: true });
+    expect(opencms('delete-sso-provider', sso.out.id).code).toBe(0);
+
+    // Pillar 2: Webhook enhancements (contentTypes + custom headers)
+    const wh = opencms('create-webhook', 'Demo Project', 'R12 Hook', 'https://example.com/r12-hook',
+      '--events', 'entry.published,asset.uploaded,release.released',
+      '--content-types', 'r11_story',
+      '--headers', JSON.stringify({ 'X-R12': 'yes' }));
+    expect(wh.code, wh.stderr).toBe(0);
+    expect(wh.out).toMatchObject({ contentTypes: ['r11_story'], headers: { 'X-R12': 'yes' } });
+    expect(opencms('delete-webhook', 'Demo Project', wh.out.id).code).toBe(0);
+
+    // Pillar 4: DAM nested folders & Asset Trash
+    const rootFolder = opencms('create-folder', 'Demo Project', 'R12 Brand');
+    expect(rootFolder.code, rootFolder.stderr).toBe(0);
+    const childFolder = opencms('create-folder', 'Demo Project', 'R12 Logos', '--parent', 'R12 Brand');
+    expect(childFolder.code, childFolder.stderr).toBe(0);
+    expect(childFolder.out).toMatchObject({ name: 'R12 Logos', parentId: rootFolder.out.id });
+    expect(opencms('delete-folder', 'Demo Project', childFolder.out.id).code).toBe(0);
+    expect(opencms('delete-folder', 'Demo Project', rootFolder.out.id).code).toBe(0);
+
+    // Pillar 5: Outbound Slack/Teams notification channels
+    const ch = opencms('create-notification-channel', 'Demo Project', 'R12 Slack', '--type', 'slack',
+      'https://hooks.slack.com/services/T00/B00/XXX', '--events', 'review_requested,entry.published');
+    expect(ch.code, ch.stderr).toBe(0);
+    expect(ch.out).toMatchObject({ name: 'R12 Slack', type: 'slack' });
+
+    // Pillar 6: Delivery DX (Sync API + search + field projection)
+    const dt = opencms('create-delivery-token', 'Demo Project', 'R12 Sync', '--env', 'staging');
+    expect(dt.code, dt.stderr).toBe(0);
+    const synced = opencms('delivery-sync', '--delivery-token', dt.out.token, '--initial');
+    expect(synced.code, synced.stderr).toBe(0);
+    expect(typeof synced.out.syncToken).toBe('string');
+
+    // MCP parity for Release 12 tools
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'opencms_mfa', arguments: {} } },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'opencms_notification_channels', arguments: { project: 'Demo Project', action: 'list' } } },
+      { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'opencms_delivery_sync', arguments: { delivery_token: dt.out.token, initial: true } } },
+    ];
+    const r = spawnSync(PYTHON, [path.join(ROOT, 'skills/mcp/opencms_mcp.py')], { env: env(), input: messages.map(m => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8', timeout: 120_000 });
+    const replies = r.stdout.trim().split('\n').map(l => JSON.parse(l));
+    expect(JSON.parse(replies[1].result.content[0].text)).toMatchObject({ enabled: false });
+    expect(JSON.parse(replies[2].result.content[0].text)).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'R12 Slack' })]));
+    expect(typeof JSON.parse(replies[3].result.content[0].text).syncToken).toBe('string');
+
+    // Clean up
+    expect(opencms('delete-notification-channel', 'Demo Project', ch.out.id).code).toBe(0);
+    expect(opencms('revoke-delivery-token', 'Demo Project', 'R12 Sync').code).toBe(0);
+  });
+
   it('stop working once the token is revoked', async () => {
     await ui.goto('/account/tokens');
     await (await ui.byLabel(page, 'Revoke Skills test')).click();

@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
-import { WEBHOOK_EVENTS } from '@opencms/shared';
+import { WEBHOOK_EVENTS, WEBHOOK_HEADER_MASK, maskWebhookHeaders, webhookHeadersProblem } from '@opencms/shared';
 import { withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import type { WebhookDeliveryDoc, WebhookDoc } from '../db/schema';
@@ -10,16 +10,25 @@ import { parseBody, parseId } from '../http/validate';
 import { requirePermission } from '../middleware/access';
 import { recordAudit, target } from '../services/audit';
 import { checkEnvironments } from '../services/publishing';
-import { newWebhookSecret, queueDelivery, webhookUrlProblem } from '../services/webhooks';
+import { newWebhookSecret, queueDelivery, retryDelivery, webhookUrlProblem } from '../services/webhooks';
 
 // Mounted at /api/projects/:projectId/webhooks (after loadProject).
 const router = Router({ mergeParams: true });
 router.use(requirePermission('webhooks.manage'));
 
-// The secret is only in the response that creates (or rotates) it.
+// The secret is only in the response that creates (or rotates) it. Sensitive custom header
+// values are masked so secrets like Authorization tokens are not leaked on reads.
 const webhookDto = (w: WebhookDoc) => ({
-  id: w._id.toHexString(), name: w.name, url: w.url, events: w.events, environments: w.environments, enabled: w.enabled,
-  createdAt: w.createdAt, updatedAt: w.updatedAt,
+  id: w._id.toHexString(),
+  name: w.name,
+  url: w.url,
+  events: w.events,
+  environments: w.environments,
+  contentTypes: w.contentTypes ?? [],
+  headers: maskWebhookHeaders(w.headers ?? {}),
+  enabled: w.enabled,
+  createdAt: w.createdAt,
+  updatedAt: w.updatedAt,
 });
 
 const deliveryDto = (d: WebhookDeliveryDoc) => ({
@@ -35,15 +44,47 @@ const body = z.object({
   url: z.string().trim().max(2000),
   events: z.array(z.enum(WEBHOOK_EVENTS)).min(1, 'Choose at least one event'),
   environments: z.array(z.string()).max(20).default([]),
+  contentTypes: z.array(z.string().trim().min(1).max(64)).max(50).default([]),
+  headers: z.record(z.string(), z.string()).default({}),
   enabled: z.boolean().default(true),
 });
 
-async function checkBody(req: Request) {
-  const b = parseBody(body, req.body);
+const patchBody = body.partial();
+
+function resolveMaskedHeaders(incoming: Record<string, string>, existing?: Record<string, string>): Record<string, string> {
+  if (!existing) return incoming;
+  const existingByLower = new Map(Object.entries(existing).map(([k, v]) => [k.toLowerCase(), v]));
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(incoming)) {
+    const prev = existingByLower.get(k.toLowerCase());
+    out[k] = v === WEBHOOK_HEADER_MASK && prev !== undefined ? prev : v;
+  }
+  return out;
+}
+
+async function checkContentTypes(repos: ReturnType<typeof forProject>, uids: string[]): Promise<string[]> {
+  const unique = [...new Set(uids)];
+  if (!unique.length) return [];
+  const found = await repos.contentTypes.find({ uid: { $in: unique } }, { projection: { uid: 1 } }).toArray();
+  const known = new Set(found.map(ct => ct.uid));
+  const missing = unique.find(u => !known.has(u));
+  if (missing) throw badRequest(`No such content type: ${missing}`);
+  return unique;
+}
+
+async function checkBody(req: Request, rawInput: unknown, existingHeaders?: Record<string, string>) {
+  const b = parseBody(body, rawInput);
   const problem = webhookUrlProblem(b.url);
   if (problem) throw badRequest(problem);
-  const environments = b.environments.length ? await checkEnvironments(forProject(req.project!._id), b.environments) : [];
-  return { ...b, events: [...new Set(b.events)], environments };
+  const headers = resolveMaskedHeaders(b.headers, existingHeaders);
+  const headerProblem = webhookHeadersProblem(headers);
+  if (headerProblem) throw badRequest(headerProblem);
+  const repos = forProject(req.project!._id);
+  const [environments, contentTypes] = await Promise.all([
+    b.environments.length ? checkEnvironments(repos, b.environments) : [],
+    checkContentTypes(repos, b.contentTypes),
+  ]);
+  return { ...b, events: [...new Set(b.events)], environments, contentTypes, headers };
 }
 
 // GET /webhooks
@@ -54,7 +95,7 @@ router.get('/', async (req: Request, res: Response) => {
 
 // POST /webhooks
 router.post('/', async (req: Request, res: Response) => {
-  const b = await checkBody(req);
+  const b = await checkBody(req, req.body);
   const now = new Date();
   const hook: WebhookDoc = { _id: new ObjectId(), projectId: req.project!._id, ...b, secret: newWebhookSecret(), createdBy: req.user!.id, createdAt: now, updatedAt: now };
   await withTransaction(async session => {
@@ -73,7 +114,29 @@ async function loadHook(req: Request<{ id: string }>) {
 // PUT /webhooks/:id
 router.put('/:id', async (req: Request<{ id: string }>, res: Response) => {
   const hook = await loadHook(req);
-  const b = await checkBody(req);
+  const b = await checkBody(req, req.body, hook.headers);
+  const repos = forProject(req.project!._id);
+  await withTransaction(async session => {
+    await repos.webhooks.updateOne({ _id: hook._id }, { $set: { ...b, updatedAt: new Date() } }, { session });
+    await recordAudit({ projectId: req.project!._id, actorId: req.user!.id, action: 'webhook.updated', target: target('webhook', hook._id), details: { name: b.name, url: b.url } }, session);
+  });
+  res.json(webhookDto((await repos.webhooks.findOne({ _id: hook._id }))!));
+});
+
+// PATCH /webhooks/:id — partial update
+router.patch('/:id', async (req: Request<{ id: string }>, res: Response) => {
+  const hook = await loadHook(req);
+  const patch = parseBody(patchBody, req.body);
+  const merged = {
+    name: patch.name ?? hook.name,
+    url: patch.url ?? hook.url,
+    events: patch.events ?? hook.events,
+    environments: patch.environments ?? hook.environments,
+    contentTypes: patch.contentTypes ?? hook.contentTypes ?? [],
+    headers: patch.headers ?? hook.headers ?? {},
+    enabled: patch.enabled ?? hook.enabled,
+  };
+  const b = await checkBody(req, merged, hook.headers);
   const repos = forProject(req.project!._id);
   await withTransaction(async session => {
     await repos.webhooks.updateOne({ _id: hook._id }, { $set: { ...b, updatedAt: new Date() } }, { session });
@@ -115,6 +178,13 @@ router.get('/:id/deliveries', async (req: Request<{ id: string }>, res: Response
   const hook = await loadHook(req);
   const list = await forProject(req.project!._id).webhookDeliveries.find({ webhookId: hook._id }).sort({ createdAt: -1 }).limit(50).toArray();
   res.json(list.map(deliveryDto));
+});
+
+// POST /webhooks/:id/deliveries/:deliveryId/retry — re-queues a past delivery with its original payload
+router.post('/:id/deliveries/:deliveryId/retry', async (req: Request<{ id: string; deliveryId: string }>, res: Response) => {
+  const hook = await loadHook(req);
+  const delivery = await retryDelivery(req.project!._id, hook._id, parseId(req.params.deliveryId));
+  res.status(202).json(deliveryDto(delivery));
 });
 
 export default router;
