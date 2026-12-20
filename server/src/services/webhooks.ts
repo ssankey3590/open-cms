@@ -71,7 +71,16 @@ export function signPayload(secret: string, timestamp: number, body: string): st
 
 export const newWebhookSecret = () => `whsec_${randomBytes(24).toString('base64url')}`;
 
-interface SendResult { status?: number; error?: string; durationMs: number }
+export interface SendResult { status?: number; error?: string; durationMs: number }
+
+export function assertSafeUrl(rawUrl: string): void {
+  const problem = webhookUrlProblem(rawUrl);
+  if (problem) throw new Error(problem);
+}
+
+export function safePostJson(rawUrl: string, body: string, headers: Record<string, string> = {}): Promise<SendResult> {
+  return send(rawUrl, body, headers);
+}
 
 function safeCustomHeaders(custom?: Record<string, string>): Record<string, string> {
   if (!custom) return {};
@@ -134,6 +143,14 @@ export async function emitEvent(projectId: ObjectId, event: WebhookEvent, data: 
       if (!entryContentType || !hook.contentTypes.includes(entryContentType)) continue;
     }
     await queueDelivery(projectId, hook._id, event, { ...data, ...(environment && { environment }) });
+  }
+  if (event === 'entry.published' || event === 'entry.unpublished') {
+    const { dispatchNotificationChannels } = await import('./outboundNotifications.js');
+    const title = typeof data.title === 'string' && data.title ? data.title : 'Entry';
+    const verb = event === 'entry.published' ? 'published to' : 'unpublished from';
+    const text = `“${title}” was ${verb} ${environment ?? 'an environment'}.`;
+    const proj = await collections().projects.findOne({ _id: projectId }, { projection: { name: 1 } });
+    await dispatchNotificationChannels(projectId, event, title, text, proj?.name);
   }
 }
 

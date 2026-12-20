@@ -233,7 +233,7 @@ function resolveBlocks(blocks: TemplateBlock[], ctx: Context, scopes: Scope[], o
         // Rich text, or a Markdown field's text read as rich text.
         const doc = isRichTextDoc(value) ? value : field && isMarkdownField(field) ? markdownFieldDoc(field, value) : null;
         const source = sourceOf(b.path, ctx, scopes)?.path;
-        if (doc && !isRichTextEmpty(doc)) push({ kind: 'rich', blocks: withImages(richTextToIR(doc), ctx.images), ...(source && { source }) });
+        if (doc && !isRichTextEmpty(doc)) push({ kind: 'rich', blocks: withImages(richTextToIR(doc), ctx.images, ctx.refs), ...(source && { source }) });
         else if (!slotFor(b.path) && b.emptyText) push({ kind: 'paragraph', style: 'body', text: text(b.emptyText) });
         break;
       }
@@ -357,15 +357,22 @@ function resolveBlocks(blocks: TemplateBlock[], ctx: Context, scopes: Scope[], o
   return out;
 }
 
-// Attaches src and size to rich text images; images that can't be shown are left out.
-export function withImages(blocks: RichBlockIR[], images: DocumentImages): RichBlockIR[] {
+// Attaches src and size to rich text images and live titles to embedded entries; images that can't be shown are left out.
+export function withImages(blocks: RichBlockIR[], images: DocumentImages, refs: ReferenceTitles = {}): RichBlockIR[] {
   return blocks.flatMap((b): RichBlockIR[] => {
     if (b.type === 'image') {
       const img = images[b.assetId];
       return img ? [{ ...b, src: img.src, width: img.width, height: img.height, alt: b.alt || img.alt }] : [];
     }
-    if (b.type === 'quote') return [{ ...b, blocks: withImages(b.blocks, images) }];
-    if (b.type === 'list') return [{ ...b, items: b.items.map(i => withImages(i, images)) }];
+    if (b.type === 'embeddedEntry') {
+      const liveTitle = refs[b.entryId];
+      return [{ ...b, title: liveTitle || b.title }];
+    }
+    if (b.type === 'table') {
+      return [{ ...b, rows: b.rows.map(r => ({ cells: r.cells.map(c => ({ ...c, blocks: withImages(c.blocks, images, refs) })) })) }];
+    }
+    if (b.type === 'quote') return [{ ...b, blocks: withImages(b.blocks, images, refs) }];
+    if (b.type === 'list') return [{ ...b, items: b.items.map(i => withImages(i, images, refs)) }];
     return [b];
   });
 }

@@ -2,7 +2,7 @@
 // Zod at the route edge, so these types describe what is already in the database.
 import type { ObjectId } from 'mongodb';
 import type {
-  AssetKind, BlockDef, CustomRole, CustomStage, FocalPoint, IdCounters, NotificationSettings, NotificationType, DocxTag, FieldDef, FieldMove, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, SsoPreset, TaxonomyTerm, TeamRole, TemplateBlock,
+  AssetKind, BlockDef, CustomRole, CustomStage, FocalPoint, IdCounters, NotificationChannelType, NotificationSettings, NotificationType, OutboundNotificationEvent, DocxTag, FieldDef, FieldMove, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, SsoPreset, TaxonomyTerm, TeamRole, TemplateBlock,
   TemplateTheme, Translations, UserPreferences, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
@@ -740,4 +740,29 @@ export interface NotificationDoc {
   releaseId?: ObjectId;          // release_failed
   createdAt: Date;
   readAt?: Date;
+}
+
+// Org-level. Single-use time-limited token for self-service password reset (routes/auth.ts).
+// Only the sha256 hash is stored; TTL index deletes expired tokens automatically.
+export interface PasswordResetTokenDoc {
+  _id: ObjectId;
+  userId: ObjectId;
+  hash: string;
+  expiresAt: Date;
+  usedAt?: Date;
+  createdAt: Date;
+}
+
+// Project-scoped. Outbound Slack or Microsoft Teams incoming webhook channel (routes/notificationChannels.ts).
+export interface NotificationChannelDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  name: string;
+  type: NotificationChannelType;
+  webhookUrl: string;
+  events: OutboundNotificationEvent[];
+  enabled: boolean;
+  createdBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
 }

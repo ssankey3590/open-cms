@@ -13,6 +13,7 @@ import {
   captionOf,
   collectAssets,
   computeFocalCrop,
+  richTextEmbeddedEntries,
   transformKey,
   type AssetKind,
   type FieldDef,
@@ -321,15 +322,47 @@ export async function assetsByIds(repos: ProjectRepos, ids: string[]): Promise<M
 export async function expandAssets(repos: ProjectRepos, schema: FieldDef[], fieldsList: Record<string, unknown>[]) {
   expandDiagrams(repos.projectId, schema, fieldsList);   // diagrams' pictures get signed URLs too
   const ids = fieldsList.flatMap(f => collectAssets(schema, f).map(u => u.id));
-  if (ids.length === 0) return;
-  const byId = await assetsByIds(repos, ids);
-  // Images in rich text keep their node, with the URL and size added.
+
+  // Collect embeddedEntry ids across rich text fields so delivery responses carry live title & contentTypeUid.
+  const embedIds = new Set<string>();
+  const collectEmbeds = (defs: FieldDef[], values: Record<string, unknown>) => {
+    for (const f of defs) {
+      const v = values[f.uid];
+      if (f.type === 'rich_text') richTextEmbeddedEntries(v).forEach(e => embedIds.add(e.entryId));
+      else if (f.type === 'group') {
+        for (const item of f.multiple ? (Array.isArray(v) ? v : []) : [v]) if (item && typeof item === 'object') collectEmbeds(f.fields, item as Record<string, unknown>);
+      } else if (f.type === 'blocks' && Array.isArray(v)) {
+        for (const item of v) {
+          const def = item && typeof item === 'object' ? f.blocks.find(b => b.uid === (item as Record<string, unknown>)[BLOCK_KEY]) : undefined;
+          if (def) collectEmbeds(def.fields, item as Record<string, unknown>);
+        }
+      }
+    }
+  };
+  for (const fields of fieldsList) collectEmbeds(schema, fields);
+
+  if (ids.length === 0 && embedIds.size === 0) return;
+  const [byId, embedDocs] = await Promise.all([
+    ids.length ? assetsByIds(repos, ids) : Promise.resolve(new Map<string, AssetDoc>()),
+    embedIds.size
+      ? repos.entries.find(
+          { _id: { $in: [...embedIds].map(id => new ObjectId(id)) }, deletedAt: { $exists: false } },
+          { projection: { title: 1, contentTypeUid: 1 } },
+        ).toArray()
+      : Promise.resolve([]),
+  ]);
+  const embedsById = new Map(embedDocs.map(d => [d._id.toHexString(), d]));
+
+  // Images in rich text keep their node, with the URL and size added; embeddedEntry nodes get live title & contentTypeUid.
   const richImages = (node: unknown) => {
     if (!node || typeof node !== 'object') return;
     const n = node as { type?: string; attrs?: Record<string, unknown>; content?: unknown[] };
     if (n.type === 'image' && n.attrs && typeof n.attrs.assetId === 'string') {
       const a = byId.get(n.attrs.assetId);
       if (a) Object.assign(n.attrs, { url: publicAssetUrl(a), ...(a.width && { width: a.width, height: a.height }), alt: n.attrs.alt || a.alt });
+    } else if (n.type === 'embeddedEntry' && n.attrs && typeof n.attrs.entryId === 'string') {
+      const e = embedsById.get(n.attrs.entryId);
+      if (e) Object.assign(n.attrs, { title: e.title, contentTypeUid: e.contentTypeUid });
     }
     n.content?.forEach(richImages);
   };

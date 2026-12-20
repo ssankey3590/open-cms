@@ -938,6 +938,39 @@ class OpenCMS:
         """Sends a test event (ping) now; see webhook_deliveries for how it went."""
         return self.post(f"/projects/{pid}/webhooks/{self._webhook(pid, ref)['id']}/test")
 
+    def notification_channels(self, pid: str) -> list:
+        """[{id, name, type, webhookUrl, events, enabled}]: Slack / Microsoft Teams outbound notification channels."""
+        return self.get(f"/projects/{pid}/notification-channels")
+
+    def _notification_channel(self, pid: str, ref: str) -> dict:
+        found = [c for c in self.notification_channels(pid) if ref in (c["id"], c["name"])]
+        if len(found) != 1:
+            raise OpenCMSError(404, f'No notification channel "{ref}"' if not found else f'More than one channel is "{ref}": use its id')
+        return found[0]
+
+    def create_notification_channel(self, pid: str, name: str, channel_type: str, webhook_url: str,
+                                    events: list[str], enabled: bool = True) -> dict:
+        """Creates a Slack or Microsoft Teams outbound notification channel (webhooks.manage or settings.manage)."""
+        return self.post(f"/projects/{pid}/notification-channels", {
+            "name": name, "type": channel_type, "webhookUrl": webhook_url, "events": events, "enabled": enabled,
+        })
+
+    def update_notification_channel(self, pid: str, ref: str, changes: dict) -> dict:
+        """Updates a notification channel: any of name, type, webhookUrl, events, enabled."""
+        cur = self._notification_channel(pid, ref)
+        return self.patch(f"/projects/{pid}/notification-channels/{cur['id']}", changes)
+
+    def test_notification_channel(self, pid: str, ref: str) -> dict:
+        """Sends a test message to a Slack or Microsoft Teams notification channel."""
+        cur = self._notification_channel(pid, ref)
+        return self.post(f"/projects/{pid}/notification-channels/{cur['id']}/test")
+
+    def delete_notification_channel(self, pid: str, ref: str) -> dict:
+        """Deletes a notification channel."""
+        cur = self._notification_channel(pid, ref)
+        self.delete(f"/projects/{pid}/notification-channels/{cur['id']}")
+        return {"deleted": cur["id"], "name": cur["name"]}
+
     def webhook_deliveries(self, pid: str, ref: str) -> list:
         """The webhook's recent deliveries, newest first: [{id, event, status, attempts, responseStatus?, error?, ...}]."""
         return self.get(f"/projects/{pid}/webhooks/{self._webhook(pid, ref)['id']}/deliveries")
@@ -2816,6 +2849,16 @@ def main(argv: list[str] | None = None) -> int:
     cmd("test-webhook", "send a test event now", pid, (("webhook",), {}))
     cmd("webhook-deliveries", "a webhook's recent deliveries", pid, (("webhook",), {}))
     cmd("retry-webhook-delivery", "re-queue a past webhook delivery", pid, (("webhook",), {}), (("delivery_id",), {}))
+    cmd("notification-channels", "a project's Slack / Microsoft Teams notification channels", pid)
+    cmd("create-notification-channel", "add a Slack or Microsoft Teams notification channel", pid,
+        (("name",), {}), (("--type",), {"required": True, "choices": ["slack", "teams"], "dest": "channel_type"}),
+        (("webhook_url",), {"metavar": "url"}),
+        (("--events",), {"required": True, "help": "comma-separated, e.g. review_requested,entry.published"}),
+        (("--disabled",), {"action": "store_true"}))
+    cmd("update-notification-channel", "update a notification channel (JSON with any of name, type, webhookUrl, events, enabled)", pid,
+        (("channel",), {"help": "id or name"}), (("changes",), {"help": "JSON, @file or -"}))
+    cmd("test-notification-channel", "send a test notification to a Slack or Teams channel", pid, (("channel",), {}))
+    cmd("delete-notification-channel", "delete a notification channel", pid, (("channel",), {}))
     cmd("types", "save the TypeScript types of the Delivery API's content", pid, (("--out",), {"help": "file or folder"}))
     cmd("languages", "a project's languages (the default one first)", pid)
     cmd("add-language", "add a language to a project (settings.manage)", pid, (("code",), {"help": "e.g. fr-fr"}), (("name",), {"help": "e.g. French"}),
@@ -3176,6 +3219,13 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "test-webhook": result = g.test_webhook(project(), args.webhook)
             elif c == "webhook-deliveries": result = g.webhook_deliveries(project(), args.webhook)
             elif c == "retry-webhook-delivery": result = g.retry_webhook_delivery(project(), args.webhook, args.delivery_id)
+            elif c == "notification-channels": result = g.notification_channels(project())
+            elif c == "create-notification-channel":
+                csv = lambda v: [x.strip() for x in v.split(",") if x.strip()]  # noqa: E731
+                result = g.create_notification_channel(project(), args.name, args.channel_type, args.webhook_url, csv(args.events), not args.disabled)
+            elif c == "update-notification-channel": result = g.update_notification_channel(project(), args.channel, read_json(args.changes))
+            elif c == "test-notification-channel": result = g.test_notification_channel(project(), args.channel)
+            elif c == "delete-notification-channel": result = g.delete_notification_channel(project(), args.channel)
             elif c == "types": result = g.types(project(), args.out)
             elif c == "languages": result = g.languages(project())
             elif c == "add-language": result = g.add_language(project(), args.code, args.name, args.fallback)

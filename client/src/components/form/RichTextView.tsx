@@ -28,6 +28,20 @@ function block(b: RichBlockIR, key: number): ReactNode {
       return b.ordered ? <ol key={key} start={b.start}>{items}</ol> : <ul key={key}>{items}</ul>;
     }
     case 'quote': return <blockquote key={key}>{b.blocks.map(block)}</blockquote>;
+    case 'codeBlock': return <pre key={key} data-language={b.language}><code>{b.code}</code></pre>;
+    case 'table':
+      return (
+        <table key={key}>
+          <tbody>
+            {b.rows.map((r, ri) => (
+              <tr key={ri}>
+                {r.cells.map((c, ci) => c.header ? <th key={ci}>{c.blocks.map(block)}</th> : <td key={ci}>{c.blocks.map(block)}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      );
+    case 'embeddedEntry': return <Box key={key} sx={{ borderLeft: 3, borderColor: 'primary.main', pl: 1.5, py: 0.5, my: 0.5, fontWeight: 500 }}>{b.title || b.entryId}</Box>;
     default: return null;   // pictures: Markdown can't hold them
   }
 }

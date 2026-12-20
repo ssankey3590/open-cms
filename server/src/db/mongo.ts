@@ -3,7 +3,7 @@ import type {
   AssetDoc, AssetFolderDoc,
   DiagramRenderDoc,
   AuditDoc, ContentTypeDoc, EntryCommentDoc, EntryPresenceDoc, ContentTypeVersionDoc, DeliveryTokenDoc, DocumentTemplateDoc, EntryDoc, EntryVersionDoc, EnvironmentDoc, ExportDoc,
-  GlobalFieldDoc, JobDoc, ReusableBlockDoc, BlockGroupDoc, BlockGroupVersionDoc, ReusableBlockVersionDoc, TaxonomyDoc, LoginFailureDoc, MigrationDoc, NotificationDoc, OrgSettingsDoc, PublishedEntryDoc, PersonalTokenDoc, ScheduledActionDoc, ReleaseDoc, SessionDoc, SsoProviderDoc, SsoStateDoc, TeamBlueprintDoc, TeamSectionDoc, WebhookDeliveryDoc, WebhookDoc, ProjectDoc, ProjectMemberDoc, TeamDoc, TeamMemberDoc, UserDoc,
+  GlobalFieldDoc, JobDoc, ReusableBlockDoc, BlockGroupDoc, BlockGroupVersionDoc, ReusableBlockVersionDoc, TaxonomyDoc, LoginFailureDoc, MigrationDoc, NotificationChannelDoc, NotificationDoc, OrgSettingsDoc, PasswordResetTokenDoc, PublishedEntryDoc, PersonalTokenDoc, ScheduledActionDoc, ReleaseDoc, SessionDoc, SsoProviderDoc, SsoStateDoc, TeamBlueprintDoc, TeamSectionDoc, WebhookDeliveryDoc, WebhookDoc, ProjectDoc, ProjectMemberDoc, TeamDoc, TeamMemberDoc, UserDoc,
 } from './schema';
 
 let client: MongoClient | null = null;
@@ -72,6 +72,8 @@ export function collections(d: Db = getDb()) {
     ssoStates: d.collection<SsoStateDoc>('sso_states'),
     orgSettings: d.collection<OrgSettingsDoc>('org_settings'),
     notifications: d.collection<NotificationDoc>('notifications'),
+    notificationChannels: d.collection<NotificationChannelDoc>('notification_channels'),
+    passwordResetTokens: d.collection<PasswordResetTokenDoc>('password_reset_tokens'),
     migrations: d.collection<MigrationDoc>('migrations'),
   };
 }

@@ -21,6 +21,8 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import ToggleButton from '@mui/material/ToggleButton';
 import Typography from '@mui/material/Typography';
+import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
+import CodeIcon from '@mui/icons-material/Code';
 import FormatBoldIcon from '@mui/icons-material/FormatBold';
 import FormatItalicIcon from '@mui/icons-material/FormatItalic';
 import FormatListBulletedIcon from '@mui/icons-material/FormatListBulleted';
@@ -30,8 +32,15 @@ import FormatUnderlinedIcon from '@mui/icons-material/FormatUnderlined';
 import ImageIcon from '@mui/icons-material/Image';
 import LinkIcon from '@mui/icons-material/Link';
 import RedoIcon from '@mui/icons-material/Redo';
+import TableChartOutlinedIcon from '@mui/icons-material/TableChartOutlined';
 import UndoIcon from '@mui/icons-material/Undo';
+import Chip from '@mui/material/Chip';
+import List from '@mui/material/List';
+import ListItemButton from '@mui/material/ListItemButton';
+import ListItemText from '@mui/material/ListItemText';
 import { visuallyHidden } from '../../theme';
+import type { EntryList } from '../../types/api';
+import { api } from '../../utils/api';
 import { Dialog } from '../ui';
 import { useAssets, type AssetSource } from './assetContext';
 import { DRAWIO_FILE_ACCEPT, renderDiagram, useDiagrams, type DiagramSource, type RenderedDiagram } from './diagramContext';
@@ -194,6 +203,85 @@ function DiagramView({ node, updateAttributes, deleteNode, selected }: ReactNode
   );
 }
 
+// Lightweight inline table nodes matching sanitizeRichText's table/tableRow/tableHeader/tableCell allowlist.
+const RichTable = Node.create({
+  name: 'table',
+  group: 'block',
+  content: 'tableRow+',
+  parseHTML: () => [{ tag: 'table' }],
+  renderHTML: () => ['table', { class: 'rich-table' }, ['tbody', 0]],
+});
+
+const RichTableRow = Node.create({
+  name: 'tableRow',
+  content: '(tableHeader | tableCell)+',
+  parseHTML: () => [{ tag: 'tr' }],
+  renderHTML: () => ['tr', 0],
+});
+
+const RichTableHeader = Node.create({
+  name: 'tableHeader',
+  content: 'block+',
+  isolating: true,
+  parseHTML: () => [{ tag: 'th' }],
+  renderHTML: () => ['th', 0],
+});
+
+const RichTableCell = Node.create({
+  name: 'tableCell',
+  content: 'block+',
+  isolating: true,
+  parseHTML: () => [{ tag: 'td' }],
+  renderHTML: () => ['td', 0],
+});
+
+// Embedded entry atom node: references another entry in the project by entryId.
+const EmbeddedEntryNode = Node.create({
+  name: 'embeddedEntry',
+  group: 'block',
+  atom: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      entryId: { default: null, parseHTML: el => el.getAttribute('data-entry-id'), renderHTML: a => ({ 'data-entry-id': a.entryId }) },
+      contentTypeUid: { default: null, parseHTML: el => el.getAttribute('data-content-type'), renderHTML: a => (a.contentTypeUid ? { 'data-content-type': a.contentTypeUid } : {}) },
+      title: { default: '', parseHTML: el => el.getAttribute('data-title') ?? '', renderHTML: a => (a.title ? { 'data-title': a.title } : {}) },
+    };
+  },
+  parseHTML: () => [{ tag: 'div[data-entry-id]' }],
+  renderHTML: ({ HTMLAttributes }) => ['div', { ...HTMLAttributes, class: 'embedded-entry' }],
+  addNodeView: () => ReactNodeViewRenderer(EmbeddedEntryView, { stopEvent: ownControls }),
+});
+
+function EmbeddedEntryView({ node, deleteNode, selected }: ReactNodeViewProps) {
+  const { editable } = useContext(EditorInfo);
+  const title = typeof node.attrs.title === 'string' && node.attrs.title ? node.attrs.title : String(node.attrs.entryId ?? 'Entry');
+  const ct = typeof node.attrs.contentTypeUid === 'string' ? node.attrs.contentTypeUid : '';
+  return (
+    <NodeViewWrapper>
+      <Stack
+        direction="row"
+        spacing={1}
+        sx={{
+          my: 1, px: 1.5, py: 0.75, borderRadius: 1, border: 1, borderColor: selected ? 'primary.main' : 'divider',
+          bgcolor: 'action.hover', alignItems: 'center', justifyContent: 'space-between',
+        }}
+      >
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', minWidth: 0 }}>
+          <ArticleOutlinedIcon fontSize="small" color="primary" />
+          <Typography variant="body2" sx={{ fontWeight: 500 }} noWrap>{title}</Typography>
+          {ct && <Chip size="small" label={ct} />}
+        </Stack>
+        {editable && (
+          <Box data-picture-controls>
+            <Button size="small" color="error" onClick={deleteNode}>Remove</Button>
+          </Box>
+        )}
+      </Stack>
+    </NodeViewWrapper>
+  );
+}
+
 interface Props {
   value: unknown;
   onChange: (v: unknown) => void;
@@ -213,11 +301,16 @@ export default function RichTextEditor({ value, onChange, label, disabled, inval
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
-        codeBlock: false,
+        codeBlock: {},
         horizontalRule: false,
         heading: { levels: [2, 3, 4] },
         link: { openOnClick: false, autolink: true, defaultProtocol: 'https', isAllowedUri: (url, ctx) => ctx.defaultValidate(url) && SAFE_HREF.test(url) },
       }),
+      RichTable,
+      RichTableRow,
+      RichTableHeader,
+      RichTableCell,
+      EmbeddedEntryNode,
       AssetImage.configure({ src: id => (assets ? `/api/projects/${assets.projectId}/assets/${id}/file?w=1200&format=webp` : null) }),
       Diagram,
     ],
@@ -263,15 +356,53 @@ export default function RichTextEditor({ value, onChange, label, disabled, inval
 // button without them, e.g. in the builder's preview).
 function Toolbar({ editor, label, assets, diagrams }: { editor: Editor; label: string; assets: AssetSource | null; diagrams: DiagramSource | null }) {
   const [pickingImage, setPickingImage] = useState(false);
+  const [pickingEntry, setPickingEntry] = useState(false);
+  const [entryQuery, setEntryQuery] = useState('');
+  const [entryOptions, setEntryOptions] = useState<{ id: string; title: string; contentTypeUid: string }[]>([]);
   const state = useEditorState({
     editor,
     selector: ({ editor: e }) => ({
       bold: e.isActive('bold'), italic: e.isActive('italic'), underline: e.isActive('underline'),
       h2: e.isActive('heading', { level: 2 }), h3: e.isActive('heading', { level: 3 }),
       bullet: e.isActive('bulletList'), ordered: e.isActive('orderedList'), quote: e.isActive('blockquote'),
+      codeBlock: e.isActive('codeBlock'), codeLanguage: (e.getAttributes('codeBlock').language as string | undefined) ?? '',
       link: e.isActive('link'), canUndo: e.can().undo(), canRedo: e.can().redo(),
     }),
   });
+
+  useEffect(() => {
+    if (!pickingEntry || !assets) return;
+    let active = true;
+    const qs = entryQuery.trim() ? `?q=${encodeURIComponent(entryQuery.trim())}&limit=20` : '?limit=20';
+    api<EntryList>(`/projects/${assets.projectId}/entries${qs}`)
+      .then(res => {
+        if (active) setEntryOptions(res.items.map(i => ({ id: i.id, title: i.title, contentTypeUid: i.contentType.uid })));
+      })
+      .catch(() => { if (active) setEntryOptions([]); });
+    return () => { active = false; };
+  }, [pickingEntry, entryQuery, assets]);
+
+  function insertTable() {
+    editor.chain().focus().insertContent({
+      type: 'table',
+      content: [
+        {
+          type: 'tableRow',
+          content: [
+            { type: 'tableHeader', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Column 1' }] }] },
+            { type: 'tableHeader', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Column 2' }] }] },
+          ],
+        },
+        {
+          type: 'tableRow',
+          content: [
+            { type: 'tableCell', content: [{ type: 'paragraph' }] },
+            { type: 'tableCell', content: [{ type: 'paragraph' }] },
+          ],
+        },
+      ],
+    }).run();
+  }
 
   // The link address is edited in a row under the toolbar; the editor keeps its selection meanwhile.
   const [linking, setLinking] = useState<string | null>(null);
@@ -318,12 +449,28 @@ function Toolbar({ editor, label, assets, diagrams }: { editor: Editor; label: s
       {button('Bulleted list', <FormatListBulletedIcon fontSize="small" />, state.bullet, () => chain().toggleBulletList().run())}
       {button('Numbered list', <FormatListNumberedIcon fontSize="small" />, state.ordered, () => chain().toggleOrderedList().run())}
       {button('Quote', <FormatQuoteIcon fontSize="small" />, state.quote, () => chain().toggleBlockquote().run())}
+      {button('Code block', <CodeIcon fontSize="small" />, state.codeBlock, () => chain().toggleCodeBlock().run())}
+      {button('Table', <TableChartOutlinedIcon fontSize="small" />, false, insertTable)}
       {button('Link', <LinkIcon fontSize="small" />, state.link, openLink)}
       {assets && button('Image', <ImageIcon fontSize="small" />, false, () => setPickingImage(true))}
+      {assets && button('Embed entry', <ArticleOutlinedIcon fontSize="small" />, false, () => { setEntryQuery(''); setPickingEntry(true); })}
       {diagrams && <NewDiagram editor={editor} label={label} source={diagrams} button={button} />}
       {button('Undo', <UndoIcon fontSize="small" />, false, () => chain().undo().run(), !state.canUndo)}
       {button('Redo', <RedoIcon fontSize="small" />, false, () => chain().redo().run(), !state.canRedo)}
     </Stack>
+    {state.codeBlock && (
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', borderBottom: 1, borderColor: 'divider', bgcolor: 'action.hover', px: 1, py: 0.5 }}>
+        <Typography variant="caption" color="text.secondary">Code language:</Typography>
+        <TextField
+          size="small"
+          placeholder="e.g. typescript, json, bash"
+          value={state.codeLanguage}
+          onChange={e => editor.chain().updateAttributes('codeBlock', { language: e.target.value.trim() || null }).run()}
+          slotProps={{ htmlInput: { 'aria-label': 'Code block language' } }}
+          sx={{ width: 220, bgcolor: 'background.paper' }}
+        />
+      </Stack>
+    )}
     {linking !== null && (
       <Stack direction="row" spacing={1} useFlexGap
         sx={{ flexWrap: 'wrap', alignItems: 'center', borderBottom: 1, borderColor: 'divider', bgcolor: 'action.hover', px: 1, py: 0.75 }}>
@@ -355,6 +502,39 @@ function Toolbar({ editor, label, assets, diagrams }: { editor: Editor; label: s
               editor.chain().focus().insertContent({ type: 'image', attrs: { assetId: a.id, alt: a.alt || a.title } }).run();
             }} />
         )}
+      </Dialog>
+    )}
+    {assets && (
+      <Dialog open={pickingEntry} title="Embed an entry" onClose={() => setPickingEntry(false)}
+        actions={<Button variant="outlined" onClick={() => setPickingEntry(false)}>Cancel</Button>}>
+        <Stack spacing={1.5} sx={{ pt: 0.5 }}>
+          <TextField
+            size="small"
+            label="Search entries"
+            value={entryQuery}
+            onChange={e => setEntryQuery(e.target.value)}
+            fullWidth
+          />
+          <List dense sx={{ maxHeight: 300, overflowY: 'auto' }}>
+            {entryOptions.map(item => (
+              <ListItemButton
+                key={item.id}
+                onClick={() => {
+                  setPickingEntry(false);
+                  editor.chain().focus().insertContent({
+                    type: 'embeddedEntry',
+                    attrs: { entryId: item.id, contentTypeUid: item.contentTypeUid, title: item.title },
+                  }).run();
+                }}
+              >
+                <ListItemText primary={item.title} secondary={item.contentTypeUid} />
+              </ListItemButton>
+            ))}
+            {entryOptions.length === 0 && (
+              <Typography variant="body2" color="text.secondary" sx={{ p: 1 }}>No matching entries found.</Typography>
+            )}
+          </List>
+        </Stack>
       </Dialog>
     )}
     </>

@@ -5,6 +5,8 @@ import { ProtectedRoute } from './components/ProtectedRoute';
 import { ColorSchemeSync } from './components/ColorSchemeSync';
 import { RouteErrorBoundary } from './components/ErrorBoundary';
 import { LoginPage } from './pages/LoginPage';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { HomePage } from './pages/HomePage';
 import { TeamPage } from './pages/TeamPage';
 import { ProjectPage } from './pages/project/ProjectPage';
@@ -32,6 +34,8 @@ function AppRoutes() {
         <ColorSchemeSync />
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/" element={<ProtectedRoute><HomePage /></ProtectedRoute>} />
           <Route path="/teams/:teamId" element={<ProtectedRoute><TeamPage /></ProtectedRoute>} />
           <Route path="/teams/:teamId/sections/:uid" element={<ProtectedRoute><SectionBuilderPage /></ProtectedRoute>} />

@@ -143,10 +143,10 @@ function codeSpan(text: string): string {
   return `${fence}${pad}${text}${pad}${fence}`;
 }
 
-function codeBlock(text: string): string {
+function codeBlock(text: string, language?: string): string {
   const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map(m => m.length));
   const fence = '`'.repeat(longest + 1);
-  return `${fence}\n${text}\n${fence}`;
+  return `${fence}${language ?? ''}\n${text}\n${fence}`;
 }
 
 // ── Rich text ───────────────────────────────────────────────────────────────────────
@@ -198,6 +198,18 @@ function richBlocks(blocks: RichBlockIR[], media: MarkdownMedia): string[] {
         const body = richBlocks(b.blocks, media).join('\n\n');
         return body ? [body.split('\n').map(l => (l ? `> ${l}` : '>')).join('\n')] : [];
       }
+      case 'codeBlock':
+        return [codeBlock(b.code, b.language)];
+      case 'table': {
+        if (!b.rows.length) return [];
+        const cellLine = (cellBlocks: RichBlockIR[]) => richBlocks(cellBlocks, media).join(' ').replace(/\n+/g, ' ').trim();
+        const [first, ...rest] = b.rows;
+        const header = first!.cells.map(c => cellLine(c.blocks));
+        const rows = rest.map(r => r.cells.map(c => cellLine(c.blocks)));
+        return [table(header, rows, false)];
+      }
+      case 'embeddedEntry':
+        return [`> **Embedded entry:** ${escapeMarkdown(b.title || b.entryId)}`];
       case 'image':
         return b.src ? [figure(b.alt || (isDiagramId(b.assetId) ? 'Diagram' : ''), media.add(b.assetId, b.src), b.caption)] : [];
     }
@@ -315,7 +327,7 @@ export function markdownData(
       return img ? new MarkdownText(() => figure(f.displayName, media.add((v as { id: string }).id, img.src), captionOf(v))) : '';
     }
     if (f.type === 'rich_text') {
-      return isRichTextDoc(v) && !isRichTextEmpty(v) ? new MarkdownText(() => richTextMarkdown(withImages(richTextToIR(v), images), media)) : '';
+      return isRichTextDoc(v) && !isRichTextEmpty(v) ? new MarkdownText(() => richTextMarkdown(withImages(richTextToIR(v), images, refs), media)) : '';
     }
     // Written again from what documents print, so nothing else gets through (HTML stays text).
     if (isMarkdownField(f)) {

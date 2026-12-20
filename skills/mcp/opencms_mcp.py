@@ -682,6 +682,16 @@ TOOLS: list[dict] = [
                      "headers": OBJ("create: custom HTTP headers sent on every delivery"),
                      "delivery_id": S("retry_delivery: the delivery's id"),
                      "changes": OBJ("update")}, "required": ["project"]}},
+    {"name": "opencms_notification_channels",
+     "description": "A project's outbound Slack or Microsoft Teams notification channels: action list, create (name, type = slack | teams, "
+                    "webhook_url, events such as review_requested, entry.published), update (channel, changes), test (sends a test message) or delete.",
+     "inputSchema": {"type": "object", "properties": {"project": PROJECT,
+                     "action": S("default list", enum=["list", "create", "update", "test", "delete"]),
+                     "channel": S("id or name"), "name": S("create"),
+                     "type": S("create: slack or teams", enum=["slack", "teams"]),
+                     "webhook_url": S("create: incoming webhook URL"),
+                     "events": {"type": "array", "items": {"type": "string"}, "description": "create: event names"},
+                     "changes": OBJ("update")}, "required": ["project"]}},
     {"name": "opencms_types",
      "description": "Save the TypeScript types of what the Delivery API returns for a project's content, as a .ts file for a website's code.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "out_dir": S("where to save it")}, "required": ["project"]}},
@@ -1116,6 +1126,15 @@ def call_tool(name: str, a: dict):
         if action == "test": return g.test_webhook(p, ref)
         if action == "deliveries": return g.webhook_deliveries(p, ref)
         if action == "retry_delivery": return g.retry_webhook_delivery(p, ref, a["delivery_id"])
+        raise OpenCMSError(400, f"Unknown action {action}")
+    if name == "opencms_notification_channels":
+        action, p = a.get("action") or "list", pid()
+        if action == "list": return g.notification_channels(p)
+        if action == "create": return g.create_notification_channel(p, a["name"], a["type"], a["webhook_url"], a["events"])
+        ref = a["channel"]
+        if action == "update": return g.update_notification_channel(p, ref, a.get("changes") or {})
+        if action == "test": return g.test_notification_channel(p, ref)
+        if action == "delete": return g.delete_notification_channel(p, ref)
         raise OpenCMSError(400, f"Unknown action {action}")
     if name == "opencms_types":
         saved = g.types(pid(), local_path(a["out_dir"]) if a.get("out_dir") else None)
