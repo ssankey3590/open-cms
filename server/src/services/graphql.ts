@@ -43,7 +43,7 @@ import { HttpError } from '../http/errors';
 import { assetsByIds, deliveryAsset, expandAssets } from './assets';
 import { QueryError, buildFilter, parseOrder } from './deliveryQuery';
 import { notTrashed } from './entries';
-import { chainFor, projectLocales } from './locales';
+import { chainFor, projectLocales, publishedLocaleFilter, resolvePublishedChain } from './locales';
 import { deliveryEntry, draftDeliveryEntry } from './publishing';
 
 export const GRAPHQL_LIMITS = { maxQueryLength: 20_000, maxTokens: 5_000, maxDepth: 15, maxFields: 1_000, maxRootFields: 20, maxLimit: 100, maxSkip: 10_000 } as const;
@@ -528,12 +528,13 @@ export function buildSchema(model: Model): { schema: GraphQLSchema; where: Map<s
       },
     });
     const locale = { type: GraphQLString, description: 'e.g. fr-fr; values fall back to the default locale' };
+    const strictLocale = { type: GraphQLBoolean, description: 'When true, only return entries directly published in the requested locale (no fallback)' };
 
     query[unique(camel(ct.uid), rootNames)] = {
       type,
       description: ct.singleton ? `The ${ct.title} singleton entry` : `One ${ct.title} entry`,
-      args: { id: { type: ct.singleton ? GraphQLID : nn(GraphQLID) }, locale },
-      resolve: async (_s, args: { id?: string | null; locale?: string | null }, ctx) => {
+      args: { id: { type: ct.singleton ? GraphQLID : nn(GraphQLID) }, locale, strictLocale },
+      resolve: async (_s, args: { id?: string | null; locale?: string | null; strictLocale?: boolean | null }, ctx) => {
         const chain = localeChain(ctx, args.locale);
         let doc: PublishedEntryDoc | EntryDoc | null;
         if (args.id) {
@@ -549,8 +550,12 @@ export function buildSchema(model: Model): { schema: GraphQLSchema; where: Map<s
           return null;
         }
         if (!doc) return null;
-        const [entry] = await deliver(ctx, [doc], chain, ctx.preview);
-        return { entry: entry!, chain };
+        const effectiveChain = ctx.preview
+          ? chain
+          : resolvePublishedChain((doc as PublishedEntryDoc).publishedLocales, chain, !!args.strictLocale);
+        if (!effectiveChain) return null;
+        const [entry] = await deliver(ctx, [doc], effectiveChain, ctx.preview);
+        return { entry: entry!, chain: effectiveChain };
       },
     };
     query[unique(`${camel(ct.uid)}List`, rootNames)] = {
@@ -562,12 +567,13 @@ export function buildSchema(model: Model): { schema: GraphQLSchema; where: Map<s
         limit: { type: GraphQLInt, defaultValue: 25, description: `At most ${GRAPHQL_LIMITS.maxLimit}` },
         skip: { type: GraphQLInt, defaultValue: 0 },
         locale,
+        strictLocale,
       },
-      resolve: async (_s, args: { where?: Values | null; order?: { field: string; direction: 'ASC' | 'DESC' }[] | null; limit: number; skip: number; locale?: string | null }, ctx) => {
+      resolve: async (_s, args: { where?: Values | null; order?: { field: string; direction: 'ASC' | 'DESC' }[] | null; limit: number; skip: number; locale?: string | null; strictLocale?: boolean | null }, ctx) => {
         if (args.limit < 1 || args.limit > GRAPHQL_LIMITS.maxLimit) throw new GraphQLError(`limit must be 1 to ${GRAPHQL_LIMITS.maxLimit}`, { extensions: { code: 'BAD_USER_INPUT' } });
         if (args.skip < 0 || args.skip > GRAPHQL_LIMITS.maxSkip) throw new GraphQLError(`skip must be 0 to ${GRAPHQL_LIMITS.maxSkip}`, { extensions: { code: 'BAD_USER_INPUT' } });
         const chain = localeChain(ctx, args.locale);
-        const queryOpts = { preview: ctx.preview };
+        const queryOpts = { preview: ctx.preview, locale: chain[0], defaultLocale: chain[chain.length - 1] };
         let filter, sort;
         try {
           filter = buildFilter(args.where ? toRestWhere(args.where, whereType.name, where) : {}, resolved, { ...queryOpts, taxonomies: ctx.model.taxonomyMap });
@@ -581,10 +587,16 @@ export function buildSchema(model: Model): { schema: GraphQLSchema; where: Map<s
           const entries = await deliver(ctx, docs, chain, true);
           return { items: entries.map(entry => ({ entry, chain })), total: () => ctx.repos.entries.countDocuments(q) };
         }
-        const q = { $and: [{ environment: ctx.environment, contentTypeUid: ct.uid }, filter] };
+        const localeVis = publishedLocaleFilter(chain, !!args.strictLocale);
+        const q = { $and: [{ environment: ctx.environment, contentTypeUid: ct.uid }, localeVis, filter] };
         const docs = await ctx.repos.published.find(q).sort(sort).skip(args.skip).limit(args.limit).toArray();
-        const entries = await deliver(ctx, docs, chain);
-        return { items: entries.map(entry => ({ entry, chain })), total: () => ctx.repos.published.countDocuments(q) };
+        const items: EntryNode[] = [];
+        for (const doc of docs) {
+          const effectiveChain = resolvePublishedChain(doc.publishedLocales, chain, !!args.strictLocale) ?? chain;
+          const [entry] = await deliver(ctx, [doc], effectiveChain);
+          items.push({ entry: entry!, chain: effectiveChain });
+        }
+        return { items, total: () => ctx.repos.published.countDocuments(q) };
       },
     };
   }

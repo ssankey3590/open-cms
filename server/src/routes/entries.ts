@@ -1,7 +1,7 @@
 import express, { Router, type Request, type Response } from 'express';
 import { ObjectId, type Filter } from 'mongodb';
 import { z } from 'zod';
-import { BULK_ACTIONS, BULK_LIMIT, ENTRY_ID_PATTERN, ENTRY_SORTS, PUBLISH_STATUSES, RECOUNT_ORDERS, ENTRY_LIST_MAX, ENTRY_SPREADSHEET_LIMITS, SCHEDULE_ACTIONS, SPREADSHEET_TYPES, UID_PATTERN, bulkActionProblem, fixedShapeOf, keepTranslated, libraryField, resolveSchema, isWorkflowStage, stageLabel, staleEnvironments, searchExcerpt, spreadsheetColumns, stageAfterEdit, toUid, translatableFields, withBlockGroups, withoutForeignGroups, type EntrySort, type WorkflowStage } from '@opencms/shared';
+import { BULK_ACTIONS, BULK_LIMIT, ENTRY_ID_PATTERN, ENTRY_SORTS, PUBLISH_STATUSES, RECOUNT_ORDERS, ENTRY_LIST_MAX, ENTRY_SPREADSHEET_LIMITS, SCHEDULE_ACTIONS, SPREADSHEET_TYPES, UID_PATTERN, bulkActionProblem, fixedShapeOf, keepTranslated, libraryField, resolveSchema, isWorkflowStage, stageLabel, staleEnvironments, searchExcerpt, spreadsheetColumns, toUid, translatableFields, translationCoverage, withBlockGroups, withoutForeignGroups, type EntrySort, type WorkflowStage } from '@opencms/shared';
 import { withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import type { ContentTypeDoc, EntryDoc } from '../db/schema';
@@ -160,10 +160,14 @@ router.get('/', canRead, async (req: Request, res: Response) => {
     }
   }
 
+  const projLoc = projectLocales(req.project!);
+  const multiLocale = projLoc.locales.length > 1;
+  const allLocaleCodes = projLoc.locales.map(l => l.code);
+
   const filter: Filter<EntryDoc> = and.length === 1 ? and[0]! : { $and: and };
   const ordering = sortSpec(query.sort);
   const cursor = repos.entries
-    .find(filter, { projection: { fields: 0, translations: 0 } })
+    .find(filter, { projection: multiLocale ? { fields: 0 } : { fields: 0, translations: 0 } })
     .sort(ordering.sort)
     .skip(query.offset)
     .limit(query.limit);
@@ -172,9 +176,10 @@ router.get('/', canRead, async (req: Request, res: Response) => {
   const [entries, total, contentTypes] = await Promise.all([
     cursor.toArray(),
     repos.entries.countDocuments(filter),
-    repos.contentTypes.find({}, { projection: { uid: 1, title: 1 } }).toArray(),
+    repos.contentTypes.find({}, { projection: multiLocale ? { uid: 1, title: 1, schema: 1 } : { uid: 1, title: 1 } }).toArray(),
   ]);
   const titles = new Map(contentTypes.map(ct => [ct.uid, ct.title]));
+  const schemasByUid = new Map(contentTypes.map(ct => [ct.uid, ct.schema ?? []]));
   const [names, published] = await Promise.all([
     userNames(entries.flatMap(e => [e.createdBy, e.updatedBy])),
     publishedStatus(repos, entries.map(e => e._id)),
@@ -185,6 +190,9 @@ router.get('/', canRead, async (req: Request, res: Response) => {
     items: entries.map(e => {
       const pub = published.get(e._id.toHexString()) ?? [];
       const staleIn = staleEnvironments(e.version, pub);
+      const publishedLocalesMap = multiLocale
+        ? Object.fromEntries(pub.map(p => [p.environment, p.publishedLocales ?? allLocaleCodes]))
+        : undefined;
       return {
         id: e._id.toHexString(),
         title: e.title,
@@ -200,6 +208,10 @@ router.get('/', canRead, async (req: Request, res: Response) => {
         publishedIn: pub.map(p => p.environment),
         staleIn,
         hasUnpublishedChanges: staleIn.length > 0,
+        ...(multiLocale && {
+          publishedLocales: publishedLocalesMap,
+          translationStatus: translationCoverage(schemasByUid.get(e.contentTypeUid) ?? [], projLoc.locales, projLoc.defaultLocale, e.translations, publishedLocalesMap),
+        }),
         // Where the search found it, when not in its title.
         ...(query.q && !foundIn(e.title, query.q) && { match: searchExcerpt(e.search, query.q) ?? undefined }),
       };
@@ -517,26 +529,25 @@ async function saveTranslation(req: Request<{ entryId: string; locale: string }>
   }
   if (!values || Object.keys(translations[locale] ?? {}).length === 0) delete translations[locale];
 
+  // Independent translation editing: updating a non-default locale keeps the entry's
+  // default-locale workflow stage intact while still bumping version, history, and search.
   const next: EntryDoc = {
     ...current, translations, assetIds: assetIdsOf(ctx, current.fields, translations),
     referencedIds: referencedIdsOf(ctx.resolved, current.fields, translations),
-    workflowStage: stageAfterEdit(current.workflowStage), version: current.version + 1, updatedBy: req.user!.id, updatedAt: new Date(),
+    workflowStage: current.workflowStage, version: current.version + 1, updatedBy: req.user!.id, updatedAt: new Date(),
   };
   const search = setSearch(searchOf(ctx.resolved, next, await loadTaxonomyMap(repos)));
   await withTransaction(async session => {
     const result = await repos.entries.updateOne(
       { _id: current._id, version },
       {
-        $set: { translations, assetIds: next.assetIds, referencedIds: next.referencedIds, workflowStage: next.workflowStage, updatedBy: next.updatedBy, updatedAt: next.updatedAt, ...search.$set },
+        $set: { translations, assetIds: next.assetIds, referencedIds: next.referencedIds, updatedBy: next.updatedBy, updatedAt: next.updatedAt, ...search.$set },
         ...(search.$unset && { $unset: search.$unset }), $inc: { version: 1 },
       },
       { session },
     );
     if (result.matchedCount === 0) throw staleEntry();
     await recordEntryVersion(repos, next, 'updated', req.user!.id, session);
-    if (next.workflowStage !== current.workflowStage) {
-      await recordAudit(audit(req, 'entry.workflow_changed', next, { from: current.workflowStage, to: next.workflowStage, byEdit: true }), session);
-    }
   });
   return entryDto(next, ctx, req.access!, req.user!.id);
 }
@@ -595,12 +606,13 @@ router.get('/:entryId/publish-check', canRead, async (req: Request<{ entryId: st
 const publishBody = z.object({
   environments: z.array(z.string()).min(1).max(20),
   version: z.number().int().positive(),   // the version the user saw; stale → 409
+  locales: z.array(z.string().min(1).max(40)).min(1).max(50).optional(),
   includeReferences: z.boolean().optional(),
   referenceIds: z.array(z.string().regex(ENTRY_ID_PATTERN)).max(100).optional(),
 });
 
 // POST /entries/:entryId/publish — copies the saved version into each environment,
-// optionally publishing unpublished/outdated referenced entries atomically in one transaction.
+// optionally scoped to specific locales and/or publishing referenced entries atomically.
 router.post('/:entryId/publish', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
   const body = parseBody(publishBody, req.body);
   const repos = forProject(req.project!._id);
@@ -608,6 +620,7 @@ router.post('/:entryId/publish', canRead, async (req: Request<{ entryId: string 
   const envs = await checkEnvironments(repos, body.environments);
   const { publishedReferences } = await publishWithReferencesAs(entry, req.access!, req.user!.id, envs, {
     version: body.version,
+    locales: body.locales,
     includeReferences: body.includeReferences,
     referenceIds: body.referenceIds,
   });
@@ -618,14 +631,17 @@ router.post('/:entryId/publish', canRead, async (req: Request<{ entryId: string 
   });
 });
 
-const unpublishBody = z.object({ environments: z.array(z.string()).min(1).max(20) });
+const unpublishBody = z.object({
+  environments: z.array(z.string()).min(1).max(20),
+  locales: z.array(z.string().min(1).max(40)).min(1).max(50).optional(),
+});
 
 // POST /entries/:entryId/unpublish
 router.post('/:entryId/unpublish', canRead, async (req: Request<{ entryId: string }>, res: Response) => {
   const body = parseBody(unpublishBody, req.body);
   const repos = forProject(req.project!._id);
   const entry = await loadEntry(repos, parseId(req.params.entryId));
-  await unpublishAs(entry, req.access!, req.user!.id, await checkEnvironments(repos, body.environments));
+  await unpublishAs(entry, req.access!, req.user!.id, await checkEnvironments(repos, body.environments), { locales: body.locales });
   res.json(await entryDto(entry, await contextFor(req, entry.contentTypeUid), req.access!, req.user!.id));
 });
 

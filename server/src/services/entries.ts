@@ -13,6 +13,7 @@ import {
   collectReferences,
   entryErrors,
   resolveSchema,
+  translationCoverage,
   type FieldDef,
   type Translations,
 } from '@opencms/shared';
@@ -205,19 +206,29 @@ export async function entryDto(entry: EntryDoc, ctx: ContentTypeContext, access:
   const repos = forProject(entry.projectId);
   const [names, published, referenced, assets, project, diagrams, taxonomies] = await Promise.all([
     userNames([entry.createdBy, entry.updatedBy]),
-    repos.published.find({ entryId: entry._id }, { projection: { environment: 1, entryVersion: 1, publishedAt: 1 } }).toArray(),
+    repos.published.find({ entryId: entry._id }, { projection: { environment: 1, entryVersion: 1, publishedAt: 1, publishedLocales: 1 } }).toArray(),
     referencedEntries(repos, ctx, entry.fields),
     assetsByIds(repos, [entry.fields, ...Object.values(entry.translations ?? {})].flatMap(f => collectAssets(ctx.resolved, f).map(u => u.id))),
     collections().projects.findOne({ _id: entry.projectId }, { projection: { locales: 1, defaultLocale: 1 } }),
     diagramImages(repos, [entry.fields, ...Object.values(entry.translations ?? {})].flatMap(f => collectDiagrams(ctx.resolved, f).map(d => d.value.id ?? ''))),
     loadTaxonomyMap(repos),
   ]);
+  const projLoc = projectLocales(project ?? {});
+  const allCodes = projLoc.locales.map(l => l.code);
+  const multiLocale = projLoc.locales.length > 1;
+  const publishedLocalesMap = multiLocale
+    ? Object.fromEntries(published.map(p => [p.environment, p.publishedLocales ?? allCodes]))
+    : undefined;
   return {
     id: entry._id.toHexString(),
     title: entry.title,
     fields: entry.fields,
     translations: entry.translations ?? {},
-    ...projectLocales(project ?? {}),   // locales and defaultLocale
+    ...projLoc,   // locales and defaultLocale
+    ...(multiLocale && {
+      publishedLocales: publishedLocalesMap,
+      translationStatus: translationCoverage(ctx.resolved, projLoc.locales, projLoc.defaultLocale, entry.translations, publishedLocalesMap),
+    }),
     version: entry.version,
     idCounters: entry.idCounters ?? {},   // the highest number each list with an Auto ID has given out
     workflowStage: entry.workflowStage,
@@ -243,8 +254,11 @@ export async function entryDto(entry: EntryDoc, ctx: ContentTypeContext, access:
     updatedBy: person(entry.updatedBy, names),
     createdAt: entry.createdAt,
     updatedAt: entry.updatedAt,
-    // Where it is live, and which version.
-    published: published.map(p => ({ environment: p.environment, version: p.entryVersion, publishedAt: p.publishedAt })),
+    // Where it is live, and which version (and which locales when partial).
+    published: published.map(p => ({
+      environment: p.environment, version: p.entryVersion, publishedAt: p.publishedAt,
+      ...(p.publishedLocales && { locales: p.publishedLocales }),
+    })),
     actions: entryActions(entry, access, userId),
   };
 }

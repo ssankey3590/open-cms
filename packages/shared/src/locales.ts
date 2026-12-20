@@ -74,3 +74,42 @@ export function localizedValues(schema: FieldDef[], fields: EntryValues, transla
 export function keepTranslated(schema: FieldDef[], values: EntryValues): EntryValues {
   return Object.fromEntries(translatableFields(schema).filter(f => values[f.uid] !== undefined && isFilled(values[f.uid])).map(f => [f.uid, values[f.uid]]));
 }
+
+export type LocaleTranslationStatus = 'missing' | 'partial' | 'complete';
+
+export interface LocaleStatusSummary {
+  locale: string;
+  status: LocaleTranslationStatus;
+  filled: number;
+  total: number;
+  publishedIn: string[];
+}
+
+// Per-locale translation coverage for every non-default locale: counts filled translatable
+// top-level fields against total translatable fields, plus which environments publish it.
+export function translationCoverage(
+  schema: FieldDef[],
+  locales: Locale[],
+  defaultLocale: string,
+  translations: Translations | undefined,
+  publishedLocalesByEnv?: Record<string, string[]>,
+): LocaleStatusSummary[] {
+  const fields = translatableFields(schema);
+  const total = fields.length;
+  const envEntries = publishedLocalesByEnv ? Object.entries(publishedLocalesByEnv) : [];
+  return locales
+    .filter(l => l.code !== defaultLocale)
+    .map(l => {
+      const t = translations?.[l.code];
+      let filled = 0;
+      if (t) {
+        for (const f of fields) {
+          const v = t[f.uid];
+          if (v !== undefined && isFilled(v)) filled++;
+        }
+      }
+      const status: LocaleTranslationStatus = total === 0 || filled >= total ? 'complete' : filled === 0 ? 'missing' : 'partial';
+      const publishedIn = envEntries.filter(([, codes]) => codes.includes(l.code)).map(([env]) => env);
+      return { locale: l.code, status, filled, total, publishedIn };
+    });
+}

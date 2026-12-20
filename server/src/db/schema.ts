@@ -357,6 +357,9 @@ export interface PublishedEntryDoc {
   title: string;
   fields: Record<string, unknown>;   // validated against the schema; hidden fields left out
   translations?: Translations;       // published together with the entry
+  // Per-locale publishing: when set, only these locales are live in this environment.
+  // Omitted/undefined = all project locales are live (backwards compatible).
+  publishedLocales?: string[];
   assetIds?: ObjectId[];
   publishedBy: ObjectId;
   publishedAt: Date;

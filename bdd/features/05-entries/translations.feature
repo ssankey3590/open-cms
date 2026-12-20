@@ -106,20 +106,35 @@ Feature: Translating an entry
       """
     Then the request succeeds
 
-  Scenario: Translating is an edit: it's in the history, and returns an approved entry to draft
+  Scenario: Translating is recorded in history without demoting an approved entry
     Given the entry "Mug" has been approved
     When "Eddie Editor" saves the "fr-fr" translation of the entry "Mug" with:
       """
       { "title": "Tasse" }
       """
     Then the request succeeds
-    And the entry "Mug" has the stage "draft"
+    And the entry "Mug" has the stage "approved"
     And the history of the entry "Mug" is:
       | version | change        | stage     | by               |
-      | 4       | saved         | Draft     | Eddie Editor     |
+      | 4       | saved         | Approved  | Eddie Editor     |
       | 3       | stage changed | Approved  | Olive Owner      |
       | 2       | stage changed | In review | Olive Owner      |
       | 1       | created       | Draft     | Cora Contributor |
+
+  Scenario: Entry list and detail report per-locale translation status
+    Given the entry "Mug" has been translated to "fr-fr":
+      """
+      { "title": "Tasse", "summary": "Une tasse" }
+      """
+    When "Olive Owner" sends GET "/api/projects/{project}/entries"
+    Then the request succeeds
+    And the response contains:
+      """
+      { "items": [{ "title": "Mug", "translationStatus": [
+        { "locale": "fr-fr", "status": "partial", "filled": 2, "total": 3, "publishedIn": [] },
+        { "locale": "fr-ca", "status": "missing", "filled": 0, "total": 3, "publishedIn": [] }
+      ] }] }
+      """
 
   Scenario: Removing a translation
     Given the entry "Mug" has been translated to "fr-fr":

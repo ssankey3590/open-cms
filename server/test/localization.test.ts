@@ -86,13 +86,14 @@ describe('translations', () => {
     expect(removed.body).toMatchObject({ version: 3, translations: {} });
   });
 
-  it('follow the entry\'s rules: edit rights, and an approved entry goes back to draft', async () => {
+  it('keep the default locale workflow stage intact when editing a translation', async () => {
     const { owner, editor } = await setup();
     const { id } = (await owner.post('/entries', { contentType: 'product', fields: { title: 'Mug' } })).body;
     await owner.post(`/entries/${id}/workflow`, { to: 'in_review', version: 1 }).expect(200);
     await editor.post(`/entries/${id}/workflow`, { to: 'approved', version: 2 }).expect(200);
-    const res = await editor.put(`/entries/${id}/translations/fr-fr`, { fields: { title: 'Tasse' }, version: 3 });
-    expect(res.body.workflowStage).toBe('draft');
+    const res = await editor.put(`/entries/${id}/translations/fr-fr`, { fields: { title: 'Tasse' }, version: 3 }).expect(200);
+    expect(res.body.workflowStage).toBe('approved');
+    expect(res.body.version).toBe(4);
   });
 
   it('count files used only in a translation as used', async () => {
@@ -145,5 +146,67 @@ describe('the Delivery API in a locale', () => {
     expect((await get('/content-types/product/entries?locale=fr-fr')).body.entries[0].fields.title).toBe('Tasse');
     expect((await get(`/content-types/product/entries/${id}?locale=de-de`)).status).toBe(400);
     expect((await get('/locales')).body).toEqual({ defaultLocale: 'en-us', locales: LOCALES });
+  });
+
+  it('supports per-locale publishing, unpublishing, delivery fallback, strictLocale, and localized where/order', async () => {
+    const { owner } = await setup();
+    const a = (await owner.post('/entries', { contentType: 'product', fields: { title: 'Apple', summary: 'Red fruit', price: 3 } })).body.id;
+    await owner.put(`/entries/${a}/translations/fr-fr`, { fields: { title: 'Pomme', summary: 'Fruit rouge' }, version: 1 }).expect(200);
+    const b = (await owner.post('/entries', { contentType: 'product', fields: { title: 'Zebra', summary: 'Striped', price: 10 } })).body.id;
+    await owner.put(`/entries/${b}/translations/fr-fr`, { fields: { title: 'Abricot' }, version: 1 }).expect(200);
+
+    // Publish only fr-fr for entry a, and all locales for entry b
+    const pubA = await owner.post(`/entries/${a}/publish`, { environments: ['production'], version: 2, locales: ['fr-fr'] }).expect(200);
+    expect(pubA.body.publishedLocales).toEqual({ production: ['fr-fr'] });
+    expect(pubA.body.translationStatus).toEqual([
+      { locale: 'fr-fr', status: 'partial', filled: 2, total: 3, publishedIn: ['production'] },
+      { locale: 'fr-ca', status: 'missing', filled: 0, total: 3, publishedIn: [] },
+    ]);
+    await owner.post(`/entries/${b}/publish`, { environments: ['production'], version: 2 }).expect(200);
+
+    // Entry list includes publishedLocales & translationStatus
+    const list = (await owner.get('/entries')).body;
+    const itemA = list.items.find((i: { id: string }) => i.id === a);
+    expect(itemA.publishedLocales).toEqual({ production: ['fr-fr'] });
+    expect(itemA.translationStatus).toEqual([
+      { locale: 'fr-fr', status: 'partial', filled: 2, total: 3, publishedIn: ['production'] },
+      { locale: 'fr-ca', status: 'missing', filled: 0, total: 3, publishedIn: [] },
+    ]);
+
+    const token = (await owner.post('/tokens', { name: 'Site', environment: 'production' })).body.token as string;
+    const get = (p: string) => api().get(`/v1/delivery${p}`).set('Authorization', `Bearer ${token}`);
+
+    // Entry a is NOT published in en-us → 404 on single, excluded from list
+    expect((await get(`/content-types/product/entries/${a}`)).status).toBe(404);
+    expect((await get('/content-types/product/entries')).body.entries.map((e: { id: string }) => e.id)).toEqual([b]);
+
+    // Entry a IS published in fr-fr; fr-ca falls back to fr-fr unless strictLocale=true
+    const frA = (await get(`/content-types/product/entries/${a}?locale=fr-fr`)).body.entry;
+    expect(frA).toMatchObject({ locale: 'fr-fr', fields: { title: 'Pomme', summary: 'Fruit rouge' } });
+    const caFallback = (await get(`/content-types/product/entries/${a}?locale=fr-ca`)).body.entry;
+    expect(caFallback).toMatchObject({ locale: 'fr-fr', fields: { title: 'Pomme' } });
+    expect((await get(`/content-types/product/entries/${a}?locale=fr-ca&strictLocale=true`)).status).toBe(404);
+
+    // Localized where & order in fr-fr: Abricot < Pomme (whereas in English Apple < Zebra)
+    const orderedFr = (await get('/content-types/product/entries?locale=fr-fr&order=title')).body.entries;
+    expect(orderedFr.map((e: { fields: { title: string } }) => e.fields.title)).toEqual(['Abricot', 'Pomme']);
+    const whereFr = (await get(`/content-types/product/entries?locale=fr-fr&where=${encodeURIComponent(JSON.stringify({ title: { $startsWith: 'Pom' } }))}`)).body.entries;
+    expect(whereFr.map((e: { id: string }) => e.id)).toEqual([a]);
+
+    // Merge-publish en-us onto entry a without clobbering fr-fr
+    await owner.post(`/entries/${a}/publish`, { environments: ['production'], version: 2, locales: ['en-us'] }).expect(200);
+    expect((await get(`/content-types/product/entries/${a}`)).body.entry.fields.title).toBe('Apple');
+    expect((await get(`/content-types/product/entries/${a}?locale=fr-fr`)).body.entry.fields.title).toBe('Pomme');
+
+    // Unpublish only fr-fr from entry a → en-us remains live
+    const unpubFr = await owner.post(`/entries/${a}/unpublish`, { environments: ['production'], locales: ['fr-fr'] }).expect(200);
+    expect(unpubFr.body.publishedLocales).toEqual({ production: ['en-us'] });
+    expect((await get(`/content-types/product/entries/${a}`)).status).toBe(200);
+    expect((await get(`/content-types/product/entries/${a}?locale=fr-fr&strictLocale=true`)).status).toBe(404);
+
+    // Unpublish last remaining locale (en-us) → removes PublishedEntryDoc completely
+    const unpubEn = await owner.post(`/entries/${a}/unpublish`, { environments: ['production'], locales: ['en-us'] }).expect(200);
+    expect(unpubEn.body.published).toEqual([]);
+    expect((await get(`/content-types/product/entries/${a}`)).status).toBe(404);
   });
 });

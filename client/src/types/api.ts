@@ -2,7 +2,7 @@
 import type {
   AssetKind, BlockDef, IncomingReferenceItem, NotificationType, PublishCheckItem, PublishCheckSummary, ReleaseAction, ReleaseItemState, ReleaseProblem, ReleaseStatus,
   DocumentTemplateDef, EntryValues, FieldDef, FormLayout, LayoutIssue, MemberRole, OrgRole, OutputFormat, Permission, SchemaChange, SchemaIssue, TemplateKind,
-  CustomStage, IdCounters, Locale, ScheduleAction, ScheduledStatus, SearchPart, TaxonomyMap, TaxonomyTerm, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
+  CustomStage, IdCounters, Locale, LocaleStatusSummary, ScheduleAction, ScheduledStatus, SearchPart, TaxonomyMap, TaxonomyTerm, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
 export interface User {
@@ -397,6 +397,8 @@ export interface Entry {
   translations: Translations;      // other locales' translated fields
   locales: Locale[];
   defaultLocale: string;
+  publishedLocales?: Record<string, string[]>;
+  translationStatus?: LocaleStatusSummary[];
   // The current content type, global fields resolved.
   contentType: { uid: string; title: string; titleField: string; urlPattern: string | null; singleton?: boolean; version: number; schema: FieldDef[]; formLayout: FormLayout };
   createdBy: Person;
@@ -407,8 +409,8 @@ export interface Entry {
   actions: EntryActions;
 }
 
-// Where an entry is live, and which of its versions.
-export interface PublishedIn { environment: string; version: number; publishedAt: string }
+// Where an entry is live, and which of its versions (and which locales when partial).
+export interface PublishedIn { environment: string; version: number; publishedAt: string; locales?: string[] }
 
 export interface EntrySummary {
   id: string;
@@ -423,6 +425,8 @@ export interface EntrySummary {
   updatedAt: string;
   canEdit: boolean;
   publishedIn: string[];
+  publishedLocales?: Record<string, string[]>;
+  translationStatus?: LocaleStatusSummary[];
   staleIn: string[];
   hasUnpublishedChanges: boolean;
   match?: SearchPart;           // with a search: the field it was found in (not the title) and the words around it

@@ -517,10 +517,12 @@ TOOLS: list[dict] = [
                      "required": ["project", "entry_id"]}},
     {"name": "opencms_publish_entry",
      "description": "Publish an entry's saved version to environments (it must pass full validation), so websites get it from the "
-                    "Delivery API, or with unpublish true take it off them. Set with_references true (or pass reference_ids) to "
-                    "also publish unpublished or outdated referenced entries atomically in one transaction.",
+                    "Delivery API, or with unpublish true take it off them. Pass locales to publish or unpublish only specific "
+                    "languages. Set with_references true (or pass reference_ids) to also publish unpublished or outdated "
+                    "referenced entries atomically in one transaction.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT, "entry_id": S("entry id"),
                      "environments": {"type": "array", "items": {"type": "string"}, "description": "environment uids (default [production])"},
+                     "locales": {"type": "array", "items": {"type": "string"}, "description": "optional locale codes to publish or unpublish (omit for all languages)"},
                      "unpublish": {"type": "boolean"},
                      "with_references": {"type": "boolean", "description": "also publish unpublished/outdated referenced entries atomically"},
                      "reference_ids": {"type": "array", "items": {"type": "string"}, "description": "specific referenced entry ids to publish alongside"}},
@@ -937,10 +939,11 @@ def call_tool(name: str, a: dict):
         return g.publish_check(pid(), a["entry_id"], a.get("environment") or "production")
     if name == "opencms_publish_entry":
         envs = a.get("environments") or ["production"]
+        locales = a.get("locales") or None
         if a.get("unpublish"):
-            return g.unpublish(pid(), a["entry_id"], envs)
+            return g.unpublish(pid(), a["entry_id"], envs, locales=locales)
         return g.publish(pid(), a["entry_id"], envs, include_references=bool(a.get("with_references")),
-                         reference_ids=a.get("reference_ids"))
+                         reference_ids=a.get("reference_ids"), locales=locales)
     if name == "opencms_scheduled":
         p, action = pid(), a.get("action") or "list"
         if action == "list": return g.scheduled(p, a.get("entry_id"))

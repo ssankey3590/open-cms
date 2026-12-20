@@ -1801,6 +1801,41 @@ Feature: Claude Desktop's connector
       { "publishedReferences": [{ "title": "Ada" }] }
       """
 
+  Scenario: Publishing and unpublishing specific languages through MCP
+    Given the project delivers content in the locales:
+      | code  | name    |
+      | en-us | English |
+      | fr-fr | French  |
+    And the project has a content type "Poster" with fields:
+      | uid   | name  | type | required | localized |
+      | title | Title | text | yes      | yes       |
+    And "Olive Owner" has created a "Poster" entry with:
+      """
+      { "title": "Lighthouse" }
+      """
+    And "Olive Owner" has translated the entry "Lighthouse" into "fr-fr" with:
+      """
+      { "title": "Phare" }
+      """
+    When Claude Desktop calls the tool "opencms_publish_entry" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Lighthouse}", "environments": ["production"], "locales": ["fr-fr"] }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "publishedLocales": { "production": ["fr-fr"] } }
+      """
+    When Claude Desktop calls the tool "opencms_publish_entry" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Lighthouse}", "environments": ["production"], "locales": ["fr-fr"], "unpublish": true }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "published": [] }
+      """
+
   Scenario: A tool the connector doesn't have
     When Claude Desktop calls the tool "opencms_make_coffee"
     Then the connector replies with the error -32602 "Unknown tool: opencms_make_coffee"

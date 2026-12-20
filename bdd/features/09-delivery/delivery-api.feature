@@ -230,6 +230,41 @@ Feature: The Delivery API
     When the website requests "/content-types/poster/entries?locale=de-de"
     Then the request is refused with status 400 and code "unknown_locale"
 
+  Scenario: Filtering and ordering by translated fields in a locale
+    Given the project delivers content in the locales:
+      | code  | name    | fallback |
+      | en-us | English |          |
+      | fr-fr | French  |          |
+    And the project has a content type "Poster" with fields:
+      | uid   | name  | type | required | localized |
+      | title | Title | text | yes      | yes       |
+    And "Olive Owner" has created a "Poster" entry with:
+      """
+      { "title": "Apple" }
+      """
+    And "Olive Owner" has translated the entry "Apple" into "fr-fr" with:
+      """
+      { "title": "Pomme" }
+      """
+    And the entry "Apple" has been published to "production"
+    And "Olive Owner" has created a "Poster" entry with:
+      """
+      { "title": "Zebra" }
+      """
+    And "Olive Owner" has translated the entry "Zebra" into "fr-fr" with:
+      """
+      { "title": "Abricot" }
+      """
+    And the entry "Zebra" has been published to "production"
+    When the website lists the "poster" entries with:
+      | locale | fr-fr |
+      | order  | title |
+    Then the delivered entries are "Zebra, Apple"
+    When the website lists the "poster" entries with:
+      | locale | fr-fr                          |
+      | where  | {"title":{"$startsWith":"Pom"}} |
+    Then the delivered entries are "Apple"
+
   Scenario: The project's locales
     Given the project delivers content in the locales:
       | code  | name    | fallback |

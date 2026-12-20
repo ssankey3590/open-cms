@@ -25,7 +25,7 @@ import { getStore } from '../services/storage';
 import { projectTypes } from '../services/types';
 import { runGraphQL } from '../services/graphql';
 import { assetsByIds, deliveryAsset, expandAssets } from '../services/assets';
-import { chainFor, projectLocales } from '../services/locales';
+import { chainFor, projectLocales, publishedLocaleFilter, resolvePublishedChain } from '../services/locales';
 import { loadTaxonomyMap } from '../services/taxonomies';
 
 export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -148,6 +148,7 @@ router.get('/content-types/:uid', async (req: Request<{ uid: string }>, res: Res
 // Returns the single published entry of a singleton content type (404 if not a singleton or not published).
 router.get('/content-types/:uid/singleton', async (req: Request<{ uid: string }>, res: Response) => {
   const include = await asQueryError(() => parseInclude(listQuery.shape.include.parse(req.query.include)));
+  const strictLocale = listQuery.shape.strictLocale.parse(req.query.strictLocale) === 'true';
   const ctx = await contextFor(req, req.params.uid);
   if (!ctx.doc.singleton) throw notFound('This content type is not a singleton');
   const p = await repos(req).published.findOne({
@@ -155,8 +156,10 @@ router.get('/content-types/:uid/singleton', async (req: Request<{ uid: string }>
   });
   if (!p) throw notFound('Entry not found');
   const chain = await localeChain(req, req.query.locale);
-  const entry = localizedEntry(p, ctx.resolved, chain);
-  await asQueryError(() => resolveIncludes(repos(req), req.delivery!.environment, ctx.resolved, [entry.fields], include, chain));
+  const effectiveChain = resolvePublishedChain(p.publishedLocales, chain, strictLocale);
+  if (!effectiveChain) throw notFound('Entry not found');
+  const entry = localizedEntry(p, ctx.resolved, effectiveChain);
+  await asQueryError(() => resolveIncludes(repos(req), req.delivery!.environment, ctx.resolved, [entry.fields], include, effectiveChain));
   await expandAssets(repos(req), ctx.resolved, [entry.fields]);
   res.json({ entry });
 });
@@ -169,6 +172,7 @@ const listQuery = z.object({
   count: z.enum(['true', 'false']).optional(),
   include: z.string().max(500).optional(),   // reference paths to resolve: include=author,related
   locale: z.string().max(40).optional(),     // e.g. fr-fr; values fall back to the default locale
+  strictLocale: z.enum(['true', 'false']).optional(), // when true, only entries directly published in `locale`
 });
 
 // Query errors (bad `where`, `order` or `include`) are the client's: 400.
@@ -185,20 +189,23 @@ async function asQueryError<T>(fn: () => Promise<T> | T): Promise<T> {
 router.get('/content-types/:uid/entries', async (req: Request<{ uid: string }>, res: Response) => {
   const query = listQuery.parse(req.query);
   const ctx = await contextFor(req, req.params.uid);
+  const chain = await localeChain(req, query.locale);
+  const strictLocale = query.strictLocale === 'true';
+  const localeOpts = { locale: chain[0], defaultLocale: chain[chain.length - 1] };
   const taxonomies = query.where ? await loadTaxonomyMap(repos(req)) : {};
   const { filter, sort, include } = await asQueryError(() => ({
-    filter: parseWhere(query.where, ctx.resolved, { taxonomies }),
-    sort: parseOrder(query.order, ctx.resolved),
+    filter: parseWhere(query.where, ctx.resolved, { taxonomies, ...localeOpts }),
+    sort: parseOrder(query.order, ctx.resolved, localeOpts),
     include: parseInclude(query.include),
   }));
   const scope = { environment: req.delivery!.environment, contentTypeUid: ctx.doc.uid };
+  const localeVis = publishedLocaleFilter(chain, strictLocale);
   const r = repos(req);
   const [entries, count] = await Promise.all([
-    r.published.find({ $and: [scope, filter] }).sort(sort).skip(query.skip).limit(query.limit).toArray(),
-    query.count === 'true' ? r.published.countDocuments({ $and: [scope, filter] }) : Promise.resolve(undefined),
+    r.published.find({ $and: [scope, localeVis, filter] }).sort(sort).skip(query.skip).limit(query.limit).toArray(),
+    query.count === 'true' ? r.published.countDocuments({ $and: [scope, localeVis, filter] }) : Promise.resolve(undefined),
   ]);
-  const chain = await localeChain(req, query.locale);
-  const out = entries.map(p => localizedEntry(p, ctx.resolved, chain));
+  const out = entries.map(p => localizedEntry(p, ctx.resolved, resolvePublishedChain(p.publishedLocales, chain, strictLocale) ?? chain));
   // Includes first: they need the reference ids, and expand assets in the linked entries.
   await asQueryError(() => resolveIncludes(r, req.delivery!.environment, ctx.resolved, out.map(e => e.fields), include, chain));
   await expandAssets(r, ctx.resolved, out.map(e => e.fields));
@@ -208,14 +215,17 @@ router.get('/content-types/:uid/entries', async (req: Request<{ uid: string }>, 
 // GET /content-types/:uid/entries/:id?include=author
 router.get('/content-types/:uid/entries/:id', async (req: Request<{ uid: string; id: string }>, res: Response) => {
   const include = await asQueryError(() => parseInclude(listQuery.shape.include.parse(req.query.include)));
+  const strictLocale = listQuery.shape.strictLocale.parse(req.query.strictLocale) === 'true';
   const p = await repos(req).published.findOne({
     environment: req.delivery!.environment, contentTypeUid: uidParam(req.params.uid), entryId: parseId(req.params.id),
   });
   if (!p) throw notFound('Entry not found');
   const ctx = await contextFor(req, p.contentTypeUid);
   const chain = await localeChain(req, req.query.locale);
-  const entry = localizedEntry(p, ctx.resolved, chain);
-  await asQueryError(() => resolveIncludes(repos(req), req.delivery!.environment, ctx.resolved, [entry.fields], include, chain));
+  const effectiveChain = resolvePublishedChain(p.publishedLocales, chain, strictLocale);
+  if (!effectiveChain) throw notFound('Entry not found');
+  const entry = localizedEntry(p, ctx.resolved, effectiveChain);
+  await asQueryError(() => resolveIncludes(repos(req), req.delivery!.environment, ctx.resolved, [entry.fields], include, effectiveChain));
   await expandAssets(repos(req), ctx.resolved, [entry.fields]);
   res.json({ entry });
 });
