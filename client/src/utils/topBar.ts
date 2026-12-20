@@ -4,6 +4,7 @@ export type TopBarLink = { label: string; to: string };
 
 const ADMIN_LINKS: TopBarLink[] = [
   { label: 'Users', to: '/admin/users' },
+  { label: 'SSO', to: '/admin/sso' },
   { label: 'Data retention', to: '/admin/retention' },
   { label: 'Audit log', to: '/admin/audit' },
 ];

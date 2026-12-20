@@ -697,10 +697,21 @@ TOOLS: list[dict] = [
                     "reset_password (person, password: a temporary one that meets the rules, not your own) makes them choose a new "
                     "one at their next sign-in, refusing everything else until then; it signs them out everywhere, lifts a sign-in "
                     "pause and is audited. Accounts made with create start with a temporary password too.",
-     "inputSchema": {"type": "object", "properties": {"action": S("default list", enum=["list", "create", "update", "unlock", "sign_out", "reset_password"]),
-                     "person": S("update, unlock, sign_out, reset_password"), "name": S("create, update"), "email": S("create"),
+     "inputSchema": {"type": "object", "properties": {"action": S("default list", enum=["list", "create", "update", "unlock", "sign_out", "reset_password", "reset_mfa"]),
+                     "person": S("update, unlock, sign_out, reset_password, reset_mfa"), "name": S("create, update"), "email": S("create"),
                      "password": S("create, reset_password"),
                      "org_role": S("create, update", enum=["member", "org_admin"]), "active": {"type": "boolean"}}}},
+    {"name": "opencms_sso",
+     "description": "Manage enterprise SSO / OIDC identity providers (org admins: Entra ID, Okta, Google, generic OIDC). "
+                    "action list (default), create (data), update (id, data), or delete (id). Client secrets are encrypted at rest and never returned.",
+     "inputSchema": {"type": "object", "properties": {
+         "action": S("default list", enum=["list", "create", "update", "delete"]),
+         "id": S("update, delete: provider id"),
+         "data": {"type": "object", "description": "create/update: provider configuration fields"},
+     }}},
+    {"name": "opencms_mfa",
+     "description": "Check your account's two-factor authentication status ({enabled, enabledAt, recoveryCodesRemaining}).",
+     "inputSchema": {"type": "object", "properties": {}}},
     {"name": "opencms_overview",
      "description": "Live project overview dashboard: entry counts by workflow stage, entries waiting for your review "
                     "(respecting your role and content-type scope), stale published entries with unpublished changes, "
@@ -1105,7 +1116,16 @@ def call_tool(name: str, a: dict):
         if action == "unlock": return g.unlock_user(a["person"])
         if action == "sign_out": return g.sign_out_user(a["person"])
         if action == "reset_password": return g.reset_password(a["person"], a["password"])
+        if action == "reset_mfa": return g.reset_user_mfa(a["person"])
         return g.users()
+    if name == "opencms_sso":
+        action = a.get("action") or "list"
+        if action == "create": return g.create_sso_provider(a["data"])
+        if action == "update": return g.update_sso_provider(a["id"], a["data"])
+        if action == "delete": return g.delete_sso_provider(a["id"])
+        return g.sso_providers()
+    if name == "opencms_mfa":
+        return g.mfa_status()
     if name == "opencms_overview":
         return g.overview(pid())
     if name == "opencms_audit":

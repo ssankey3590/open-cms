@@ -9,6 +9,7 @@ import KeyIcon from '@mui/icons-material/KeyOutlined';
 import LogoutIcon from '@mui/icons-material/LogoutOutlined';
 import NavigateNextIcon from '@mui/icons-material/NavigateNext';
 import UsersIcon from '@mui/icons-material/PeopleOutlined';
+import SecurityIcon from '@mui/icons-material/SecurityOutlined';
 import SettingsIcon from '@mui/icons-material/SettingsOutlined';
 import AppBar from '@mui/material/AppBar';
 import Avatar from '@mui/material/Avatar';
@@ -35,6 +36,7 @@ import { NotificationBell } from './NotificationBell';
 
 const MENU_ICONS: Record<string, ReactNode> = {
   '/admin/users': <UsersIcon fontSize="small" />,
+  '/admin/sso': <SecurityIcon fontSize="small" />,
   '/admin/retention': <RetentionIcon fontSize="small" />,
   '/admin/audit': <HistoryOutlinedIcon fontSize="small" />,
   '/account/settings': <SettingsIcon fontSize="small" />,

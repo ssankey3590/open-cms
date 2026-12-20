@@ -52,3 +52,4 @@ export * from './userAgent';
 export * from './csrf';
 export * from './templateFieldRemoval';
 export * from './governance';
+export * from './identity';

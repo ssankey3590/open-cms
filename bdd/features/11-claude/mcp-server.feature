@@ -1801,6 +1801,39 @@ Feature: Claude Desktop's connector
       { "publishedReferences": [{ "title": "Ada" }] }
       """
 
+  Scenario: Managing SSO providers and MFA status via MCP
+    Given an org admin "Ada Admin"
+    And "Ada Admin" has given Claude a personal access token
+    When Claude Desktop calls the tool "opencms_mfa" with:
+      """
+      {}
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "enabled": false }
+      """
+    When Claude Desktop calls the tool "opencms_sso" with:
+      """
+      { "action": "create", "data": { "name": "Google Workspace", "slug": "google-ws", "preset": "google", "issuer": "https://accounts.google.com", "clientId": "g-1" } }
+      """
+    Then the tool call succeeds
+    And the tool's result "id" is remembered as "mcp_sso"
+    When Claude Desktop calls the tool "opencms_sso" with:
+      """
+      { "action": "list" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      [{ "slug": "google-ws" }]
+      """
+    When Claude Desktop calls the tool "opencms_sso" with:
+      """
+      { "action": "delete", "id": "{var:mcp_sso}" }
+      """
+    Then the tool call succeeds
+
   Scenario: A tool the connector doesn't have
     When Claude Desktop calls the tool "opencms_make_coffee"
     Then the connector replies with the error -32602 "Unknown tool: opencms_make_coffee"

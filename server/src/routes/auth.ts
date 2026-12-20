@@ -11,7 +11,10 @@ import { requireAuthAllowingPasswordChange } from '../middleware/auth';
 import { TOKEN_COOKIE, cookieOptions, signToken, verifyToken } from '../services/authTokens';
 import { currentUserDto } from '../services/dto';
 import { clearSignInFailures, recordSignInFailure, signInWait, waitMessage } from '../services/loginThrottle';
+import { consumeRecoveryCode, signMfaChallenge, verifyMfaChallenge, verifyTotp } from '../services/mfa';
+import { decryptSecret } from '../services/secretBox';
 import { createSession, endSessions } from '../services/sessions';
+import { completeSsoLogin, publicSsoProviderDto, startSsoLogin } from '../services/sso';
 
 const router = Router();
 
@@ -43,11 +46,112 @@ router.post('/login', async (req: Request, res: Response) => {
     throw new HttpError(403, 'This account has been deactivated. Contact an administrator.');
   }
 
+  // Two-step sign-in when TOTP MFA is enabled on the account.
+  if (user.mfa?.enabled && user.mfa.secretEncrypted) {
+    res.json({ mfaRequired: true, challengeToken: signMfaChallenge(user._id) });
+    return;
+  }
+
   await clearSignInFailures(email, ip);
   const session = await createSession(user._id, { userAgent: req.get('user-agent'), ip });
   res.cookie(TOKEN_COOKIE, signToken(user._id, session._id), cookieOptions());
   setCsrfCookie(res, session._id);
   res.json({ user: currentUserDto(user) });
+});
+
+const mfaVerifyBody = z.object({
+  challengeToken: z.string().min(1),
+  code: z.string().trim().min(1).max(32),
+});
+
+// POST /api/auth/mfa/verify — completes two-step sign-in with a TOTP or single-use recovery code.
+router.post('/mfa/verify', async (req: Request, res: Response) => {
+  const { challengeToken, code } = parseBody(mfaVerifyBody, req.body);
+  const userIdStr = verifyMfaChallenge(challengeToken);
+  if (!userIdStr || !ObjectId.isValid(userIdStr)) {
+    throw new HttpError(401, 'Sign-in verification expired. Please sign in again.', { code: 'mfa_challenge_expired' });
+  }
+
+  const user = await collections().users.findOne({ _id: new ObjectId(userIdStr) });
+  if (!user || !user.isActive || !user.mfa?.enabled || !user.mfa.secretEncrypted) {
+    throw new HttpError(401, 'Sign-in verification expired. Please sign in again.', { code: 'mfa_challenge_expired' });
+  }
+
+  const ip = req.ip ?? '';
+  const wait = await signInWait(user.email, ip);
+  if (wait) {
+    res.set('Retry-After', String(wait));
+    throw new HttpError(429, waitMessage(wait), { code: 'too_many_attempts', retryAfter: wait });
+  }
+
+  const secret = decryptSecret(user.mfa.secretEncrypted);
+  let usedRecoveryCode = false;
+  let verified = verifyTotp(secret, code);
+
+  if (!verified && user.mfa.recoveryCodeHashes?.length) {
+    const consumed = consumeRecoveryCode(user.mfa.recoveryCodeHashes, code);
+    if (consumed.matched) {
+      verified = true;
+      usedRecoveryCode = true;
+      await collections().users.updateOne(
+        { _id: user._id },
+        { $set: { 'mfa.recoveryCodeHashes': consumed.remaining, updatedAt: new Date() } },
+      );
+    }
+  }
+
+  if (!verified) {
+    await recordSignInFailure(user.email, ip);
+    throw new HttpError(401, 'Invalid verification code', { code: 'invalid_mfa_code' });
+  }
+
+  await clearSignInFailures(user.email, ip);
+  const session = await createSession(user._id, { userAgent: req.get('user-agent'), ip });
+  res.cookie(TOKEN_COOKIE, signToken(user._id, session._id), cookieOptions());
+  setCsrfCookie(res, session._id);
+  res.json({ user: currentUserDto(user), usedRecoveryCode });
+});
+
+function ssoCallbackUrl(req: Request, slug: string): string {
+  const base = (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+  return `${base}/api/auth/sso/${encodeURIComponent(slug)}/callback`;
+}
+
+// GET /api/auth/sso/providers — enabled OIDC providers for the login page.
+router.get('/sso/providers', async (_req: Request, res: Response) => {
+  const list = await collections().ssoProviders.find({ enabled: true }).sort({ name: 1 }).toArray();
+  res.json(list.map(publicSsoProviderDto));
+});
+
+// GET /api/auth/sso/:slug/start — initiates PKCE OIDC authorization redirect.
+router.get('/sso/:slug/start', async (req: Request<{ slug: string }>, res: Response) => {
+  const returnTo = typeof req.query.returnTo === 'string' ? req.query.returnTo : undefined;
+  const authorizeUrl = await startSsoLogin(req.params.slug, ssoCallbackUrl(req, req.params.slug), returnTo);
+  res.redirect(302, authorizeUrl);
+});
+
+// GET /api/auth/sso/:slug/callback — exchanges code, provisions/links user, sets session cookies.
+router.get('/sso/:slug/callback', async (req: Request<{ slug: string }>, res: Response) => {
+  const code = typeof req.query.code === 'string' ? req.query.code : undefined;
+  const state = typeof req.query.state === 'string' ? req.query.state : undefined;
+  const error = typeof req.query.error === 'string' ? req.query.error : undefined;
+  try {
+    const result = await completeSsoLogin(
+      req.params.slug,
+      { code, state, error },
+      ssoCallbackUrl(req, req.params.slug),
+      { userAgent: req.get('user-agent'), ip: req.ip ?? '' },
+    );
+    res.cookie(TOKEN_COOKIE, signToken(result.user._id, result.sessionId), cookieOptions());
+    setCsrfCookie(res, result.sessionId);
+    res.redirect(302, result.returnTo);
+  } catch (err) {
+    if (req.get('accept')?.includes('application/json') && !req.get('accept')?.includes('text/html')) {
+      throw err;
+    }
+    const msg = err instanceof HttpError ? err.message : 'SSO sign-in failed';
+    res.redirect(302, `/login?ssoError=${encodeURIComponent(msg)}`);
+  }
 });
 
 // POST /api/auth/logout — ends this session (services/sessions.ts) and clears the cookies.
@@ -68,7 +172,7 @@ router.post('/logout', async (req: Request, res: Response) => {
 router.get('/me', requireAuthAllowingPasswordChange, (req: Request, res: Response) => {
   if (req.sessionId) setCsrfCookie(res, req.sessionId);
   const u = req.user!;
-  res.json({ user: currentUserDto({ _id: u.id, email: u.email, name: u.name, orgRole: u.orgRole, mustChangePassword: u.mustChangePassword, preferences: u.preferences }) });
+  res.json({ user: currentUserDto({ _id: u.id, email: u.email, name: u.name, orgRole: u.orgRole, mustChangePassword: u.mustChangePassword, mfaEnabled: u.mfaEnabled, preferences: u.preferences }) });
 });
 
 const passwordBody = z.object({

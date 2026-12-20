@@ -12,3 +12,4 @@ For the people who run projects and teams:
 - [Deleting a project](08-deleting-a-project.md): removing a project and everything in it
 - [Backups and restore](09-backups-and-restore.md): what the server's backups cover, and restoring one
 - [Data retention](10-data-retention.md): how long records are kept before the daily clean-up deletes them
+- [Single sign-on (SSO) and MFA](11-enterprise-identity.md): configuring OIDC identity providers and two-factor authentication

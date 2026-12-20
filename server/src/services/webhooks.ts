@@ -39,7 +39,7 @@ export function isPrivateAddress(ip: string): boolean {
 }
 
 // A dns.lookup that refuses private addresses (http.request calls it for host names).
-const safeLookup: net.LookupFunction = (hostname, options, callback) => {
+export const safeLookup: net.LookupFunction = (hostname, options, callback) => {
   dns.lookup(hostname, { ...options, all: true }, (err, addresses) => {
     if (err) return callback(err, '', 4);
     const list = addresses as dns.LookupAddress[];

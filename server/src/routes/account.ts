@@ -1,16 +1,19 @@
 import { Router, type Request, type Response } from 'express';
+import bcrypt from 'bcryptjs';
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
-import { COLOR_SCHEMES, ENTRY_PAGE_SIZES, ENTRY_VIEWS, MAX_PERSONAL_TOKENS, NOTIFICATION_TYPES } from '@opencms/shared';
+import { buildOtpauthUri, COLOR_SCHEMES, ENTRY_PAGE_SIZES, ENTRY_VIEWS, MAX_PERSONAL_TOKENS, NOTIFICATION_TYPES } from '@opencms/shared';
 import { collections } from '../db/mongo';
 import type { PersonalTokenDoc } from '../db/schema';
-import { badRequest, forbidden, notFound } from '../http/errors';
+import { badRequest, forbidden, HttpError, notFound } from '../http/errors';
 import { parseBody, parseId } from '../http/validate';
 import { requireAuth } from '../middleware/auth';
 import { recordAudit, target } from '../services/audit';
 import { preferencesDto } from '../services/dto';
 import { TOKEN_COOKIE } from '../services/authTokens';
+import { consumeRecoveryCode, generateRecoveryCodes, generateTotpSecret, verifyTotp } from '../services/mfa';
 import { newPersonalToken, personalTokenDto } from '../services/personalTokens';
+import { decryptSecret, encryptSecret } from '../services/secretBox';
 import { endSessions, sessionDto } from '../services/sessions';
 
 // Mounted at /api/account: the signed-in person's own settings.
@@ -101,6 +104,110 @@ router.delete('/tokens/:id', async (req: Request<{ id: string }>, res: Response)
   if (!doc) throw notFound('Token not found');
   await recordAudit({ actorId: req.user!.id, action: 'personal_token.revoked', target: target('personal_token', doc._id), details: { name: doc.name } });
   res.status(204).send();
+});
+
+// GET /api/account/mfa — current user's MFA enrollment status
+router.get('/mfa', async (req: Request, res: Response) => {
+  const user = await collections().users.findOne({ _id: req.user!.id });
+  if (!user) throw notFound('User not found');
+  res.json({
+    enabled: user.mfa?.enabled === true,
+    enabledAt: user.mfa?.enabledAt ?? null,
+    recoveryCodesRemaining: user.mfa?.enabled ? (user.mfa.recoveryCodeHashes?.length ?? 0) : 0,
+  });
+});
+
+// POST /api/account/mfa/setup — starts pending TOTP enrollment (session only)
+router.post('/mfa/setup', async (req: Request, res: Response) => {
+  if (req.authVia !== 'session') throw forbidden('Set up two-factor authentication while signed in to the app');
+  const user = await collections().users.findOne({ _id: req.user!.id });
+  if (!user) throw notFound('User not found');
+  if (user.mfa?.enabled) throw badRequest('Two-factor authentication is already enabled');
+
+  const secret = generateTotpSecret();
+  await collections().users.updateOne(
+    { _id: user._id },
+    { $set: { 'mfa.enabled': false, 'mfa.pendingSecretEncrypted': encryptSecret(secret), 'mfa.pendingCreatedAt': new Date(), updatedAt: new Date() } },
+  );
+  res.json({
+    secret,
+    otpauthUri: buildOtpauthUri({ issuer: 'OpenCMS', accountName: user.email, secret }),
+  });
+});
+
+const confirmMfaBody = z.object({ code: z.string().trim().min(1).max(32) });
+
+// POST /api/account/mfa/confirm — verifies TOTP code, enables MFA, returns recovery codes once
+router.post('/mfa/confirm', async (req: Request, res: Response) => {
+  if (req.authVia !== 'session') throw forbidden('Confirm two-factor authentication while signed in to the app');
+  const { code } = parseBody(confirmMfaBody, req.body);
+  const user = await collections().users.findOne({ _id: req.user!.id });
+  if (!user) throw notFound('User not found');
+  if (user.mfa?.enabled) throw badRequest('Two-factor authentication is already enabled');
+  if (!user.mfa?.pendingSecretEncrypted) throw badRequest('Start two-factor setup first');
+
+  const secret = decryptSecret(user.mfa.pendingSecretEncrypted);
+  if (!verifyTotp(secret, code)) {
+    throw badRequest('Verification code is invalid. Check your authenticator app and try again.');
+  }
+
+  const { plain, hashes } = generateRecoveryCodes();
+  const now = new Date();
+  await collections().users.updateOne(
+    { _id: user._id },
+    {
+      $set: {
+        mfa: { enabled: true, secretEncrypted: user.mfa.pendingSecretEncrypted, recoveryCodeHashes: hashes, enabledAt: now },
+        updatedAt: now,
+      },
+    },
+  );
+  await recordAudit({ actorId: user._id, action: 'user.mfa_enabled', target: target('user', user._id) });
+  res.json({ enabled: true, recoveryCodes: plain });
+});
+
+const passwordAndCodeBody = z.object({
+  password: z.string().min(1),
+  code: z.string().trim().min(1).max(32),
+});
+
+// POST /api/account/mfa/recovery-codes — regenerates 8 recovery codes (requires password + TOTP code)
+router.post('/mfa/recovery-codes', async (req: Request, res: Response) => {
+  if (req.authVia !== 'session') throw forbidden('Manage two-factor authentication while signed in to the app');
+  const { password, code } = parseBody(passwordAndCodeBody, req.body);
+  const user = await collections().users.findOne({ _id: req.user!.id });
+  if (!user) throw notFound('User not found');
+  if (!user.mfa?.enabled || !user.mfa.secretEncrypted) throw badRequest('Two-factor authentication is not enabled');
+  if (!(await bcrypt.compare(password, user.passwordHash))) throw new HttpError(401, 'Password is incorrect');
+  if (!verifyTotp(decryptSecret(user.mfa.secretEncrypted), code)) throw new HttpError(401, 'Invalid verification code');
+
+  const { plain, hashes } = generateRecoveryCodes();
+  await collections().users.updateOne(
+    { _id: user._id },
+    { $set: { 'mfa.recoveryCodeHashes': hashes, updatedAt: new Date() } },
+  );
+  res.json({ recoveryCodes: plain });
+});
+
+// DELETE /api/account/mfa — disables MFA (requires password + TOTP or recovery code)
+router.delete('/mfa', async (req: Request, res: Response) => {
+  if (req.authVia !== 'session') throw forbidden('Manage two-factor authentication while signed in to the app');
+  const { password, code } = parseBody(passwordAndCodeBody, req.body);
+  const user = await collections().users.findOne({ _id: req.user!.id });
+  if (!user) throw notFound('User not found');
+  if (!user.mfa?.enabled || !user.mfa.secretEncrypted) throw badRequest('Two-factor authentication is not enabled');
+  if (!(await bcrypt.compare(password, user.passwordHash))) throw new HttpError(401, 'Password is incorrect');
+
+  const secret = decryptSecret(user.mfa.secretEncrypted);
+  const ok = verifyTotp(secret, code) || consumeRecoveryCode(user.mfa.recoveryCodeHashes ?? [], code).matched;
+  if (!ok) throw new HttpError(401, 'Invalid verification code');
+
+  await collections().users.updateOne(
+    { _id: user._id },
+    { $unset: { mfa: '' }, $set: { updatedAt: new Date() } },
+  );
+  await recordAudit({ actorId: user._id, action: 'user.mfa_disabled', target: target('user', user._id) });
+  res.json({ enabled: false });
 });
 
 export default router;

@@ -16,6 +16,7 @@ import { Card, ErrorText, Muted } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { errorMessage } from '../utils/api';
 import { ChangePasswordCard } from './ChangePasswordCard';
+import { MfaCard } from './MfaCard';
 import { NotificationsCard } from './NotificationsCard';
 import { SessionsCard } from './SessionsCard';
 
@@ -69,6 +70,7 @@ export function SettingsPage() {
           <ErrorText>{error}</ErrorText>
         </Card>
         <NotificationsCard />
+        <MfaCard />
         <ChangePasswordCard onChanged={() => setSessionsShown(n => n + 1)} />
         <SessionsCard key={sessionsShown} />
       </Stack>

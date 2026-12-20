@@ -1,7 +1,7 @@
 // Response shapes from the API (see server/src/services/dto.ts and the routes).
 import type {
   AssetKind, BlockDef, IncomingReferenceItem, NotificationType, PublishCheckItem, PublishCheckSummary, ReleaseAction, ReleaseItemState, ReleaseProblem, ReleaseStatus,
-  DocumentTemplateDef, EntryValues, FieldDef, FormLayout, LayoutIssue, MemberRole, OrgRole, OutputFormat, Permission, SchemaChange, SchemaIssue, TemplateKind,
+  DocumentTemplateDef, EntryValues, FieldDef, FormLayout, LayoutIssue, MemberRole, OrgRole, OutputFormat, Permission, SchemaChange, SchemaIssue, SsoGroupMapping, SsoPreset, TemplateKind,
   CustomStage, IdCounters, Locale, ScheduleAction, ScheduledStatus, SearchPart, TaxonomyMap, TaxonomyTerm, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
@@ -16,7 +16,43 @@ export interface User {
 export interface CurrentUser extends User {
   // Signed in with a temporary password from an org admin: must choose a new one first.
   mustChangePassword: boolean;
+  mfaEnabled: boolean;
   preferences: UserPreferences;
+}
+
+export interface MfaStatus {
+  enabled: boolean;
+  enabledAt: string | null;
+  recoveryCodesRemaining: number;
+}
+
+export interface MfaSetupResponse {
+  secret: string;
+  otpauthUri: string;
+}
+
+export interface PublicSsoProvider {
+  id: string;
+  name: string;
+  slug: string;
+  preset: SsoPreset;
+}
+
+export interface SsoProvider extends PublicSsoProvider {
+  issuer: string;
+  clientId: string;
+  hasClientSecret: boolean;
+  scopes: string;
+  enabled: boolean;
+  autoProvision: boolean;
+  defaultOrgRole: OrgRole;
+  groupClaim: string;
+  groupTeamMap: SsoGroupMapping[];
+  authorizationEndpoint: string;
+  tokenEndpoint: string;
+  userinfoEndpoint: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 // A diagram's rendered picture (POST /diagrams, and entries' `diagrams`). The URL is
@@ -31,6 +67,7 @@ export interface AdminUser extends User {
   isActive: boolean;
   // Holds a temporary password from an org admin they haven't replaced yet.
   mustChangePassword: boolean;
+  mfaEnabled: boolean;
   createdAt: string;
   // Sign-in paused after too many wrong passwords, until then; null if it isn't.
   signInLockedUntil: string | null;

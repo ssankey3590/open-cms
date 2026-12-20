@@ -3,7 +3,7 @@ import type {
   AssetDoc, AssetFolderDoc,
   DiagramRenderDoc,
   AuditDoc, ContentTypeDoc, EntryCommentDoc, EntryPresenceDoc, ContentTypeVersionDoc, DeliveryTokenDoc, DocumentTemplateDoc, EntryDoc, EntryVersionDoc, EnvironmentDoc, ExportDoc,
-  GlobalFieldDoc, JobDoc, ReusableBlockDoc, BlockGroupDoc, BlockGroupVersionDoc, ReusableBlockVersionDoc, TaxonomyDoc, LoginFailureDoc, MigrationDoc, NotificationDoc, OrgSettingsDoc, PublishedEntryDoc, PersonalTokenDoc, ScheduledActionDoc, ReleaseDoc, SessionDoc, TeamBlueprintDoc, TeamSectionDoc, WebhookDeliveryDoc, WebhookDoc, ProjectDoc, ProjectMemberDoc, TeamDoc, TeamMemberDoc, UserDoc,
+  GlobalFieldDoc, JobDoc, ReusableBlockDoc, BlockGroupDoc, BlockGroupVersionDoc, ReusableBlockVersionDoc, TaxonomyDoc, LoginFailureDoc, MigrationDoc, NotificationDoc, OrgSettingsDoc, PublishedEntryDoc, PersonalTokenDoc, ScheduledActionDoc, ReleaseDoc, SessionDoc, SsoProviderDoc, SsoStateDoc, TeamBlueprintDoc, TeamSectionDoc, WebhookDeliveryDoc, WebhookDoc, ProjectDoc, ProjectMemberDoc, TeamDoc, TeamMemberDoc, UserDoc,
 } from './schema';
 
 let client: MongoClient | null = null;
@@ -68,6 +68,8 @@ export function collections(d: Db = getDb()) {
     personalTokens: d.collection<PersonalTokenDoc>('personal_tokens'),
     loginFailures: d.collection<LoginFailureDoc>('login_failures'),
     sessions: d.collection<SessionDoc>('sessions'),
+    ssoProviders: d.collection<SsoProviderDoc>('sso_providers'),
+    ssoStates: d.collection<SsoStateDoc>('sso_states'),
     orgSettings: d.collection<OrgSettingsDoc>('org_settings'),
     notifications: d.collection<NotificationDoc>('notifications'),
     migrations: d.collection<MigrationDoc>('migrations'),

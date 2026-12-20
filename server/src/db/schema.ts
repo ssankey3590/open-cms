@@ -2,9 +2,24 @@
 // Zod at the route edge, so these types describe what is already in the database.
 import type { ObjectId } from 'mongodb';
 import type {
-  AssetKind, BlockDef, CustomRole, CustomStage, IdCounters, NotificationSettings, NotificationType, DocxTag, FieldDef, FieldMove, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, TaxonomyTerm, TeamRole, TemplateBlock,
+  AssetKind, BlockDef, CustomRole, CustomStage, IdCounters, NotificationSettings, NotificationType, DocxTag, FieldDef, FieldMove, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, SsoPreset, TaxonomyTerm, TeamRole, TemplateBlock,
   TemplateTheme, Translations, UserPreferences, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
+
+export interface UserMfa {
+  enabled: boolean;
+  secretEncrypted?: string;
+  recoveryCodeHashes?: string[];
+  enabledAt?: Date;
+  pendingSecretEncrypted?: string;
+  pendingCreatedAt?: Date;
+}
+
+export interface UserSsoIdentity {
+  providerId: ObjectId;
+  subject: string;
+  linkedAt: Date;
+}
 
 export interface UserDoc {
   _id: ObjectId;
@@ -18,8 +33,47 @@ export interface UserDoc {
   mustChangePassword?: boolean;
   // Missing ones are DEFAULT_PREFERENCES (notifications kind by kind).
   preferences?: Partial<Omit<UserPreferences, 'notifications'>> & { notifications?: Partial<NotificationSettings> };
+  // TOTP multi-factor authentication (services/mfa.ts).
+  mfa?: UserMfa;
+  // Linked external OIDC identities (services/sso.ts).
+  ssoIdentities?: UserSsoIdentity[];
   createdAt: Date;
   updatedAt: Date;
+}
+
+// Org-level OIDC / SSO identity provider configuration (services/sso.ts).
+export interface SsoProviderDoc {
+  _id: ObjectId;
+  name: string;
+  slug: string;                   // unique URL segment for /api/auth/sso/:slug/*
+  preset: SsoPreset;
+  issuer: string;
+  clientId: string;
+  clientSecretEncrypted?: string; // encrypted via secretBox; never returned in API responses
+  scopes: string;
+  enabled: boolean;
+  autoProvision: boolean;
+  defaultOrgRole: OrgRole;
+  groupClaim?: string;
+  groupTeamMap: { group: string; teamId: ObjectId; teamRole: TeamRole }[];
+  authorizationEndpoint?: string;
+  tokenEndpoint?: string;
+  userinfoEndpoint?: string;
+  createdBy: ObjectId;
+  updatedBy: ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// Short-lived OIDC PKCE + state + nonce record (TTL index on expiresAt).
+export interface SsoStateDoc {
+  _id: ObjectId;
+  state: string;
+  providerId: ObjectId;
+  nonce: string;
+  codeVerifier: string;
+  returnTo?: string;
+  expiresAt: Date;
 }
 
 export interface TeamDoc {
