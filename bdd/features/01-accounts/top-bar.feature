@@ -8,13 +8,13 @@ Feature: The top bar
 
   Scenario: An org admin's pages sit in the bar on a wider screen
     When an org admin looks at the top bar on a wider screen
-    Then the bar links to "Users, Data retention, Audit log"
+    Then the bar links to "Users, SSO, Data retention, Audit log"
     And the account menu holds "Settings, Access tokens"
 
   Scenario: On a phone, an org admin's pages move into the account menu
     When an org admin looks at the top bar on a phone
     Then the bar links to nothing
-    And the account menu holds "Users, Data retention, Audit log, Settings, Access tokens"
+    And the account menu holds "Users, SSO, Data retention, Audit log, Settings, Access tokens"
 
   Scenario Outline: Members only have their account pages
     When a member looks at the top bar on <screen>

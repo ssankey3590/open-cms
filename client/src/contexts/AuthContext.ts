@@ -4,10 +4,14 @@ import type { CurrentUser } from '../types/api';
 
 export type User = CurrentUser;
 
+export type LoginResult = { mfaRequired: false } | { mfaRequired: true; challengeToken: string };
+
 export interface AuthContextValue {
   user: User | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<LoginResult>;
+  verifyMfa: (challengeToken: string, code: string) => Promise<void>;
+  setMfaEnabled: (enabled: boolean) => void;
   logout: () => Promise<void>;
   // Changes your own password (clearing mustChangePassword); returns how many of your
   // other sessions were signed out.

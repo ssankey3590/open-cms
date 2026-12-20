@@ -1880,6 +1880,37 @@ Feature: Claude's command line
     When Claude runs `opencms.py delete-taxonomy "Harbor Site" topics`
     Then the command succeeds
 
+  Scenario: Managing SSO providers and checking/resetting MFA via CLI
+    Given an org admin "Ada Admin"
+    And "Ada Admin" has given Claude a personal access token
+    When Claude runs `opencms.py mfa-status`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "enabled": false }
+      """
+    When Claude runs `opencms.py create-sso-provider '{"name": "Okta Corp", "slug": "okta-corp", "preset": "okta", "issuer": "https://corp.okta.com/oauth2/default", "clientId": "okta-1", "clientSecret": "sec-1"}'`
+    Then the command succeeds
+    And the command's output "id" is remembered as "sso_provider"
+    And the command's output contains:
+      """
+      { "slug": "okta-corp", "hasClientSecret": true, "enabled": true }
+      """
+    When Claude runs `opencms.py sso-providers`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      [{ "slug": "okta-corp" }]
+      """
+    When Claude runs `opencms.py update-sso-provider {var:sso_provider} '{"enabled": false}'`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "enabled": false }
+      """
+    When Claude runs `opencms.py delete-sso-provider {var:sso_provider}`
+    Then the command succeeds
+
   Scenario: A revoked token stops working at once
     Given "Olive Owner" has revoked Claude's token
     When Claude runs `opencms.py whoami`

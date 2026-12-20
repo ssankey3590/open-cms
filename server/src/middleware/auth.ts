@@ -57,7 +57,9 @@ async function authenticate(req: Request) {
 
   req.user = {
     id: user._id, email: user.email, name: user.name, orgRole: user.orgRole,
-    mustChangePassword: user.mustChangePassword === true, preferences: user.preferences,
+    mustChangePassword: user.mustChangePassword === true,
+    mfaEnabled: user.mfa?.enabled === true,
+    preferences: user.preferences,
   };
   if (req.sessionId) checkCsrfToken(req, req.sessionId);
 }

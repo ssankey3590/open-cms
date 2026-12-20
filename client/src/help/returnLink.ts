@@ -30,6 +30,7 @@ const PAGES: { path: string; name: string }[] = [
   { path: '/account/settings', name: 'Settings' },
   { path: '/account/tokens', name: 'Access tokens' },
   { path: '/admin/users', name: 'Users' },
+  { path: '/admin/sso', name: 'SSO' },
   { path: '/admin/retention', name: 'Data retention' },
   { path: '/admin/audit', name: 'Audit log' },
 ];

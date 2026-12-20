@@ -45,6 +45,11 @@ export function UsersPage() {
     void call(`/users/${u.id}/sessions`, 'DELETE');
   }
 
+  function resetMfa(u: AdminUser) {
+    if (!confirm(`Reset two-factor authentication for ${u.name}? They will be able to sign in with only their password until they enroll again.`)) return;
+    void call(`/users/${u.id}/mfa`, 'DELETE');
+  }
+
   return (
     <AppShell>
       <Typography variant="h4" component="h1" sx={{ mb: 3 }}>Users</Typography>
@@ -67,6 +72,11 @@ export function UsersPage() {
                     <TableCell>
                       <Stack direction="row" spacing={1}>
                         {!u.isActive && <Chip size="small" color="warning" label="Deactivated" />}
+                        {u.mfaEnabled && (
+                          <Tooltip title="Two-factor authentication is enabled on this account.">
+                            <Chip size="small" color="success" variant="outlined" label="MFA" />
+                          </Tooltip>
+                        )}
                         {u.mustChangePassword && (
                           <Tooltip title="Has to choose a new password at the next sign-in.">
                             <Chip size="small" variant="outlined" label="Temporary password" />
@@ -93,6 +103,11 @@ export function UsersPage() {
                             onClick={() => signOutEverywhere(u)}
                           >
                             Sign out everywhere
+                          </Button>
+                        )}
+                        {u.mfaEnabled && !isMe && (
+                          <Button variant="outlined" aria-label={`Reset MFA for ${u.name}`} onClick={() => resetMfa(u)}>
+                            Reset MFA
                           </Button>
                         )}
                         {!isMe && (

@@ -41,6 +41,7 @@ describe('the way back from help', () => {
     ['/account/settings', 'Settings'],
     ['/account/tokens', 'Access tokens'],
     ['/admin/users', 'Users'],
+    ['/admin/sso', 'SSO'],
     ['/admin/retention', 'Data retention'],
   ])('leads back to %s as "Return to %s"', (page, name) => {
     expect(returnLink(page, true)).toEqual({ label: `Return to ${name}`, to: page });

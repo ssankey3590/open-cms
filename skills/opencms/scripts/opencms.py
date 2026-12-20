@@ -747,6 +747,32 @@ class OpenCMS:
         mustChangePassword true and endedSessions."""
         return self.post(f"/users/{self._user(person)['id']}/password", {"password": password})
 
+    def reset_user_mfa(self, person: str) -> dict:
+        """Resets two-factor authentication for a user (org admins; audited). Returns the user with mfaEnabled false."""
+        return self.delete(f"/users/{self._user(person)['id']}/mfa")
+
+    def mfa_status(self) -> dict:
+        """Returns the signed-in user's two-factor authentication status ({enabled, enabledAt, recoveryCodesRemaining})."""
+        return self.get("/account/mfa")
+
+    # ── Enterprise SSO / OIDC providers (org admins) ──────────────────────────
+
+    def sso_providers(self) -> list:
+        """Lists configured OIDC identity providers (org admins; secrets are never returned)."""
+        return self.get("/settings/sso")
+
+    def create_sso_provider(self, data: dict) -> dict:
+        """Creates an OIDC identity provider (org admins; audited)."""
+        return self.post("/settings/sso", data)
+
+    def update_sso_provider(self, provider_id: str, data: dict) -> dict:
+        """Updates an OIDC identity provider (org admins; audited)."""
+        return self.put(f"/settings/sso/{provider_id}", data)
+
+    def delete_sso_provider(self, provider_id: str) -> dict:
+        """Deletes an OIDC identity provider (org admins; audited)."""
+        return self.delete(f"/settings/sso/{provider_id}")
+
     # ── Data retention (org admins) ───────────────────────────────────────────
 
     def retention(self) -> dict:
@@ -2697,6 +2723,12 @@ def main(argv: list[str] | None = None) -> int:
     cmd("sign-out-user", "sign someone out of every browser; their tokens keep working (org admins)", (("person",), {"help": "email, name or id"}))
     cmd("reset-password", "give someone a temporary password they must change when they next sign in (org admins)",
         (("person",), {"help": "email, name or id"}), (("password",), {"help": "the temporary password; the password rules apply"}))
+    cmd("reset-user-mfa", "reset two-factor authentication for a locked-out user (org admins)", (("person",), {"help": "email, name or id"}))
+    cmd("mfa-status", "show your two-factor authentication status")
+    cmd("sso-providers", "list configured OIDC identity providers (org admins)")
+    cmd("create-sso-provider", "create an OIDC identity provider from JSON or - (org admins)", (("json",), {"help": "provider JSON or - for stdin"}))
+    cmd("update-sso-provider", "update an OIDC identity provider from JSON or - (org admins)", (("id",), {"help": "provider id"}), (("json",), {"help": "update JSON or - for stdin"}))
+    cmd("delete-sso-provider", "delete an OIDC identity provider (org admins)", (("id",), {"help": "provider id"}))
     cmd("retention", "how long the daily clean-up keeps each kind of record (org admins)")
     cmd("set-retention", "change how long some records are kept: days, or forever (org admins; audited)",
         *[((f"--{flag}",), {"metavar": "DAYS|forever", "help": label}) for flag, _, label in RETENTION_OPTIONS])
@@ -3044,6 +3076,12 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "unlock-user": result = g.unlock_user(args.person)
             elif c == "sign-out-user": result = g.sign_out_user(args.person)
             elif c == "reset-password": result = g.reset_password(args.person, args.password)
+            elif c == "reset-user-mfa": result = g.reset_user_mfa(args.person)
+            elif c == "mfa-status": result = g.mfa_status()
+            elif c == "sso-providers": result = g.sso_providers()
+            elif c == "create-sso-provider": result = g.create_sso_provider(read_json(args.json))
+            elif c == "update-sso-provider": result = g.update_sso_provider(args.id, read_json(args.json))
+            elif c == "delete-sso-provider": result = g.delete_sso_provider(args.id)
             elif c == "retention": result = g.retention()
             elif c == "set-retention": result = g.set_retention(retention_changes(args))
             elif c == "notifications": result = g.notifications(args.unread)
