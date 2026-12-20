@@ -23,6 +23,7 @@ const preferencesBody = z.object({
   entryPageSize: z.literal(ENTRY_PAGE_SIZES).optional(),
   // Some kinds on or off; the others stay as they are.
   notifications: z.object(Object.fromEntries(NOTIFICATION_TYPES.map(t => [t, z.boolean().optional()]))).strict().optional(),
+  emailNotifications: z.boolean().optional(),
 }).strict();
 
 // PATCH /api/account/preferences — changes some of your settings; returns all of them

@@ -1,6 +1,6 @@
 // Response shapes from the API (see server/src/services/dto.ts and the routes).
 import type {
-  AssetKind, BlockDef, IncomingReferenceItem, NotificationType, PublishCheckItem, PublishCheckSummary, ReleaseAction, ReleaseItemState, ReleaseProblem, ReleaseStatus,
+  AssetKind, BlockDef, IncomingReferenceItem, NotificationChannelType, NotificationType, OutboundNotificationEvent, PublishCheckItem, PublishCheckSummary, ReleaseAction, ReleaseItemState, ReleaseProblem, ReleaseStatus,
   DocumentTemplateDef, EntryValues, FieldDef, FormLayout, LayoutIssue, MemberRole, OrgRole, OutputFormat, Permission, SchemaChange, SchemaIssue, TemplateKind,
   CustomStage, IdCounters, Locale, ScheduleAction, ScheduledStatus, SearchPart, TaxonomyMap, TaxonomyTerm, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
@@ -644,6 +644,17 @@ export interface WebhookDelivery {
   durationMs?: number;
   createdAt: string;
   lastAttemptAt?: string;
+}
+
+export interface NotificationChannel {
+  id: string;
+  name: string;
+  type: NotificationChannelType;
+  webhookUrl: string;
+  events: OutboundNotificationEvent[];
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface Asset {

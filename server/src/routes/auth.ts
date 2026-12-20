@@ -1,5 +1,7 @@
+import { createHash, randomBytes } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import bcrypt from 'bcryptjs';
+import { MemoryStore, ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
 import { CSRF_COOKIE, PASSWORD_RULES, isStrongPassword } from '@opencms/shared';
@@ -8,12 +10,34 @@ import { checkCsrfToken, setCsrfCookie } from '../http/csrf';
 import { HttpError, badRequest } from '../http/errors';
 import { parseBody } from '../http/validate';
 import { requireAuthAllowingPasswordChange } from '../middleware/auth';
+import { recordAudit, target } from '../services/audit';
 import { TOKEN_COOKIE, cookieOptions, signToken, verifyToken } from '../services/authTokens';
 import { currentUserDto } from '../services/dto';
-import { clearSignInFailures, recordSignInFailure, signInWait, waitMessage } from '../services/loginThrottle';
+import { isEmailConfigured, sendPasswordResetEmail } from '../services/email';
+import { clearSignInFailures, recordSignInFailure, signInWait, unlockSignIn, waitMessage } from '../services/loginThrottle';
 import { createSession, endSessions } from '../services/sessions';
 
 const router = Router();
+
+const RESET_TOKEN_TTL_MS = 60 * 60 * 1000;
+const hashResetToken = (token: string) => createHash('sha256').update(token).digest('hex');
+
+const forgotPasswordStore = new MemoryStore();
+const forgotPasswordLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: () => Number(process.env.PASSWORD_RESET_RATE_LIMIT) || 20,
+  standardHeaders: false,
+  legacyHeaders: true,
+  store: forgotPasswordStore,
+  keyGenerator: req => `pwreset:${ipKeyGenerator(req.ip ?? 'unknown')}`,
+  handler: (_req, res) => {
+    res.status(429).json({ error: 'Too many password reset requests. Try again later.', details: { code: 'rate_limited' } });
+  },
+});
+
+export async function resetForgotPasswordRateLimits(): Promise<void> {
+  await forgotPasswordStore.resetAll();
+}
 
 const loginBody = z.object({
   email: z.string().trim().toLowerCase().min(1),
@@ -98,6 +122,73 @@ router.patch('/password', requireAuthAllowingPasswordChange, async (req: Request
   );
   const endedSessions = await endSessions(user._id, req.sessionId);
   res.json({ message: 'Password updated successfully', endedSessions });
+});
+
+const forgotPasswordBody = z.object({
+  email: z.string().trim().toLowerCase().email(),
+});
+
+// POST /api/auth/forgot-password — sends a time-limited single-use reset link if SMTP is
+// configured and the email belongs to an active account. Always answers 200 { ok: true }
+// so callers cannot enumerate valid user emails.
+router.post('/forgot-password', forgotPasswordLimit, async (req: Request, res: Response) => {
+  const { email } = parseBody(forgotPasswordBody, req.body);
+  if (isEmailConfigured()) {
+    const user = await collections().users.findOne({ email, isActive: true });
+    if (user) {
+      const rawToken = randomBytes(32).toString('base64url');
+      const now = new Date();
+      const tokens = collections().passwordResetTokens;
+      await tokens.deleteMany({ userId: user._id, usedAt: { $exists: false } });
+      await tokens.insertOne({
+        _id: new ObjectId(),
+        userId: user._id,
+        hash: hashResetToken(rawToken),
+        expiresAt: new Date(now.getTime() + RESET_TOKEN_TTL_MS),
+        createdAt: now,
+      });
+      await sendPasswordResetEmail(user.email, user.name, rawToken).catch(err => {
+        console.error('[email] password reset failed:', err);
+      });
+    }
+  }
+  res.json({ ok: true });
+});
+
+const resetPasswordBody = z.object({
+  token: z.string().trim().min(1).max(200),
+  password: z.string(),
+});
+
+// POST /api/auth/reset-password — redeems a valid reset token, sets the new password,
+// ends all active sessions, clears any sign-in lock, and audits the self-reset.
+router.post('/reset-password', async (req: Request, res: Response) => {
+  const { token, password } = parseBody(resetPasswordBody, req.body);
+  if (!isStrongPassword(password)) throw badRequest(PASSWORD_RULES);
+
+  const now = new Date();
+  const record = await collections().passwordResetTokens.findOneAndUpdate(
+    { hash: hashResetToken(token), usedAt: { $exists: false }, expiresAt: { $gt: now } },
+    { $set: { usedAt: now } },
+    { returnDocument: 'before' },
+  );
+  if (!record) {
+    throw badRequest('This password reset link is invalid or has expired.', { code: 'invalid_reset_token' });
+  }
+
+  const user = await collections().users.findOne({ _id: record.userId, isActive: true });
+  if (!user) {
+    throw badRequest('This password reset link is invalid or has expired.', { code: 'invalid_reset_token' });
+  }
+
+  await collections().users.updateOne(
+    { _id: user._id },
+    { $set: { passwordHash: await bcrypt.hash(password, 12), updatedAt: now }, $unset: { mustChangePassword: '' } },
+  );
+  await endSessions(user._id);
+  await unlockSignIn(user.email);
+  await recordAudit({ actorId: user._id, action: 'user.password_reset_self', target: target('user', user._id) });
+  res.json({ message: 'Password updated successfully' });
 });
 
 export default router;

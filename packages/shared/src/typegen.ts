@@ -32,7 +32,7 @@ export interface TypegenInput {
 
 // Names the generated file declares itself; content types and global fields get others.
 const FIXED_NAMES = [
-  'Entry', 'Reference', 'Asset', 'Table', 'Diagram', 'DiagramImage', 'RichText', 'RichTextBlock', 'RichTextInline', 'RichTextMark', 'RichTextListItem',
+  'Entry', 'Reference', 'Asset', 'Table', 'Diagram', 'DiagramImage', 'RichText', 'RichTextBlock', 'RichTextInline', 'RichTextMark', 'RichTextListItem', 'RichTextTableCell', 'RichTextTableRow',
   'TaxonomyTerm', 'Taxonomy', 'TaxonomiesResponse', 'TaxonomyResponse',
   'EntryTypes', 'ContentTypeUid', 'SingletonContentTypeUid', 'Locale', 'EntriesResponse', 'EntryResponse',
 ];
@@ -105,12 +105,25 @@ export interface RichTextListItem {
   content: RichTextBlock[];
 }
 
+export interface RichTextTableCell {
+  type: 'tableHeader' | 'tableCell';
+  content: RichTextBlock[];
+}
+
+export interface RichTextTableRow {
+  type: 'tableRow';
+  content: RichTextTableCell[];
+}
+
 export type RichTextBlock =
   | { type: 'paragraph'; content?: RichTextInline[] }
   | { type: 'heading'; attrs: { level: 2 | 3 | 4 }; content?: RichTextInline[] }
   | { type: 'bulletList'; content: RichTextListItem[] }
   | { type: 'orderedList'; attrs: { start: number }; content: RichTextListItem[] }
   | { type: 'blockquote'; content: RichTextBlock[] }
+  | { type: 'codeBlock'; attrs?: { language?: string }; content?: { type: 'text'; text: string }[] }
+  | { type: 'table'; content: RichTextTableRow[] }
+  | { type: 'embeddedEntry'; attrs: { entryId: string; contentTypeUid?: string; title?: string } }
   | { type: 'image'; attrs: { assetId: string; alt: string; caption?: string; url?: string; width?: number; height?: number } }
   /** A draw.io diagram, delivered like a diagram field's value. */
   | { type: 'diagram'; attrs: Diagram };

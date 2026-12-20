@@ -97,7 +97,7 @@ export async function checkReferences(repos: ProjectRepos, ctx: ContentTypeConte
     if (!type) {
       if (opts.full) errors[r.path] = 'That entry no longer exists; remove the link';
       else if (!opts.kept?.has(r.id)) errors[r.path] = 'That entry no longer exists';
-    } else if (!r.refTo.includes(type)) errors[r.path] = 'That entry is of a content type this field can’t link to';
+    } else if (r.refTo.length > 0 && !r.refTo.includes(type)) errors[r.path] = 'That entry is of a content type this field can’t link to';
   }
   if (Object.keys(errors).length) {
     throw badRequest(opts.full ? 'Fill in the required fields and fix the errors first' : 'Some fields are invalid', { code: 'invalid_entry', errors });

@@ -331,6 +331,17 @@ const MIGRATIONS: Migration[] = [
       await c.entries.createIndex({ projectId: 1, title: 1 });
     },
   },
+  {
+    id: '029-outbound-notifications',
+    async up(db) {
+      const c = collections(db);
+      // Self-service password reset tokens (routes/auth.ts): lookup by hash, expire automatically.
+      await c.passwordResetTokens.createIndex({ hash: 1 }, { unique: true });
+      await c.passwordResetTokens.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+      // Project-scoped Slack / Teams notification channels (routes/notificationChannels.ts).
+      await c.notificationChannels.createIndex({ projectId: 1, createdAt: -1 });
+    },
+  },
 ];
 
 // Not safe to run from two processes at once; the stack runs a single app container.

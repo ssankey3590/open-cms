@@ -3,6 +3,7 @@
 // the same checks live, so the two never disagree.
 import { z } from 'zod/mini';
 import { RECOUNT_MODES, digitsProblem, prefixProblem, type AutoIdOptions } from './autoIds';
+import { SHOW_WHEN_OPERATORS, showWhenProblem, type ShowWhenCondition } from './showWhen';
 import { TABLE_LIMITS } from './tables';
 import { TEXT_PATTERN_LIMITS, matchesTextPattern, textPatternProblem } from './textPattern';
 
@@ -42,6 +43,7 @@ interface BaseField {
   required?: boolean;
   multiple?: boolean;   // a list of values (or of groups)
   localized?: boolean;  // translated per locale (top-level fields only; see locales.ts)
+  showWhen?: ShowWhenCondition;   // conditional visibility based on a sibling scalar field
 }
 
 // `unique` (text and number fields at a content type's top level, holding one value): no two
@@ -266,6 +268,12 @@ export function toUid(name: string): string {
 
 const uidSchema = z.string().check(z.regex(UID_PATTERN, 'Use lowercase letters, numbers and underscores, starting with a letter'));
 const count = (...checks: z.core.$ZodCheck<number>[]) => z.int().check(z.nonnegative(), ...checks);
+const showWhenSchema = z.strictObject({
+  field: uidSchema,
+  operator: z.enum(SHOW_WHEN_OPERATORS),
+  value: z.optional(z.union([z.string().check(z.maxLength(500)), z.number(), z.boolean()])),
+});
+
 const base = {
   uid: uidSchema,
   displayName: z.string().check(z.trim(), z.minLength(1, 'Display name is required'), z.maxLength(120)),
@@ -273,6 +281,7 @@ const base = {
   required: z.optional(z.boolean()),
   multiple: z.optional(z.boolean()),
   localized: z.optional(z.boolean()),
+  showWhen: z.optional(showWhenSchema),
 };
 
 export const fieldDefSchema: z.ZodMiniType<FieldDef> = z.lazy(() =>
@@ -475,6 +484,11 @@ export function validateSchema(input: unknown, opts: ValidateSchemaOptions = {})
       }
       if (f.required && !f.multiple && (f.type === 'group' || f.type === 'global_field')) {
         issues.push({ path: at('required'), message: 'Only a group with multiple items can be required (at least one item)' });
+      }
+
+      if (f.showWhen) {
+        const swIssue = showWhenProblem(f, fields);
+        if (swIssue) issues.push({ path: at('showWhen'), message: swIssue });
       }
 
       if ('defaultValue' in f && f.defaultValue !== undefined) {
@@ -770,6 +784,7 @@ export function resolveSchema(schema: FieldDef[], globalFields: GlobalFieldMap):
       ...(f.required !== undefined && { required: f.required }),
       ...(f.multiple !== undefined && { multiple: f.multiple }),
       ...(f.localized !== undefined && { localized: f.localized }),
+      ...(f.showWhen !== undefined && { showWhen: f.showWhen }),
       ...(f.printAs !== undefined && { printAs: f.printAs }),
       type: 'group',
       fields: gf ? resolveSchema(gf.schema, globalFields) : [],

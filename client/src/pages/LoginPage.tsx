@@ -1,5 +1,5 @@
 import { useState, type SubmitEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import HelpOutlineIcon from '@mui/icons-material/HelpOutlineOutlined';
 import VisibilityOffOutlinedIcon from '@mui/icons-material/VisibilityOffOutlined';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
@@ -112,6 +112,9 @@ export function LoginPage() {
           <Button type="submit" variant="contained" size="large" disabled={submitting} sx={{ mt: 0.5 }}>
             {submitting ? 'Signing in...' : 'Sign in'}
           </Button>
+          <Link component={RouterLink} to="/forgot-password" variant="body2" sx={{ alignSelf: 'center' }}>
+            Forgot password?
+          </Link>
         </Stack>
       </Paper>
 

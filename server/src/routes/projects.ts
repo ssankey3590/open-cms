@@ -57,6 +57,7 @@ import templatesRouter from './templates';
 import environmentsRouter from './environments';
 import tokensRouter from './tokens';
 import webhooksRouter from './webhooks';
+import notificationChannelsRouter from './notificationChannels';
 import assetFoldersRouter from './assetFolders';
 import workflowStagesRouter from './workflowStages';
 import assetsRouter from './assets';
@@ -545,6 +546,7 @@ project.use('/', exportsRouter);   // /entries/:id/exports and /exports/:id
 project.use('/environments', environmentsRouter);
 project.use('/tokens', tokensRouter);
 project.use('/webhooks', webhooksRouter);
+project.use('/notification-channels', notificationChannelsRouter);
 
 // ── Assets ───────────────────────────────────────────────────────────────────
 

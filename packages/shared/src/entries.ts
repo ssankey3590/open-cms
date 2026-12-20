@@ -15,7 +15,8 @@ import {
   type TextFormat,
 } from './fields';
 import { slugify } from './org';
-import { isRichTextEmpty, richTextDiagrams, richTextImages, sanitizeRichText } from './richText';
+import { isRichTextEmpty, richTextDiagrams, richTextEmbeddedEntries, richTextImages, sanitizeRichText } from './richText';
+import { isFieldVisible } from './showWhen';
 import { TABLE_LIMITS, isTableEmpty, matchesColumns, type TableValue } from './tables';
 import { DEFAULT_PATTERN_MESSAGE, matchesTextPattern } from './textPattern';
 import { cleanDiagramValue, isDiagramValue, type DiagramValue } from './diagrams';
@@ -346,16 +347,39 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v ===
 
 function objectSchema(fields: FieldDef[], opts: EntryValidatorOptions): z.ZodMiniType {
   const keys = fields.map(f => f.uid);
-  // Unknown keys are dropped from the parsed output (data for removed fields is
-  // kept or discarded by the caller, not by validation).
-  const shape = z.object(Object.fromEntries(fields.map(f => [f.uid, fieldSchema(f, opts)])));
-  // Zod rejects a missing key outright ("Invalid input"). Check it as an empty value
-  // instead, so a field added after an entry was saved reads "Required" (or passes
-  // when optional), and keep it out of the output.
-  return z.pipe(
-    z.transform((v: unknown) => (isPlainObject(v) ? { ...Object.fromEntries(keys.map(k => [k, undefined])), ...v } : v)),
-    z.pipe(shape, z.transform(o => Object.fromEntries(Object.entries(o).filter(([, x]) => x !== undefined)))),
-  );
+  const hasConditional = !opts.partial && fields.some(f => f.showWhen && f.required);
+  if (!hasConditional) {
+    // Unknown keys are dropped from the parsed output (data for removed fields is
+    // kept or discarded by the caller, not by validation).
+    const shape = z.object(Object.fromEntries(fields.map(f => [f.uid, fieldSchema(f, opts)])));
+    // Zod rejects a missing key outright ("Invalid input"). Check it as an empty value
+    // instead, so a field added after an entry was saved reads "Required" (or passes
+    // when optional), and keep it out of the output.
+    return z.pipe(
+      z.transform((v: unknown) => (isPlainObject(v) ? { ...Object.fromEntries(keys.map(k => [k, undefined])), ...v } : v)),
+      z.pipe(shape, z.transform(o => Object.fromEntries(Object.entries(o).filter(([, x]) => x !== undefined)))),
+    );
+  }
+  const requiredSchemas = new Map(fields.map(f => [f.uid, fieldSchema(f, opts)]));
+  const optionalSchemas = new Map(fields.map(f => [f.uid, f.showWhen && f.required ? fieldSchema({ ...f, required: false }, opts) : requiredSchemas.get(f.uid)!]));
+  return z.pipe(z.unknown(), z.transform((v: unknown, ctx) => {
+    if (!isPlainObject(v)) {
+      ctx.issues.push({ code: 'custom', message: 'Expected an object', input: v });
+      return v;
+    }
+    const out: Record<string, unknown> = {};
+    for (const f of fields) {
+      const visible = isFieldVisible(f, v);
+      const schema = visible ? requiredSchemas.get(f.uid)! : optionalSchemas.get(f.uid)!;
+      const r = schema.safeParse(v[f.uid]);
+      if (!r.success) {
+        r.error.issues.forEach(issue => ctx.issues.push({ code: 'custom', message: issue.message, path: [f.uid, ...issue.path], input: v[f.uid] }));
+      } else if (r.data !== undefined) {
+        out[f.uid] = r.data;
+      }
+    }
+    return out;
+  }));
 }
 
 export function buildEntryValidator(
@@ -409,6 +433,7 @@ export function collectReferences(schema: FieldDef[], values: EntryValues, prefi
     items.forEach((item, i) => {
       const at = f.multiple ? `${path}.${i}` : path;
       if (f.type === 'reference' && typeof item === 'string' && ENTRY_ID_PATTERN.test(item)) out.push({ path: at, id: item, refTo: f.refTo });
+      if (f.type === 'rich_text') richTextEmbeddedEntries(item).forEach(e => out.push({ path: at, id: e.entryId, refTo: [] }));
       if (f.type === 'group' && item && typeof item === 'object') out.push(...collectReferences(f.fields, item as EntryValues, at));
       if (f.type === 'blocks') {
         (Array.isArray(item) ? item : []).forEach((block, bi) => {

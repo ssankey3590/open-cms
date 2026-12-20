@@ -101,6 +101,18 @@ function richHtml(blocks: RichBlockIR[], imageOrigin?: string): string {
         return `<${tag}${start}>${b.items.map(i => `<li>${richHtml(i, imageOrigin)}</li>`).join('')}</${tag}>`;
       }
       case 'quote': return `<blockquote>${richHtml(b.blocks, imageOrigin)}</blockquote>`;
+      case 'codeBlock': {
+        const lang = b.language ? ` data-language="${escapeHtml(b.language)}"` : '';
+        return `<pre class="rich-code"${lang}><code>${escapeHtml(b.code)}</code></pre>`;
+      }
+      case 'table':
+        return `<table class="rich-table"><tbody>${b.rows.map(r =>
+          `<tr>${r.cells.map(c => {
+            const tag = c.header ? 'th' : 'td';
+            return `<${tag}>${richHtml(c.blocks, imageOrigin)}</${tag}>`;
+          }).join('')}</tr>`).join('')}</tbody></table>`;
+      case 'embeddedEntry':
+        return `<div class="embedded-entry">${escapeHtml(b.title || b.entryId)}</div>`;
       case 'image': return b.src ? imgHtml(b.src, b.alt, 100, b.caption, imageOrigin) : '';
     }
   }).join('');
@@ -238,6 +250,8 @@ li { margin-bottom: 0.15em; }
 .rich li > p { margin: 0; }
 .rich blockquote { margin: 0.5em 0 0.5em 1em; padding-left: 0.8em; border-left: 3px solid #ccc; color: #444; }
 .rich code { font-family: "Courier New", Courier, monospace; font-size: 0.95em; }
+.rich pre.rich-code { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 8px 10px; margin: 0.5em 0; overflow-x: auto; white-space: pre-wrap; }
+.rich .embedded-entry { border-left: 3px solid ${t.color}; background: #f8fafc; padding: 6px 10px; margin: 0.5em 0; font-weight: bold; }
 .rich a { color: ${t.color}; }
 table { width: 100%; border-collapse: collapse; margin: 0.5em 0 0.8em; font-size: ${t.size - 1}pt; }
 th { background: ${t.color}; color: white; font-weight: bold; text-align: left; padding: 5px 8px; }
