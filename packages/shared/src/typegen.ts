@@ -34,6 +34,7 @@ export interface TypegenInput {
 const FIXED_NAMES = [
   'Entry', 'Reference', 'Asset', 'Table', 'Diagram', 'DiagramImage', 'RichText', 'RichTextBlock', 'RichTextInline', 'RichTextMark', 'RichTextListItem',
   'TaxonomyTerm', 'Taxonomy', 'TaxonomiesResponse', 'TaxonomyResponse',
+  'SyncEntryItem', 'SyncDeletedEntryItem', 'SyncItem', 'SyncResponse',
   'EntryTypes', 'ContentTypeUid', 'SingletonContentTypeUid', 'Locale', 'EntriesResponse', 'EntryResponse',
 ];
 
@@ -134,6 +135,32 @@ export interface Taxonomy {
   name: string;
   description: string;
   terms: TaxonomyTerm[];
+}
+
+/** An upserted published entry returned by GET /v1/delivery/sync. */
+export interface SyncEntryItem<C extends string = string, F = Record<string, unknown>> extends Entry<C, F> {
+  type: 'entry';
+}
+
+/** A deleted or unpublished entry tombstone returned by GET /v1/delivery/sync. */
+export interface SyncDeletedEntryItem {
+  type: 'deleted_entry';
+  id: string;
+  contentType: string;
+  /** ISO 8601 */
+  deletedAt: string;
+}
+
+export type SyncItem<C extends string = string, F = Record<string, unknown>> =
+  | SyncEntryItem<C, F>
+  | SyncDeletedEntryItem;
+
+/** GET /v1/delivery/sync */
+export interface SyncResponse<C extends string = string, F = Record<string, unknown>> {
+  items: SyncItem<C, F>[];
+  nextPageToken?: string;
+  syncToken: string;
+  hasMore: boolean;
 }`;
 
 const pascal = (uid: string) => uid.split('_').filter(Boolean).map(p => p[0]!.toUpperCase() + p.slice(1)).join('');

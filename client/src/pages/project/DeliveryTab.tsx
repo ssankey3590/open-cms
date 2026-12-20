@@ -22,6 +22,7 @@ import type { DeliveryToken, Environment, ProjectAccess, Webhook, WebhookDeliver
 import { api, errorMessage } from '../../utils/api';
 import { reloadAfterEnvironmentDeleted, webhookCaption } from '../../utils/delivery';
 import { useApi } from '../../utils/useApi';
+import { ApiExplorerCard } from './ApiExplorerCard';
 
 // A command or secret shown in full, on its own line.
 const codeBlock = { display: 'block', wordBreak: 'break-all', fontFamily: 'monospace', bgcolor: 'action.hover', color: 'text.primary', px: 1, py: 0.5, borderRadius: 1 } as const;
@@ -44,6 +45,7 @@ export function DeliveryTab({ projectId, access }: { projectId: string; access: 
       <EnvironmentsCard projectId={projectId} environments={environments} canManage={can('environments.manage')} onDeleted={onDeleted} />
       {can('tokens.manage') && <TokensCard projectId={projectId} environments={environments.data ?? []} tokens={tokens} />}
       {can('webhooks.manage') && <WebhooksCard projectId={projectId} environments={environments.data ?? []} hooks={hooks} />}
+      {(can('entries.read') || can('tokens.manage')) && <ApiExplorerCard projectId={projectId} />}
       {(can('entries.read') || can('content_types.manage') || can('global_fields.manage')) && <TypesCard projectId={projectId} />}
     </Stack>
   );

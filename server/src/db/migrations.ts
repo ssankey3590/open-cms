@@ -331,6 +331,15 @@ const MIGRATIONS: Migration[] = [
       await c.entries.createIndex({ projectId: 1, title: 1 });
     },
   },
+  {
+    id: '029-delivery-dx',
+    async up(db) {
+      const c = collections(db);
+      // Sync / Delta API (services/sync.ts): incremental change log & paginated initial sync.
+      await c.syncEvents.createIndex({ projectId: 1, environment: 1, at: 1, _id: 1 });
+      await c.publishedEntries.createIndex({ projectId: 1, environment: 1, publishedAt: 1, _id: 1 });
+    },
+  },
 ];
 
 // Not safe to run from two processes at once; the stack runs a single app container.

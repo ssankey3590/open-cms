@@ -16,6 +16,7 @@ import { entryActions, loadContentTypeContext, notTrashed, recordEntryVersion, s
 import { restoringUniqueKeys } from './uniqueValues';
 import { enqueueJob, registerJob } from './jobs';
 import { cancelForEntry } from './scheduling';
+import { recordSyncEvent } from './sync';
 import { emitEvent } from './webhooks';
 
 const PURGE_JOB = 'entry_purge';
@@ -90,6 +91,16 @@ export async function trashEntry(entry: EntryDoc, actorId: ObjectId, opts: Trash
     );
     if (result.matchedCount === 0) throw notFound('Entry not found');
     await repos.published.deleteMany({ entryId: entry._id }, { session });
+    for (const environment of environments) {
+      await recordSyncEvent(repos, {
+        environment,
+        kind: 'entry',
+        action: 'delete',
+        itemId: entry._id,
+        contentTypeUid: entry.contentTypeUid,
+        at: deletedAt,
+      }, session);
+    }
     await audit(entry, actorId, 'entry.trashed', { environments }, session, opts);
     await queuePurge(entry, deletedAt, session);
     await cancelForEntry(entry, actorId, 'The entry was moved to the Trash', session);
