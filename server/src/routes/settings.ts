@@ -90,7 +90,7 @@ router.post('/sso', async (req: Request, res: Response) => {
   if (await ssoProviders.countDocuments() >= SSO_LIMITS.maxProviders) {
     throw badRequest(`At most ${SSO_LIMITS.maxProviders} SSO providers can be configured`);
   }
-  if (await ssoProviders.findOne({ slug: body.slug })) {
+  if (await ssoProviders.findOne({ slug: { $eq: body.slug } })) {
     throw conflict('An SSO provider with that slug already exists');
   }
   await checkMappedTeams(body.groupTeamMap);
@@ -145,7 +145,7 @@ router.put('/sso/:id', async (req: Request<{ id: string }>, res: Response) => {
   const urlProblem = validateProviderUrls(mergedUrls);
   if (urlProblem) throw badRequest(urlProblem);
 
-  if (body.slug && body.slug !== existing.slug && await ssoProviders.findOne({ slug: body.slug })) {
+  if (body.slug && body.slug !== existing.slug && await ssoProviders.findOne({ slug: { $eq: body.slug } })) {
     throw conflict('An SSO provider with that slug already exists');
   }
   if (body.groupTeamMap) await checkMappedTeams(body.groupTeamMap);

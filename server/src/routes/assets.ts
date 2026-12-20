@@ -20,6 +20,7 @@ import { collections, withTransaction } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import type { AssetDoc } from '../db/schema';
 import { HttpError, badRequest, forbidden, notFound } from '../http/errors';
+import { publicAssetRateLimit } from '../http/rateLimit';
 import { fileBody, objectIdString, parseBody, parseId } from '../http/validate';
 import { requireAnyPermission, requirePermission } from '../middleware/access';
 import { claimFolder } from '../services/assetFolders';
@@ -328,6 +329,8 @@ export default router;
 // Public, signed asset URLs (/v1/assets/:id/:version/:sig/:filename), for websites showing
 // published content. No session or token: the signature is the permission.
 export const publicAssets = Router();
+
+publicAssets.use(publicAssetRateLimit);
 
 publicAssets.get('/:id/:version/:sig/:filename', async (req: Request<{ id: string; version: string; sig: string }>, res: Response) => {
   const version = Number(req.params.version);

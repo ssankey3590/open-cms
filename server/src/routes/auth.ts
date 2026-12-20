@@ -60,7 +60,7 @@ router.post('/login', async (req: Request, res: Response) => {
     throw new HttpError(429, waitMessage(wait), { code: 'too_many_attempts', retryAfter: wait });
   }
 
-  const user = await collections().users.findOne({ email });
+  const user = await collections().users.findOne({ email: { $eq: email } });
   // Same message for unknown email and wrong password, so emails can't be probed.
   if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
     await recordSignInFailure(email, ip);
@@ -136,8 +136,14 @@ router.post('/mfa/verify', async (req: Request, res: Response) => {
   res.json({ user: currentUserDto(user), usedRecoveryCode });
 });
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
+  return value.slice(0, end);
+}
+
 function ssoCallbackUrl(req: Request, slug: string): string {
-  const base = (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+  const base = stripTrailingSlashes(process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`);
   return `${base}/api/auth/sso/${encodeURIComponent(slug)}/callback`;
 }
 
@@ -238,7 +244,7 @@ const forgotPasswordBody = z.object({
 router.post('/forgot-password', forgotPasswordLimit, async (req: Request, res: Response) => {
   const { email } = parseBody(forgotPasswordBody, req.body);
   if (isEmailConfigured()) {
-    const user = await collections().users.findOne({ email, isActive: true });
+    const user = await collections().users.findOne({ email: { $eq: email }, isActive: true });
     if (user) {
       const rawToken = randomBytes(32).toString('base64url');
       const now = new Date();

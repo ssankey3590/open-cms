@@ -191,7 +191,7 @@ async function verifyIdTokenSignature(
 }
 
 export async function startSsoLogin(slug: string, callbackUrl: string, returnTo?: string): Promise<string> {
-  const provider = await collections().ssoProviders.findOne({ slug, enabled: true });
+  const provider = await collections().ssoProviders.findOne({ slug: { $eq: slug }, enabled: true });
   if (!provider) throw notFound('SSO provider not found');
 
   const discovery = await resolveDiscovery(provider);
@@ -264,12 +264,12 @@ export async function completeSsoLogin(
   if (params.error) throw new HttpError(401, `SSO sign-in was cancelled or denied (${params.error})`);
   if (!params.code || !params.state) throw badRequest('Missing authorization code or state');
 
-  const provider = await collections().ssoProviders.findOne({ slug, enabled: true });
+  const provider = await collections().ssoProviders.findOne({ slug: { $eq: slug }, enabled: true });
   if (!provider) throw notFound('SSO provider not found');
 
   // Consume the state atomically so it cannot be replayed.
   const stateDoc = await collections().ssoStates.findOneAndDelete({
-    state: params.state,
+    state: { $eq: params.state },
     providerId: provider._id,
     expiresAt: { $gt: new Date() },
   });
