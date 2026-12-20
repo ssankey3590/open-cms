@@ -125,3 +125,14 @@ Feature: Folders for files
     Then the request is refused with status 403
     When "Sam Subscriber" deletes the folder "Logos"
     Then the request is refused with status 403
+
+  Scenario: Nested folders, cycle prevention, and non-empty parent refusal
+    Given "Ada Author" has made the folder "Brand"
+    When "Ada Author" makes the folder "Logos" inside "Brand"
+    Then the request succeeds with status 201
+    And the response's "parentId" is "{var:folder Brand}"
+    When "Ada Author" deletes the folder "Brand"
+    Then the request is refused with status 409 and code "folder_not_empty"
+    When "Ada Author" moves the folder "Brand" inside "Logos"
+    Then the request is refused with status 400
+    And the error message contains "own subfolders"

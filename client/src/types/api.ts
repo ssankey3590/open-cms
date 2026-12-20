@@ -656,6 +656,10 @@ export interface Asset {
   size: number;
   width?: number;
   height?: number;
+  focalPoint: { x: number; y: number } | null;
+  tags: string[];
+  copyright: string;
+  credit: string;
   version: number;
   folderId: string | null;  // its asset folder, or null: in no folder
   fileUrl: string;      // the API's file URL (logged-in users); add ?w=&h=&fit=&format= to resize
@@ -668,7 +672,37 @@ export interface AssetDetail extends Asset { usedBy: { id: string; title: string
 
 export interface AssetList { items: Asset[]; total: number }
 
-export interface AssetFolder { id: string; name: string; assets: number; createdAt: string; updatedAt: string }
+export interface AssetTrashItem {
+  id: string;
+  filename: string;
+  title: string;
+  contentType: string;
+  kind: AssetKind;
+  size: number;
+  width?: number;
+  height?: number;
+  deletedBy: Person;
+  deletedAt: string;
+  purgeAt: string;
+  canRestore: boolean;
+  canDeleteForever: boolean;
+}
+
+export interface AssetTrashList {
+  items: AssetTrashItem[];
+  total: number;
+  retentionDays: number;
+  canEmpty: boolean;
+}
+
+export interface AssetFolder {
+  id: string;
+  parentId: string | null;
+  name: string;
+  assets: number;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface AssetFolderList { items: AssetFolder[]; total: number; unfiled: number }
 

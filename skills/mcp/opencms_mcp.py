@@ -604,30 +604,37 @@ TOOLS: list[dict] = [
                      "action": S("default list", enum=["list", "restore", "delete_forever", "empty"]), "entry_id": S("restore / delete_forever: the entry")},
                      "required": ["project"]}},
     {"name": "opencms_assets",
-     "description": "A project's files (images and documents; search, kind), or one of them (asset: id, title or file name) with the "
-                    "entries using it, or change one: action update (title, alt: the description read out for an image), replace "
-                    "(path: a new file of the same kind; entries using it get it), download (out_dir; images optionally resized with "
-                    "width / height or converted with format) or delete (only once the user has confirmed; refused while published "
-                    "content uses it), or move (assets: a list of files, or asset: one; folder: id or name, or omit it to take them "
-                    "out of their folder). list takes folder too (a folder, or \"none\" for files in no folder). To add a file, use "
-                    "opencms_upload_file; folders themselves are opencms_asset_folders.",
+     "description": "A project's files (images, video, audio, and documents; search, kind, tag, folder), or one of them (asset: id, title or file name) with the "
+                    "entries using it, or change one: action update (title, alt, tags, copyright, credit, focal_point {x, y} or null), replace "
+                    "(path: a new file of the same kind), download (out_dir; images optionally resized with width / height / fit / fp or converted with format), "
+                    "delete (moves to Asset Trash, or permanently deletes from Trash with forever=true), trash (list Asset Trash), restore (restore trashed asset by id), "
+                    "empty_trash (permanently delete all trashed files), or move (assets: list of files; folder: id or name, or omit for no folder). "
+                    "To add a file, use opencms_upload_file; folders themselves are opencms_asset_folders.",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT,
-                     "action": S("default: list, or get when asset is given", enum=["list", "get", "update", "replace", "download", "delete", "move"]),
+                     "action": S("default: list, or get when asset is given", enum=["list", "get", "update", "replace", "download", "delete", "move", "trash", "restore", "empty_trash"]),
                      "asset": S("id, title or file name"), "assets": {"type": "array", "items": {"type": "string"}, "description": "move: files (ids, titles or file names)"},
                      "folder": S("list: only this folder (id or name, or none); move: into this folder"),
                      "search": S("list: words in titles or file names"),
-                     "kind": S("list", enum=["image", "document"]), "title": S("update"), "alt": S("update"),
+                     "tag": S("list: filter by tag"),
+                     "kind": S("list", enum=["image", "video", "audio", "document"]),
+                     "title": S("update"), "alt": S("update"),
+                     "tags": {"type": "array", "items": {"type": "string"}, "description": "update: tags"},
+                     "copyright": S("update: copyright text"), "credit": S("update: credit/attribution"),
+                     "focal_point": {"type": ["object", "null"], "properties": {"x": {"type": "number"}, "y": {"type": "number"}}, "description": "update: focal point {x, y} (0..1) or null to clear"},
+                     "forever": {"type": "boolean", "description": "delete: permanently delete from Asset Trash"},
                      "path": S("replace: the new file"), "out_dir": S("download: where to save it"),
                      "width": {"type": "integer"}, "height": {"type": "integer"},
+                     "fit": S("download: resize fit", enum=["cover", "contain", "inside"]),
+                     "fp": S("download: focal point override x,y"),
                      "format": S("download: convert an image", enum=["jpeg", "png", "webp", "avif"])},
                      "required": ["project"]}},
     {"name": "opencms_asset_folders",
-     "description": "The project's asset folders (one level), by name, each with how many files it holds (assets), plus unfiled (files "
-                    "in no folder). action create (name), rename (folder: id or name; name) or delete (folder; only an empty one: move "
-                    "its files first with opencms_assets action move).",
+     "description": "The project's asset folders (nested up to 5 levels), by name, each with parentId and how many files it holds (assets), plus unfiled (files "
+                    "in no folder). action create (name, optional parent), rename (folder: id or name; name and/or parent: id, name or \"\" for top-level) or delete (folder; only an empty one with no files or subfolders).",
      "inputSchema": {"type": "object", "properties": {"project": PROJECT,
                      "action": S("default list", enum=["list", "create", "rename", "delete"]),
-                     "folder": S("rename / delete: id or name"), "name": S("create / rename: the folder's name")},
+                     "folder": S("rename / delete: id or name"), "name": S("create / rename: the folder's name"),
+                     "parent": S("create / rename: parent folder id or name (empty string for top-level)")},
                      "required": ["project"]}},
     {"name": "opencms_template",
      "description": "One document template (id or name): a block template's layout, theme and page (see the 'templates' reference), "
@@ -1024,7 +1031,9 @@ def call_tool(name: str, a: dict):
     if name == "opencms_assets":
         p, ref = pid(), a.get("asset")
         action = a.get("action") or ("get" if ref else "list")
-        if action == "list": return g.assets(p, a.get("search"), a.get("kind"), folder=a.get("folder"))
+        if action == "list": return g.assets(p, a.get("search"), a.get("kind"), folder=a.get("folder"), tag=a.get("tag"))
+        if action == "trash": return g.asset_trash(p)
+        if action == "empty_trash": return g.empty_asset_trash(p)
         if action == "move":
             refs = a.get("assets") or ([ref] if ref else [])
             if not refs:
@@ -1033,20 +1042,25 @@ def call_tool(name: str, a: dict):
         if not ref:
             raise OpenCMSError(400, "Say which file: asset = its id, title or file name")
         if action == "get": return g.asset(p, ref)
-        if action == "update": return g.update_asset(p, ref, a.get("title"), a.get("alt"))
+        if action == "restore": return g.restore_asset(p, ref)
+        if action == "update":
+            fp_val = a["focal_point"] if "focal_point" in a else ...
+            return g.update_asset(p, ref, a.get("title"), a.get("alt"), a.get("tags"), a.get("copyright"), a.get("credit"), fp_val)
         if action == "replace": return g.replace_asset(p, ref, local_path(a["path"]))
-        if action == "delete": return g.delete_asset(p, ref)
+        if action == "delete": return g.delete_asset(p, ref, bool(a.get("forever")))
         if action == "download":
-            saved = g.download_asset(p, ref, local_path(a["out_dir"]) if a.get("out_dir") else None, a.get("width"), a.get("height"), a.get("format"))
+            saved = g.download_asset(p, ref, local_path(a["out_dir"]) if a.get("out_dir") else None, a.get("width"), a.get("height"), a.get("format"), a.get("fit"), a.get("fp"))
             return {**saved, "path": shown_path(Path(saved["path"]))}
         raise OpenCMSError(400, f"Unknown action {action}")
     if name == "opencms_asset_folders":
         p, action = pid(), a.get("action") or "list"
         if action == "list": return g.folders(p)
-        if action == "create": return g.create_folder(p, a.get("name") or "")
+        if action == "create": return g.create_folder(p, a.get("name") or "", a.get("parent"))
         if not a.get("folder"):
             raise OpenCMSError(400, f"Say which folder to {action}: folder = its id or name")
-        if action == "rename": return g.rename_folder(p, a["folder"], a.get("name") or "")
+        if action == "rename":
+            parent_val = a["parent"] if "parent" in a else ...
+            return g.rename_folder(p, a["folder"], a.get("name"), parent_val)
         if action == "delete": return g.delete_folder(p, a["folder"])
         raise OpenCMSError(400, f"Unknown action {action}")
     if name == "opencms_template":

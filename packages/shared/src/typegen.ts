@@ -59,13 +59,19 @@ export interface Asset {
   title: string;
   alt: string;
   contentType: string;
-  kind: 'image' | 'document';
+  kind: 'image' | 'video' | 'audio' | 'document';
   /** Bytes */
   size: number;
   /** Images only, in pixels */
   width?: number;
   height?: number;
-  /** Public URL; add ?w=, ?h=, ?fit=, ?format= to resize or convert images. */
+  /** Normalized 0..1 focal point for fit=cover cropping (images only). */
+  focalPoint?: { x: number; y: number };
+  /** Lowercased tags for filtering and organizing assets. */
+  tags?: string[];
+  copyright?: string;
+  credit?: string;
+  /** Public URL; add ?w=, ?h=, ?fit=, ?format=, ?fp=x,y to resize or convert images. */
   url: string;
   /** The caption the entry gives the file, printed under the picture ('' when none). */
   caption: string;

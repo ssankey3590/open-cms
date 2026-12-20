@@ -2,7 +2,7 @@
 // Zod at the route edge, so these types describe what is already in the database.
 import type { ObjectId } from 'mongodb';
 import type {
-  AssetKind, BlockDef, CustomRole, CustomStage, IdCounters, NotificationSettings, NotificationType, DocxTag, FieldDef, FieldMove, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, TaxonomyTerm, TeamRole, TemplateBlock,
+  AssetKind, BlockDef, CustomRole, CustomStage, FocalPoint, IdCounters, NotificationSettings, NotificationType, DocxTag, FieldDef, FieldMove, FormLayout, Locale, MemberRole, OrgRole, OutputFormat, PageSettings, RetentionKind, RetentionSettings, RoleOverrides, SearchPart, TaxonomyTerm, TeamRole, TemplateBlock,
   TemplateTheme, Translations, UserPreferences, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
@@ -515,22 +515,29 @@ export interface AssetDoc {
   size: number;
   width?: number;               // images
   height?: number;
-  version: number;              // bumped when the file is replaced; part of its URLs
+  focalPoint?: FocalPoint;      // normalized 0..1 hotspot for fit=cover cropping (images)
+  tags?: string[];              // lowercased tags for filtering
+  copyright?: string;
+  credit?: string;
+  version: number;              // bumped when the file is replaced or trashed; part of its URLs
   variants: string[];           // transforms cached for this version
   folderId?: ObjectId | null;   // its asset folder; none (or null) = "No folder"
+  deletedAt?: Date;             // in the Asset Trash; purged TRASH_RETENTION_DAYS later
+  deletedBy?: ObjectId;
   createdBy: ObjectId;
   updatedBy: ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
 
-// Project-scoped. A folder in the asset library (one level, shared/assetFolders.ts).
-// nameKey (folderNameKey) is unique per project; version is bumped by every change that
+// Project-scoped. A folder in the asset library (nested up to FOLDER_MAX_DEPTH, shared/assetFolders.ts).
+// nameKey (folderNameKey) is unique per (projectId, parentId); version is bumped by every change that
 // depends on the folder existing (uploads into it, moves into it), so deleting it
 // write-conflicts with them instead of leaving files in a deleted folder.
 export interface AssetFolderDoc {
   _id: ObjectId;
   projectId: ObjectId;
+  parentId?: ObjectId | null;   // null = root folder
   name: string;
   nameKey: string;
   version: number;

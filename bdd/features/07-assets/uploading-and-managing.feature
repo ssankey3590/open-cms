@@ -209,3 +209,59 @@ Feature: Uploading and managing files
       | Eddie Editor   | succeeds with status 204     |
       | Arthur Author  | is refused with status 403   |
       | Sam Subscriber | is refused with status 403   |
+
+  Scenario Outline: AVIF, video, and audio uploads
+    When "Ada Author" uploads "<file>"
+    Then the request succeeds with status 201
+    And the response contains:
+      """
+      { "kind": "<kind>", "contentType": "<type>" }
+      """
+
+    Examples:
+      | file         | kind  | type       |
+      | hero.avif    | image | image/avif |
+      | promo.mp4    | video | video/mp4  |
+      | demo.webm    | video | video/webm |
+      | episode.mp3  | audio | audio/mpeg |
+      | clip.ogg     | audio | audio/ogg  |
+      | sound.wav    | audio | audio/wav  |
+
+  Scenario: Asset tags, copyright, credit, and focal point metadata
+    Given "Ada Author" has uploaded the file "hero.png", 400 by 200 pixels
+    When "Ada Author" updates "hero.png" with:
+      """
+      { "tags": ["Hero", "Launch 2026"], "copyright": "© 2026 OpenCMS", "credit": "Photo by Ada", "focalPoint": { "x": 0.2, "y": 0.5 } }
+      """
+    Then the request succeeds
+    And the response contains:
+      """
+      { "tags": ["hero", "launch 2026"], "copyright": "© 2026 OpenCMS", "credit": "Photo by Ada", "focalPoint": { "x": 0.2, "y": 0.5 } }
+      """
+    When "Sam Subscriber" filters the files by tag "hero"
+    Then the files listed are:
+      | filename |
+      | hero.png |
+
+  Scenario: Asset Trash: soft-delete, restore, delete forever, and auto-purge
+    Given "Ada Author" has uploaded the file "team.png"
+    And "Ada Author" has uploaded the file "promo.mp4"
+    When "Ada Author" deletes the file "team.png"
+    Then the request succeeds with status 204
+    When "Ada Author" opens the Asset Trash
+    Then the request succeeds
+    And the response's "total" is "1"
+    When "Ada Author" restores the file "team.png" from the Asset Trash
+    Then the request succeeds
+    When "Ada Author" opens the Asset Trash
+    Then the response's "total" is "0"
+    When "Ada Author" deletes the file "promo.mp4"
+    And "Ada Author" deletes the file "promo.mp4" forever from the Asset Trash
+    Then the request is refused with status 403
+    When "Eddie Editor" deletes the file "promo.mp4" forever from the Asset Trash
+    Then the request succeeds with status 204
+    When "Ada Author" deletes the file "team.png"
+    And 31 days go by
+    And the job worker runs
+    And "Eddie Editor" opens the Asset Trash
+    Then the response's "total" is "0"

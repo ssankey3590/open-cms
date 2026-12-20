@@ -1682,17 +1682,16 @@ class OpenCMS:
         return self.upload(f"/projects/{pid}/assets", file, query={"folder": self.find_folder(pid, folder) if folder else None})
 
     def assets(self, pid: str, q: str | None = None, kind: str | None = None, limit: int = 48, offset: int = 0,
-               folder: str | None = None) -> dict:
-        """{items: [{id, filename, title, alt, contentType, kind, size, width?, height?, version, folderId, publicUrl, ...}], total},
-        newest first; q searches titles and file names, kind is image or document, folder a folder (id or name) or "none"
-        (files in no folder)."""
+               folder: str | None = None, tag: str | None = None) -> dict:
+        """{items: [{id, filename, title, alt, contentType, kind, size, width?, height?, focalPoint, tags, copyright, credit, version, folderId, publicUrl, ...}], total},
+        newest first; q searches titles and file names, kind is image/video/audio/document, tag filters by tag, folder a folder (id or name) or "none"."""
         f = None if not folder else "none" if folder == "none" else self.find_folder(pid, folder)
-        return self.get(f"/projects/{pid}/assets", q=q, kind=kind, limit=limit, offset=offset, folder=f)
+        return self.get(f"/projects/{pid}/assets", q=q, kind=kind, tag=tag, limit=limit, offset=offset, folder=f)
 
-    # ── Asset folders (one level; names unique whatever their case) ───────────
+    # ── Asset folders (nested up to 5 levels; sibling names unique whatever their case) ──
 
     def folders(self, pid: str) -> dict:
-        """{items: [{id, name, assets (how many files it holds)}], total, unfiled (files in no folder)}, by name."""
+        """{items: [{id, parentId, name, assets (how many files it holds)}], total, unfiled (files in no folder)}, by name."""
         return self.get(f"/projects/{pid}/asset-folders")
 
     def find_folder(self, pid: str, ref: str) -> str:
@@ -1704,16 +1703,24 @@ class OpenCMS:
             raise OpenCMSError(404, f'No folder "{ref}" in this project')
         return found[0]["id"]
 
-    def create_folder(self, pid: str, name: str) -> dict:
-        """A new, empty folder (assets.upload). 409 folder_exists when the name is taken."""
-        return self.post(f"/projects/{pid}/asset-folders", {"name": name})
+    def create_folder(self, pid: str, name: str, parent: str | None = None) -> dict:
+        """A new, empty folder (assets.upload), optionally nested under parent (id or name). 409 folder_exists when taken."""
+        body: dict = {"name": name}
+        if parent is not None:
+            body["parentId"] = self.find_folder(pid, parent) if parent else None
+        return self.post(f"/projects/{pid}/asset-folders", body)
 
-    def rename_folder(self, pid: str, ref: str, name: str) -> dict:
-        """Renames a folder; its files stay in it."""
-        return self.patch(f"/projects/{pid}/asset-folders/{self.find_folder(pid, ref)}", {"name": name})
+    def rename_folder(self, pid: str, ref: str, name: str | None = None, parent: str | None = ..., ) -> dict:
+        """Renames and/or moves a folder (parent="" or None moves it to top-level); its files stay in it."""
+        body: dict = {}
+        if name is not None:
+            body["name"] = name
+        if parent is not ...:
+            body["parentId"] = self.find_folder(pid, parent) if parent else None
+        return self.patch(f"/projects/{pid}/asset-folders/{self.find_folder(pid, ref)}", body)
 
     def delete_folder(self, pid: str, ref: str) -> dict:
-        """Deletes an empty folder (409 folder_not_empty while it holds files: move them first)."""
+        """Deletes an empty folder (409 folder_not_empty while it holds files or subfolders)."""
         fid = self.find_folder(pid, ref)
         self.delete(f"/projects/{pid}/asset-folders/{fid}")
         return {"deleted": fid}
@@ -1737,25 +1744,36 @@ class OpenCMS:
         """One asset, with usedBy (entries using it) and publishedUses (published entries using it)."""
         return self.get(f"/projects/{pid}/assets/{self.find_asset(pid, ref)}")
 
-    def update_asset(self, pid: str, ref: str, title: str | None = None, alt: str | None = None) -> dict:
-        """Changes an asset's title and/or alt text (the description read out for an image)."""
+    def update_asset(self, pid: str, ref: str, title: str | None = None, alt: str | None = None,
+                     tags: list[str] | None = None, copyright_text: str | None = None, credit: str | None = None,
+                     focal_point: dict | None = ...) -> dict:
+        """Changes an asset's title, alt text, tags, copyright, credit, and/or focal point ({x, y} or None to clear)."""
         cur = self.asset(pid, ref)
-        return self.patch(f"/projects/{pid}/assets/{cur['id']}", {"title": title if title is not None else cur["title"],
-                                                                  "alt": alt if alt is not None else cur["alt"]})
+        body: dict = {"title": title if title is not None else cur["title"], "alt": alt if alt is not None else cur["alt"]}
+        if tags is not None:
+            body["tags"] = tags
+        if copyright_text is not None:
+            body["copyright"] = copyright_text
+        if credit is not None:
+            body["credit"] = credit
+        if focal_point is not ...:
+            body["focalPoint"] = focal_point
+        return self.patch(f"/projects/{pid}/assets/{cur['id']}", body)
 
     def replace_asset(self, pid: str, ref: str, file: str | Path) -> dict:
-        """Replaces an asset's file (an image with an image, a document with a document): entries using it get the new one,
+        """Replaces an asset's file (same kind: image, video, audio, or document): entries using it get the new one,
         and its version goes up."""
         return self.upload(f"/projects/{pid}/assets/{self.find_asset(pid, ref)}/file", file, method="PUT")
 
     def download_asset(self, pid: str, ref: str, out: str | Path | None = None, width: int | None = None,
-                       height: int | None = None, fmt: str | None = None) -> dict:
-        """Saves an asset's file (out: a file or folder); for images, optionally resized (width, height) or converted
+                       height: int | None = None, fmt: str | None = None, fit: str | None = None,
+                       fp: str | None = None) -> dict:
+        """Saves an asset's file (out: a file or folder); for images, optionally resized (width, height, fit, fp) or converted
         (fmt: jpeg, png, webp or avif). Returns {path, filename, size}."""
         a = self.asset(pid, ref)
         headers: dict = {}
         data = self.request("GET", f"/projects/{pid}/assets/{a['id']}/file", raw=True, response_headers=headers,
-                            query={"w": width, "h": height, "format": fmt})
+                            query={"w": width, "h": height, "fit": fit, "format": fmt, "fp": fp})
         name = a["filename"] if not fmt else f"{Path(a['filename']).stem}.{'jpg' if fmt == 'jpeg' else fmt}"
         path = Path(out) if out else Path(name)
         if path.is_dir():
@@ -1763,12 +1781,32 @@ class OpenCMS:
         path.write_bytes(data)
         return {"path": str(path.resolve()), "filename": path.name, "size": len(data)}
 
-    def delete_asset(self, pid: str, ref: str) -> dict:
-        """Deletes an asset (your own with assets.upload, anyone's with assets.delete.any). Refused (409 asset_in_use) while
-        published content uses it; drafts using it then show it as missing. Ask the user first."""
+    def asset_trash(self, pid: str) -> dict:
+        """Lists soft-deleted files in the project's Asset Trash."""
+        return self.get(f"/projects/{pid}/assets/trash")
+
+    def restore_asset(self, pid: str, asset_id: str) -> dict:
+        """Restores a trashed asset back to the library."""
+        return self.post(f"/projects/{pid}/assets/{asset_id}/restore", {})
+
+    def empty_asset_trash(self, pid: str) -> dict:
+        """Permanently deletes all files in the Asset Trash (requires assets.delete.any)."""
+        return self.delete(f"/projects/{pid}/assets/trash")
+
+    def delete_asset(self, pid: str, ref: str, forever: bool = False) -> dict:
+        """Moves an asset to the Asset Trash (or deletes it forever from Trash when forever=True, requiring assets.delete.any).
+        Refused (409 asset_in_use) while published content uses it. Ask the user first."""
+        if forever:
+            aid = ref if re.fullmatch(r"[0-9a-f]{24}", ref) else next(
+                (i["id"] for i in self.asset_trash(pid)["items"] if ref in (i["title"], i["filename"])), None
+            )
+            if not aid:
+                raise OpenCMSError(404, f'No trashed file "{ref}" in this project')
+            self.delete(f"/projects/{pid}/assets/trash/{aid}")
+            return {"deleted": aid, "forever": True}
         a = self.asset(pid, ref)
         self.delete(f"/projects/{pid}/assets/{a['id']}")
-        return {"deleted": a["id"], "title": a["title"], "usedBy": a["usedBy"]}
+        return {"deleted": a["id"], "title": a["title"], "usedBy": a["usedBy"], "trashed": True}
 
     # ── Templates and exports ─────────────────────────────────────────────────
 
@@ -2858,21 +2896,34 @@ def main(argv: list[str] | None = None) -> int:
         (("--env",), {"default": "production", "help": "publish / unpublish: comma-separated environment uids"}),
         (("--at",), {"help": "publish / unpublish later: ISO 8601, e.g. 2026-12-24T09:00 (local time)"}))
     cmd("upload", "upload a file to the asset library", pid, (("file",), {}), (("--folder",), {"help": "into this folder (id or name)"}))
-    cmd("assets", "a project's files, newest first", pid, (("--search",), {}), (("--kind",), {"choices": ["image", "document"]}),
+    cmd("assets", "a project's files, newest first", pid, (("--search",), {}),
+        (("--kind",), {"choices": ["image", "video", "audio", "document"]}),
+        (("--tag",), {"help": "filter by tag"}),
         (("--folder",), {"help": "only this folder's files (id or name), or none: files in no folder"}),
         (("--limit",), {"type": int, "default": 48}))
     cmd("folders", "a project's asset folders, with how many files each holds", pid)
-    cmd("create-folder", "make an asset folder", pid, (("name",), {}))
-    cmd("rename-folder", "rename an asset folder (its files stay in it)", pid, (("folder",), {"help": "id or name"}), (("name",), {}))
+    cmd("create-folder", "make an asset folder", pid, (("name",), {}), (("--parent",), {"help": "parent folder id or name"}))
+    cmd("rename-folder", "rename or move an asset folder (its files stay in it)", pid, (("folder",), {"help": "id or name"}),
+        (("name",), {"nargs": "?"}), (("--parent",), {"help": "new parent folder id or name"}),
+        (("--top-level",), {"action": "store_true", "help": "move folder to top level"}))
     cmd("delete-folder", "delete an empty asset folder", pid, (("folder",), {"help": "id or name"}))
     cmd("move-assets", "move files into a folder, or out of their folder", pid, (("assets",), {"nargs": "+", "help": "ids, titles or file names"}),
         (("--folder",), {"help": "id or name"}), (("--no-folder",), {"action": "store_true", "help": "out of any folder"}))
     cmd("asset", "one file, with the entries using it", pid, (("asset",), {"help": "id, title or file name"}))
-    cmd("update-asset", "change a file's title or alt text", pid, (("asset",), {}), (("--title",), {}), (("--alt",), {}))
+    cmd("update-asset", "change a file's title, alt text, tags, copyright, credit, or focal point", pid, (("asset",), {}),
+        (("--title",), {}), (("--alt",), {}), (("--tags",), {"help": "comma-separated tags"}),
+        (("--copyright",), {"dest": "copyright_text"}), (("--credit",), {}),
+        (("--focal-point",), {"help": "x,y between 0 and 1 (images only)"}),
+        (("--clear-focal-point",), {"action": "store_true"}))
     cmd("replace-asset", "replace a file (entries using it get the new one)", pid, (("asset",), {}), (("file",), {}))
     cmd("download-asset", "save a file; images optionally resized or converted", pid, (("asset",), {}), (("--out",), {"help": "file or folder"}),
-        (("--width",), {"type": int}), (("--height",), {"type": int}), (("--format",), {"choices": ["jpeg", "png", "webp", "avif"]}))
-    cmd("delete-asset", "delete a file no published content uses; can't be undone", pid, (("asset",), {}))
+        (("--width",), {"type": int}), (("--height",), {"type": int}), (("--fit",), {"choices": ["cover", "contain", "inside"]}),
+        (("--fp",), {"help": "focal point override x,y"}), (("--format",), {"choices": ["jpeg", "png", "webp", "avif"]}))
+    cmd("delete-asset", "move a file to Asset Trash, or permanently delete from Trash with --forever", pid,
+        (("asset",), {}), (("--forever",), {"action": "store_true", "help": "permanently delete from Asset Trash"}))
+    cmd("asset-trash", "list files in the project's Asset Trash", pid)
+    cmd("restore-asset", "restore a file from the Asset Trash", pid, (("asset_id",), {"help": "trashed asset id"}))
+    cmd("empty-asset-trash", "permanently delete all files in the Asset Trash", pid)
     cmd("templates", "a project's document templates", pid, (("--content-type",), {}))
     cmd("create-template", "a block template (optionally from JSON {layout, theme, page})", pid, (("content_type",), {}), (("name",), {}),
         (("--definition",), {"help": "JSON, @file or -"}))
@@ -3168,8 +3219,10 @@ def main(argv: list[str] | None = None) -> int:
                                 args.mine, args.env.split(","), args.at, args.to)
             elif c == "upload": result = g.upload_asset(project(), args.file, args.folder)
             elif c == "folders": result = g.folders(project())
-            elif c == "create-folder": result = g.create_folder(project(), args.name)
-            elif c == "rename-folder": result = g.rename_folder(project(), args.folder, args.name)
+            elif c == "create-folder": result = g.create_folder(project(), args.name, args.parent)
+            elif c == "rename-folder":
+                parent_arg = "" if args.top_level else (args.parent if args.parent is not None else ...)
+                result = g.rename_folder(project(), args.folder, args.name, parent_arg)
             elif c == "delete-folder": result = g.delete_folder(project(), args.folder)
             elif c == "move-assets":
                 if bool(args.folder) == bool(args.no_folder):
@@ -3181,12 +3234,25 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "delete-template": result = g.delete_template(project(), args.template)
             elif c == "download-word-template": result = g.download_word_template(project(), args.template, args.out)
             elif c == "replace-word-template": result = g.replace_word_template(project(), args.template, args.file)
-            elif c == "assets": result = g.assets(project(), args.search, args.kind, args.limit, folder=args.folder)
+            elif c == "assets": result = g.assets(project(), args.search, args.kind, args.limit, folder=args.folder, tag=args.tag)
             elif c == "asset": result = g.asset(project(), args.asset)
-            elif c == "update-asset": result = g.update_asset(project(), args.asset, args.title, args.alt)
+            elif c == "update-asset":
+                tags_arg = [t.strip() for t in args.tags.split(",") if t.strip()] if args.tags is not None else None
+                fp_arg: dict | None = ...
+                if args.clear_focal_point:
+                    fp_arg = None
+                elif args.focal_point:
+                    parts = args.focal_point.split(",")
+                    if len(parts) != 2:
+                        raise OpenCMSError(400, "focal-point must be x,y (e.g. 0.5,0.3)")
+                    fp_arg = {"x": float(parts[0]), "y": float(parts[1])}
+                result = g.update_asset(project(), args.asset, args.title, args.alt, tags_arg, args.copyright_text, args.credit, fp_arg)
             elif c == "replace-asset": result = g.replace_asset(project(), args.asset, args.file)
-            elif c == "download-asset": result = g.download_asset(project(), args.asset, args.out, args.width, args.height, args.format)
-            elif c == "delete-asset": result = g.delete_asset(project(), args.asset)
+            elif c == "download-asset": result = g.download_asset(project(), args.asset, args.out, args.width, args.height, args.format, args.fit, args.fp)
+            elif c == "delete-asset": result = g.delete_asset(project(), args.asset, args.forever)
+            elif c == "asset-trash": result = g.asset_trash(project())
+            elif c == "restore-asset": result = g.restore_asset(project(), args.asset_id)
+            elif c == "empty-asset-trash": result = g.empty_asset_trash(project())
             elif c == "create-template":
                 result = g.create_template(project(), args.content_type, args.name, read_json(args.definition) if args.definition else None)
             elif c == "upload-word-template": result = g.upload_word_template(project(), args.content_type, args.name, args.file)

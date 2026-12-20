@@ -25,7 +25,7 @@ export async function projectOverview(projectId: ObjectId, access: ProjectAccess
 
   const [contentTypes, assetCount, environmentCount, memberCount, recentActivity] = await Promise.all([
     repos.contentTypes.find({}, { projection: { uid: 1, title: 1 } }).toArray(),
-    repos.assets.countDocuments({}),
+    repos.assets.countDocuments(notTrashed),
     repos.environments.countDocuments({}),
     repos.members.countDocuments({}),
     canReadAudit
