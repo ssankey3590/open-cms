@@ -2,6 +2,7 @@
 // The server validates every saved schema with validateSchema(); the builder runs
 // the same checks live, so the two never disagree.
 import { z } from 'zod/mini';
+import { ASSET_KINDS, type AssetKind } from './assets';
 import { RECOUNT_MODES, digitsProblem, prefixProblem, type AutoIdOptions } from './autoIds';
 import { TABLE_LIMITS } from './tables';
 import { TEXT_PATTERN_LIMITS, matchesTextPattern, textPatternProblem } from './textPattern';
@@ -105,7 +106,7 @@ export interface ReferenceField extends BaseField {
 // The value is the asset's id (a list of ids when `multiple`).
 export interface AssetField extends BaseField {
   type: 'asset';
-  options?: { kind?: 'image' };   // images only
+  options?: { kind?: AssetKind };   // restrict to one asset kind (e.g. 'image', 'video', 'audio', 'document')
 }
 // The value is a TableValue ({ header, rows }, see tables.ts), or null when empty.
 // With `columns`, every table has exactly those columns and editors only add rows.
@@ -348,7 +349,7 @@ export const fieldDefSchema: z.ZodMiniType<FieldDef> = z.lazy(() =>
       ...base, type: z.literal('reference'),
       refTo: z.array(uidSchema).check(z.minLength(1, 'Choose at least one content type to link to'), z.maxLength(10)),
     }),
-    z.strictObject({ ...base, type: z.literal('asset'), options: z.optional(z.strictObject({ kind: z.optional(z.literal('image')) })) }),
+    z.strictObject({ ...base, type: z.literal('asset'), options: z.optional(z.strictObject({ kind: z.optional(z.enum(ASSET_KINDS)) })) }),
     z.strictObject({
       ...base, type: z.literal('table'),
       options: z.optional(z.strictObject({

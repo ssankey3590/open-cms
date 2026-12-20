@@ -1878,6 +1878,55 @@ Feature: Claude Desktop's connector
       { "published": [] }
       """
 
+  Scenario: DAM upgrades via MCP: nested folders, asset metadata, and Asset Trash
+    Given "Olive Owner" has uploaded the file "banner.png", 400 by 200 pixels
+    When Claude Desktop calls the tool "opencms_asset_folders" with:
+      """
+      { "project": "Harbor Site", "action": "create", "name": "Brand" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_asset_folders" with:
+      """
+      { "project": "Harbor Site", "action": "create", "name": "Logos", "parent": "Brand" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "name": "Logos" }
+      """
+    When Claude Desktop calls the tool "opencms_assets" with:
+      """
+      { "project": "Harbor Site", "action": "update", "asset": "banner.png", "tags": ["hero"], "copyright": "© 2026", "credit": "Ada", "focal_point": { "x": 0.3, "y": 0.6 } }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "tags": ["hero"], "copyright": "© 2026", "credit": "Ada", "focalPoint": { "x": 0.3, "y": 0.6 } }
+      """
+    When Claude Desktop calls the tool "opencms_assets" with:
+      """
+      { "project": "Harbor Site", "action": "delete", "asset": "banner.png" }
+      """
+    Then the tool call succeeds
+    When Claude Desktop calls the tool "opencms_assets" with:
+      """
+      { "project": "Harbor Site", "action": "trash" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "total": 1 }
+      """
+    When Claude Desktop calls the tool "opencms_assets" with:
+      """
+      { "project": "Harbor Site", "action": "empty_trash" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "deleted": 1 }
+      """
+
   Scenario: A tool the connector doesn't have
     When Claude Desktop calls the tool "opencms_make_coffee"
     Then the connector replies with the error -32602 "Unknown tool: opencms_make_coffee"

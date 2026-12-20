@@ -1950,6 +1950,43 @@ Feature: Claude's command line
       { "published": [] }
       """
 
+  Scenario: DAM upgrades via CLI: nested folders, asset metadata, and Asset Trash
+    Given "Olive Owner" has uploaded the file "banner.png", 400 by 200 pixels
+    When Claude runs `opencms.py create-folder "Harbor Site" "Brand"`
+    Then the command succeeds
+    When Claude runs `opencms.py create-folder "Harbor Site" "Logos" --parent "Brand"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "name": "Logos" }
+      """
+    When Claude runs `opencms.py update-asset "Harbor Site" "banner.png" --tags "hero,homepage" --copyright "© 2026 Harbor" --credit "Ada" --focal-point 0.25,0.5`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "tags": ["hero", "homepage"], "copyright": "© 2026 Harbor", "credit": "Ada", "focalPoint": { "x": 0.25, "y": 0.5 } }
+      """
+    When Claude runs `opencms.py assets "Harbor Site" --tag hero`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "total": 1 }
+      """
+    When Claude runs `opencms.py delete-asset "Harbor Site" "banner.png"`
+    Then the command succeeds
+    When Claude runs `opencms.py asset-trash "Harbor Site"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "total": 1 }
+      """
+    When Claude runs `opencms.py empty-asset-trash "Harbor Site"`
+    Then the command succeeds
+    And the command's output contains:
+      """
+      { "deleted": 1 }
+      """
+
   Scenario: A revoked token stops working at once
     Given "Olive Owner" has revoked Claude's token
     When Claude runs `opencms.py whoami`

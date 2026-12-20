@@ -341,6 +341,20 @@ const MIGRATIONS: Migration[] = [
       await c.ssoStates.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
     },
   },
+  {
+    id: '030-dam-upgrades',
+    async up(db) {
+      const c = collections(db);
+      // Asset Trash and tag filtering indexes (services/assetTrash.ts, routes/assets.ts).
+      await c.assets.createIndex({ projectId: 1, deletedAt: 1 });
+      await c.assets.createIndex({ projectId: 1, tags: 1 });
+      // Nested asset folders: backfill parentId: null on existing root folders and switch
+      // uniqueness from (projectId, nameKey) to (projectId, parentId, nameKey).
+      await c.assetFolders.updateMany({ parentId: { $exists: false } }, { $set: { parentId: null } });
+      await c.assetFolders.dropIndex('projectId_1_nameKey_1').catch(() => undefined);
+      await c.assetFolders.createIndex({ projectId: 1, parentId: 1, nameKey: 1 }, { unique: true });
+    },
+  },
 ];
 
 // Not safe to run from two processes at once; the stack runs a single app container.

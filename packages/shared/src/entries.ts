@@ -421,10 +421,10 @@ export function collectReferences(schema: FieldDef[], values: EntryValues, prefi
   return out;
 }
 
-// Every asset in `values` (resolved schema): its dotted path, asset id, and whether the
-// field takes images only. Values that aren't ids are skipped (validation reports them).
-export function collectAssets(schema: FieldDef[], values: EntryValues, prefix = ''): { path: string; id: string; imagesOnly: boolean }[] {
-  const out: { path: string; id: string; imagesOnly: boolean }[] = [];
+// Every asset in `values` (resolved schema): its dotted path, asset id, and required kind.
+// Values that aren't ids are skipped (validation reports them).
+export function collectAssets(schema: FieldDef[], values: EntryValues, prefix = ''): { path: string; id: string; imagesOnly: boolean; kind?: 'image' | 'video' | 'audio' | 'document' }[] {
+  const out: { path: string; id: string; imagesOnly: boolean; kind?: 'image' | 'video' | 'audio' | 'document' }[] = [];
   for (const f of schema) {
     const path = prefix ? `${prefix}.${f.uid}` : f.uid;
     const v = values?.[f.uid];
@@ -432,9 +432,9 @@ export function collectAssets(schema: FieldDef[], values: EntryValues, prefix = 
     items.forEach((item, i) => {
       const at = f.multiple ? `${path}.${i}` : path;
       const assetId = f.type === 'asset' ? assetIdOf(item) : null;
-      if (assetId) out.push({ path: at, id: assetId, imagesOnly: f.type === 'asset' && f.options?.kind === 'image' });
+      if (assetId) out.push({ path: at, id: assetId, imagesOnly: f.type === 'asset' && f.options?.kind === 'image', kind: f.type === 'asset' ? f.options?.kind : undefined });
       // Images in rich text are image assets too.
-      if (f.type === 'rich_text') richTextImages(item).forEach(id => out.push({ path: at, id, imagesOnly: true }));
+      if (f.type === 'rich_text') richTextImages(item).forEach(id => out.push({ path: at, id, imagesOnly: true, kind: 'image' }));
       if (f.type === 'group' && isPlainObject(item)) out.push(...collectAssets(f.fields, item, at));
       if (f.type === 'blocks') {
         (Array.isArray(item) ? item : []).forEach((block, bi) => {

@@ -154,7 +154,16 @@ const JSONScalar = new GraphQLScalarType({
 });
 
 const AssetFit = new GraphQLEnumType({ name: 'AssetFit', values: { cover: {}, contain: {}, inside: {} } });
-const AssetFormat = new GraphQLEnumType({ name: 'AssetFormat', values: { webp: {}, jpeg: {}, png: {} } });
+const AssetFormat = new GraphQLEnumType({ name: 'AssetFormat', values: { webp: {}, jpeg: {}, png: {}, avif: {} } });
+
+const FocalPointType = new GraphQLObjectType({
+  name: 'FocalPoint',
+  description: 'Normalized 0..1 coordinates marking an image subject for fit=cover cropping',
+  fields: {
+    x: { type: nn(GraphQLFloat) },
+    y: { type: nn(GraphQLFloat) },
+  },
+});
 
 const AssetType = new GraphQLObjectType<ReturnType<typeof deliveryAsset> & { caption?: string }>({
   name: 'Asset',
@@ -164,15 +173,26 @@ const AssetType = new GraphQLObjectType<ReturnType<typeof deliveryAsset> & { cap
     title: { type: nn(GraphQLString) },
     alt: { type: nn(GraphQLString) },
     contentType: { type: nn(GraphQLString) },
-    kind: { type: nn(GraphQLString), description: 'image or document' },
+    kind: { type: nn(GraphQLString), description: 'image, video, audio or document' },
     size: { type: nn(GraphQLInt), description: 'Bytes' },
     width: { type: GraphQLInt, description: 'Images only, in pixels' },
     height: { type: GraphQLInt },
+    focalPoint: { type: FocalPointType, description: 'Images only, normalized 0..1 focal point', resolve: a => a.focalPoint ?? null },
+    tags: { type: listOf(GraphQLString), description: 'Lowercased tags on this asset', resolve: a => a.tags ?? [] },
+    copyright: { type: nn(GraphQLString), resolve: a => a.copyright ?? '' },
+    credit: { type: nn(GraphQLString), resolve: a => a.credit ?? '' },
     caption: { type: nn(GraphQLString), description: 'The caption an entry gives the file (empty outside an entry)', resolve: a => a.caption ?? '' },
     url: {
       type: nn(GraphQLString),
       description: 'Public URL. Images can be resized and converted on the way.',
-      args: { w: { type: GraphQLInt }, h: { type: GraphQLInt }, fit: { type: AssetFit }, format: { type: AssetFormat }, q: { type: GraphQLInt } },
+      args: {
+        w: { type: GraphQLInt },
+        h: { type: GraphQLInt },
+        fit: { type: AssetFit },
+        format: { type: AssetFormat },
+        q: { type: GraphQLInt },
+        fp: { type: GraphQLString, description: 'Override focal point as "x,y" (0..1)' },
+      },
       resolve: (a, args: Record<string, string | number | null | undefined>) => {
         const params = new URLSearchParams(Object.entries(args).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v)]));
         return params.size ? `${a.url}?${params}` : a.url;

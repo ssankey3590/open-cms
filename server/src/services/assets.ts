@@ -1,5 +1,5 @@
-// Assets (Phase 5): checking uploads, storing them, image transforms with a cache, and
-// the signed URLs websites use to show them.
+// Assets (Phase 5 + Release 12 DAM upgrades): checking uploads, storing them,
+// focal-point image transforms with a cache, and the signed URLs websites use to show them.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { expandDiagrams } from './diagrams';
 import { ObjectId } from 'mongodb';
@@ -12,17 +12,73 @@ import {
   assetIdOf,
   captionOf,
   collectAssets,
+  computeFocalCrop,
   transformKey,
+  type AssetKind,
   type FieldDef,
   type ImageTransform,
 } from '@opencms/shared';
 import type { ProjectRepos } from '../db/projectScope';
 import type { AssetDoc } from '../db/schema';
 import { HttpError, badRequest } from '../http/errors';
-import type { ContentTypeContext } from './entries';
+import { notTrashed, type ContentTypeContext } from './entries';
 import { getStore } from './storage';
 
-const SHARP_FORMATS: Record<string, string> = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
+const SHARP_FORMATS: Record<string, string> = {
+  png: 'image/png',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  avif: 'image/avif',
+};
+
+function matchesImageFormat(meta: sharp.Metadata, expectedType: string): boolean {
+  if (expectedType === 'image/avif') {
+    const fmt = String(meta.format ?? '');
+    return fmt === 'avif' || (fmt === 'heif' && meta.compression === 'av1');
+  }
+  return SHARP_FORMATS[meta.format ?? ''] === expectedType;
+}
+
+// Checks magic bytes for video/audio uploads so spoofed Content-Types are refused.
+function checkMediaSignature(data: Buffer, type: string, label: string) {
+  if (type === 'video/mp4') {
+    // ISO Base Media File Format: size (4 bytes) + 'ftyp' (4 bytes) + major brand (4 bytes).
+    if (data.length < 12 || data.subarray(4, 8).toString('ascii') !== 'ftyp') {
+      throw badRequest(`The file isn’t a valid ${label}`);
+    }
+    const brand = data.subarray(8, 12).toString('ascii');
+    if (brand === 'avif' || brand === 'avis' || brand === 'mif1') {
+      throw badRequest(`The file isn’t a valid ${label}`);
+    }
+    return;
+  }
+  if (type === 'video/webm') {
+    // EBML header: 1A 45 DF A3
+    if (data.length < 4 || data[0] !== 0x1a || data[1] !== 0x45 || data[2] !== 0xdf || data[3] !== 0xa3) {
+      throw badRequest(`The file isn’t a valid ${label}`);
+    }
+    return;
+  }
+  if (type === 'audio/mpeg') {
+    // ID3v2 header ("ID3") or MPEG audio frame sync (11 set bits: 0xFF followed by 0xE0 mask).
+    const isId3 = data.length >= 3 && data.subarray(0, 3).toString('ascii') === 'ID3';
+    const isFrameSync = data.length >= 2 && data[0] === 0xff && (data[1]! & 0xe0) === 0xe0;
+    if (!isId3 && !isFrameSync) throw badRequest(`The file isn’t a valid ${label}`);
+    return;
+  }
+  if (type === 'audio/ogg') {
+    if (data.length < 4 || data.subarray(0, 4).toString('ascii') !== 'OggS') {
+      throw badRequest(`The file isn’t a valid ${label}`);
+    }
+    return;
+  }
+  if (type === 'audio/wav') {
+    if (data.length < 12 || data.subarray(0, 4).toString('ascii') !== 'RIFF' || data.subarray(8, 12).toString('ascii') !== 'WAVE') {
+      throw badRequest(`The file isn’t a valid ${label}`);
+    }
+  }
+}
 
 // Checks that `data` really is what `type` says (the browser's word isn't enough), and
 // reads an image's size. Throws 400 otherwise.
@@ -36,7 +92,7 @@ export async function inspectUpload(data: Buffer, type: string): Promise<{ width
     } catch {
       throw badRequest(`The file isn't a valid ${info.label}, or its image is too large`);
     }
-    if (SHARP_FORMATS[meta.format ?? ''] !== type) throw badRequest(`The file isn't a ${info.label}`);
+    if (!matchesImageFormat(meta, type)) throw badRequest(`The file isn't a ${info.label}`);
     if ((meta.width ?? 0) * (meta.height ?? 0) > ASSET_LIMITS.maxPixels) throw badRequest('The image has too many pixels');
     // The header can be fine while the image data is broken: decode it all (to a small
     // thumbnail, which is cheap), so a broken image is refused now rather than failing later.
@@ -46,6 +102,10 @@ export async function inspectUpload(data: Buffer, type: string): Promise<{ width
       throw badRequest(`The ${info.label} is damaged and can't be read`);
     }
     return { width: meta.width, height: meta.height };
+  }
+  if (info.kind === 'video' || info.kind === 'audio') {
+    checkMediaSignature(data, type, info.label);
+    return {};
   }
   const head = data.subarray(0, 8).toString('latin1');
   if (type === 'application/pdf' && !head.startsWith('%PDF-')) throw badRequest('The file isn’t a valid PDF');
@@ -70,25 +130,48 @@ export async function deleteAssetFiles(a: AssetDoc) {
   await Promise.all([originalKey(a), ...a.variants.map(v => `${base(a)}/${v}`)].map(k => store.delete(k).catch(() => undefined)));
 }
 
+export async function deleteAssetVariants(a: AssetDoc) {
+  if (a.variants.length === 0) return;
+  const store = getStore();
+  await Promise.all(a.variants.map(v => store.delete(`${base(a)}/${v}`).catch(() => undefined)));
+}
+
 // The bytes to send for `a` with `t` applied (the original when `t` is empty or the
 // asset isn't an image). Transforms are cached per asset version, up to maxVariants.
 export async function assetFile(repos: ProjectRepos, a: AssetDoc, t: ImageTransform): Promise<{ data: Buffer; contentType: string }> {
   const store = getStore();
-  const key = transformKey(t);
+  const isFocalCover = t.fit === 'cover' && !!t.w && !!t.h;
+  const effectiveFp = isFocalCover ? (t.fp ?? a.focalPoint) : undefined;
+  const effectiveTransform: ImageTransform = effectiveFp ? { ...t, fp: effectiveFp } : t;
+  const key = transformKey(effectiveTransform);
   if (!key || a.kind !== 'image') return { data: await store.get(originalKey(a)), contentType: a.contentType };
 
-  const format = t.format ?? (a.contentType === 'image/gif' ? 'png' : (Object.keys(SHARP_FORMATS).find(f => SHARP_FORMATS[f] === a.contentType) as 'png' | 'jpeg' | 'webp'));
+  const format = t.format ?? (a.contentType === 'image/gif' ? 'png' : (Object.keys(SHARP_FORMATS).find(f => SHARP_FORMATS[f] === a.contentType) as 'png' | 'jpeg' | 'webp' | 'avif'));
   const contentType = SHARP_FORMATS[format]!;
   if (a.variants.includes(key)) return { data: await store.get(`${base(a)}/${key}`), contentType };
   if (a.variants.length >= ASSET_LIMITS.maxVariants) throw new HttpError(400, 'This image already has the most sizes allowed; use one of the sizes in use');
 
   let data: Buffer;
   try {
-    data = await sharp(await store.get(originalKey(a)), { limitInputPixels: ASSET_LIMITS.maxPixels, animated: false })
-      .rotate()   // apply the camera's orientation, then drop the metadata (with the GPS position, if any)
-      .resize({ width: t.w, height: t.h, fit: t.fit ?? 'inside', withoutEnlargement: true })
-      .toFormat(format, t.q ? { quality: t.q } : {})
-      .toBuffer();
+    const orig = await store.get(originalKey(a));
+    if (effectiveFp && t.w && t.h) {
+      // Orient first so crop coordinates match the displayed pixels.
+      const oriented = await sharp(orig, { limitInputPixels: ASSET_LIMITS.maxPixels, animated: false })
+        .rotate()
+        .toBuffer({ resolveWithObject: true });
+      const crop = computeFocalCrop(oriented.info.width, oriented.info.height, t.w, t.h, effectiveFp);
+      data = await sharp(oriented.data, { limitInputPixels: ASSET_LIMITS.maxPixels })
+        .extract(crop)
+        .resize({ width: t.w, height: t.h, fit: 'cover', withoutEnlargement: true })
+        .toFormat(format, t.q ? { quality: t.q } : {})
+        .toBuffer();
+    } else {
+      data = await sharp(orig, { limitInputPixels: ASSET_LIMITS.maxPixels, animated: false })
+        .rotate()   // apply the camera's orientation, then drop the metadata (with the GPS position, if any)
+        .resize({ width: t.w, height: t.h, fit: t.fit ?? 'inside', withoutEnlargement: true })
+        .toFormat(format, t.q ? { quality: t.q } : {})
+        .toBuffer();
+    }
   } catch (err) {
     console.error(`[assets] can't transform ${a._id.toHexString()}:`, err);
     throw new HttpError(422, 'This image can’t be resized; try uploading it again');
@@ -102,10 +185,11 @@ export async function assetFile(repos: ProjectRepos, a: AssetDoc, t: ImageTransf
 // no sniffing, a sandboxing CSP, and documents only as downloads.
 export function fileHeaders(a: AssetDoc, contentType: string, data: Buffer, publicCache: boolean) {
   const safe = a.filename.replace(/[^\x20-\x7e]|"/g, '_');
+  const inline = a.kind === 'image' || a.kind === 'video' || a.kind === 'audio';
   return {
     'Content-Type': contentType,
     'Content-Length': String(data.length),
-    'Content-Disposition': `${a.kind === 'image' ? 'inline' : 'attachment'}; filename="${safe}"; filename*=UTF-8''${encodeURIComponent(a.filename)}`,
+    'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${safe}"; filename*=UTF-8''${encodeURIComponent(a.filename)}`,
     'Content-Security-Policy': "default-src 'none'; sandbox",
     'X-Content-Type-Options': 'nosniff',
     // Public URLs carry the version, so their content never changes.
@@ -166,6 +250,10 @@ export function assetDto(a: AssetDoc) {
   return {
     id, filename: a.filename, title: a.title, alt: a.alt, contentType: a.contentType, kind: a.kind, size: a.size,
     ...(a.width && { width: a.width, height: a.height }),
+    focalPoint: a.focalPoint ?? null,
+    tags: a.tags ?? [],
+    copyright: a.copyright ?? '',
+    credit: a.credit ?? '',
     version: a.version,
     folderId: a.folderId?.toHexString() ?? null,
     fileUrl: `/api/projects/${a.projectId.toHexString()}/assets/${id}/file`,
@@ -179,24 +267,36 @@ export function deliveryAsset(a: AssetDoc) {
   return {
     id: a._id.toHexString(), filename: a.filename, title: a.title, alt: a.alt, contentType: a.contentType, kind: a.kind, size: a.size,
     ...(a.width && { width: a.width, height: a.height }),
+    ...(a.focalPoint && { focalPoint: a.focalPoint }),
+    ...(a.tags?.length && { tags: a.tags }),
+    ...(a.copyright && { copyright: a.copyright }),
+    ...(a.credit && { credit: a.credit }),
     url: publicAssetUrl(a),
   };
 }
 
 // ── Assets in entries ────────────────────────────────────────────────────────
 
-// Each asset must be one of this project's, and an image where the field takes only
-// images. Returns the ids, for the entry's assetIds.
+const KIND_PROMPT: Record<AssetKind, string> = {
+  image: 'Choose an image',
+  video: 'Choose a video',
+  audio: 'Choose an audio file',
+  document: 'Choose a document',
+};
+
+// Each asset must be one of this project's live assets, and match the field's kind when set.
+// Returns the ids, for the entry's assetIds.
 export async function checkAssets(repos: ProjectRepos, ctx: ContentTypeContext, fields: Record<string, unknown>): Promise<ObjectId[]> {
   const used = collectAssets(ctx.resolved, fields);
   if (used.length === 0) return [];
   const ids = [...new Set(used.map(u => u.id))].map(id => new ObjectId(id));
-  const found = await repos.assets.find({ _id: { $in: ids } }, { projection: { kind: 1 } }).toArray();
+  const found = await repos.assets.find({ _id: { $in: ids }, ...notTrashed }, { projection: { kind: 1 } }).toArray();
   const kinds = new Map(found.map(a => [a._id.toHexString(), a.kind]));
   const errors: Record<string, string> = {};
   for (const u of used) {
     const kind = kinds.get(u.id);
     if (!kind) errors[u.path] = 'That file no longer exists';
+    else if (u.kind && kind !== u.kind) errors[u.path] = KIND_PROMPT[u.kind];
     else if (u.imagesOnly && kind !== 'image') errors[u.path] = 'Choose an image';
   }
   if (Object.keys(errors).length) throw badRequest('Some fields are invalid', { code: 'invalid_entry', errors });
@@ -212,7 +312,7 @@ export function assetIdsOf(ctx: ContentTypeContext, fields: Record<string, unkno
 export async function assetsByIds(repos: ProjectRepos, ids: string[]): Promise<Map<string, AssetDoc>> {
   const valid = [...new Set(ids)].filter(id => ENTRY_ID_PATTERN.test(id)).map(id => new ObjectId(id));
   if (valid.length === 0) return new Map();
-  const docs = await repos.assets.find({ _id: { $in: valid } }).toArray();
+  const docs = await repos.assets.find({ _id: { $in: valid }, ...notTrashed }).toArray();
   return new Map(docs.map(a => [a._id.toHexString(), a]));
 }
 
