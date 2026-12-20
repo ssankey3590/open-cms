@@ -22,6 +22,7 @@ import type { ContentType, DeliveryToken, Environment, ProjectAccess, Webhook, W
 import { api, errorMessage } from '../../utils/api';
 import { reloadAfterEnvironmentDeleted, webhookCaption } from '../../utils/delivery';
 import { useApi } from '../../utils/useApi';
+import { ApiExplorerCard } from './ApiExplorerCard';
 import { NotificationChannelsCard } from './NotificationChannelsCard';
 
 // A command or secret shown in full, on its own line.
@@ -49,6 +50,7 @@ export function DeliveryTab({ projectId, access }: { projectId: string; access: 
         <WebhooksCard projectId={projectId} environments={environments.data ?? []} contentTypes={contentTypes.data ?? []} hooks={hooks} />
       )}
       {(can('webhooks.manage') || can('settings.manage')) && <NotificationChannelsCard projectId={projectId} />}
+      {(can('entries.read') || can('tokens.manage')) && <ApiExplorerCard projectId={projectId} />}
       {(can('entries.read') || can('content_types.manage') || can('global_fields.manage')) && <TypesCard projectId={projectId} />}
     </Stack>
   );

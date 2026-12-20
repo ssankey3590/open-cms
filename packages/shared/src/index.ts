@@ -31,6 +31,7 @@ export * from './document';
 export * from './contextDiagram';
 export * from './renderHtml';
 export * from './delivery';
+export * from './deliveryDx';
 export * from './preview';
 export * from './richText';
 export * from './tables';

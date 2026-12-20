@@ -13,7 +13,9 @@ import { assetIdsOf } from './assets';
 import { recordAudit, target } from './audit';
 import { checkReferences, entryActions, loadContentTypeContext, staleEntry, validateFields } from './entries';
 import { checkLocales, projectLocales } from './locales';
-import { checkTaxonomyTerms } from './taxonomies';
+import { searchOf } from './search';
+import { recordSyncEvent } from './sync';
+import { checkTaxonomyTerms, loadTaxonomyMap } from './taxonomies';
 import { emitEvent } from './webhooks';
 
 // The shape of a published entry, in the Delivery API and in webhook payloads.
@@ -94,6 +96,8 @@ export async function preparePublish(projectId: ObjectId, entry: EntryDoc, envir
   const fields = validateFields(ctx, entry.fields, false);
   await checkReferences(repos, ctx, fields, { full: true });
   await checkTaxonomyTerms(repos, ctx.resolved, fields, { full: true });
+  const taxonomies = await loadTaxonomyMap(repos);
+  const search = searchOf(ctx.resolved, { fields, translations: entry.translations }, taxonomies);
   const now = new Date();
 
   if (opts.locales) {
@@ -134,12 +138,13 @@ export async function preparePublish(projectId: ObjectId, entry: EntryDoc, envir
     projectId, environment, entryId: entry._id, contentTypeUid: entry.contentTypeUid,
     contentTypeVersion: ctx.doc.version, entryVersion: entry.version, title: entry.title, fields,
     translations: entry.translations ?? {}, assetIds: entry.assetIds ?? [],
+    ...(search.length && { search }),
     publishedBy: actorId, publishedAt: now,
   }));
   return { entry, environments, copies };
 }
 
-// Inside a transaction: the copies and the audit record.
+// Inside a transaction: the copies, sync events, and the audit record.
 export async function writePublish(p: PreparedPublish, actorId: ObjectId, opts: WriteOptions, session: ClientSession) {
   const { entry } = p;
   const repos = forProject(entry.projectId);
@@ -153,6 +158,14 @@ export async function writePublish(p: PreparedPublish, actorId: ObjectId, opts: 
       },
       { upsert: true, session },
     );
+    await recordSyncEvent(repos, {
+      environment: copy.environment,
+      kind: 'entry',
+      action: 'upsert',
+      itemId: entry._id,
+      contentTypeUid: entry.contentTypeUid,
+      at: copy.publishedAt,
+    }, session);
   }
   await recordAudit({
     projectId: entry.projectId, actorId, action: 'entry.published', target: target('entry', entry._id),
@@ -221,8 +234,19 @@ export async function writeUnpublish(p: PreparedUnpublish, actorId: ObjectId, op
   if (!p.live.length) return;
   const { entry } = p;
   const repos = forProject(entry.projectId);
+  const now = new Date();
   if (p.deleteEnvs.length) {
     await repos.published.deleteMany({ entryId: entry._id, environment: { $in: p.deleteEnvs } }, { session });
+    for (const environment of p.deleteEnvs) {
+      await recordSyncEvent(repos, {
+        environment,
+        kind: 'entry',
+        action: 'delete',
+        itemId: entry._id,
+        contentTypeUid: entry.contentTypeUid,
+        at: now,
+      }, session);
+    }
   }
   for (const u of p.updateCopies) {
     await repos.published.updateOne(
@@ -230,6 +254,14 @@ export async function writeUnpublish(p: PreparedUnpublish, actorId: ObjectId, op
       { $set: { publishedLocales: u.publishedLocales, translations: u.translations } },
       { session },
     );
+    await recordSyncEvent(repos, {
+      environment: u.environment,
+      kind: 'entry',
+      action: 'upsert',
+      itemId: entry._id,
+      contentTypeUid: entry.contentTypeUid,
+      at: now,
+    }, session);
   }
   await recordAudit({
     projectId: entry.projectId, actorId, action: 'entry.unpublished', target: target('entry', entry._id),

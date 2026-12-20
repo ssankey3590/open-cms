@@ -415,8 +415,22 @@ export interface PublishedEntryDoc {
   // Omitted/undefined = all project locales are live (backwards compatible).
   publishedLocales?: string[];
   assetIds?: ObjectId[];
+  search?: SearchPart[];             // full-text search parts for Delivery API ?q=
   publishedBy: ObjectId;
   publishedAt: Date;
+}
+
+// Project-scoped. Append-only change log of published/unpublished entries (and assets)
+// used by GET /v1/delivery/sync to return incremental upserts and deletion tombstones.
+export interface SyncEventDoc {
+  _id: ObjectId;
+  projectId: ObjectId;
+  environment: string;
+  kind: 'entry' | 'asset';
+  action: 'upsert' | 'delete';
+  itemId: ObjectId;
+  contentTypeUid?: string;
+  at: Date;
 }
 
 // Project-scoped. Publishing or unpublishing an entry at a time chosen in advance

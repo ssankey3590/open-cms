@@ -896,6 +896,52 @@ class OpenCMS:
         self.delete(f"/projects/{pid}/tokens/{found[0]['id']}")
         return {"revoked": found[0]["id"], "name": found[0]["name"]}
 
+    def _delivery_request(self, method: str, path: str, delivery_token: str, body: dict | None = None) -> dict:
+        url = f"{self.url}{path}"
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {"Authorization": f"Bearer {delivery_token}", "Accept": "application/json"}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            raw = e.read().decode("utf-8", errors="replace")
+            try:
+                parsed = json.loads(raw)
+                raise OpenCMSError(e.code, parsed.get("error") or raw, parsed.get("details"))
+            except json.JSONDecodeError:
+                raise OpenCMSError(e.code, raw)
+
+    def delivery_entries(self, delivery_token: str, content_type: str, q: str | None = None, only: str | None = None,
+                         except_fields: str | None = None, locale: str | None = None, limit: int = 25, preview: bool = False) -> dict:
+        """Queries published entries via /v1/delivery (or drafts via /v1/preview) with optional ?q=, ?only=, ?except=."""
+        params: dict[str, str] = {"limit": str(limit)}
+        if q: params["q"] = q
+        if only: params["only"] = only
+        if except_fields: params["except"] = except_fields
+        if locale: params["locale"] = locale
+        base = "/v1/preview" if preview else "/v1/delivery"
+        return self._delivery_request("GET", f"{base}/content-types/{urllib.parse.quote(content_type)}/entries?{urllib.parse.urlencode(params)}", delivery_token)
+
+    def delivery_sync(self, delivery_token: str, initial: bool = False, sync_token: str | None = None,
+                      next_page_token: str | None = None, content_type: str | None = None, limit: int = 100) -> dict:
+        """Paginated initial sync (?initial=true) or incremental delta sync (?syncToken=) from /v1/delivery/sync."""
+        params: dict[str, str] = {"limit": str(limit)}
+        if initial: params["initial"] = "true"
+        if sync_token: params["syncToken"] = sync_token
+        if next_page_token: params["nextPageToken"] = next_page_token
+        if content_type: params["contentType"] = content_type
+        return self._delivery_request("GET", f"/v1/delivery/sync?{urllib.parse.urlencode(params)}", delivery_token)
+
+    def delivery_graphql(self, delivery_token: str, query: str, variables: dict | None = None, preview: bool = False) -> dict:
+        """Runs a GraphQL query against /v1/delivery/graphql (or /v1/preview/graphql)."""
+        base = "/v1/preview" if preview else "/v1/delivery"
+        payload: dict = {"query": query}
+        if variables is not None: payload["variables"] = variables
+        return self._delivery_request("POST", f"{base}/graphql", delivery_token, payload)
+
     def webhooks(self, pid: str) -> list:
         """[{id, name, url, events, environments, enabled}]: URLs OpenCMS POSTs signed events to."""
         return self.get(f"/projects/{pid}/webhooks")
@@ -2835,6 +2881,17 @@ def main(argv: list[str] | None = None) -> int:
         (("--preview",), {"action": "store_true", "help": "mint a read-only preview token (gpt_) for /v1/preview drafts"}))
     # Not "token" / "url": those are the global --token and --url.
     cmd("revoke-delivery-token", "revoke a delivery token at once", pid, (("delivery_token",), {"metavar": "token", "help": "id or name"}))
+    cmd("delivery-entries", "query published entries via /v1/delivery (with --search, --only, --except)",
+        (("content_type",), {}), (("--delivery-token",), {"required": True}),
+        (("--search",), {"help": "full-text search (?q=)"}), (("--only",), {"help": "comma-separated field uids to include"}),
+        (("--except",), {"dest": "except_fields", "help": "comma-separated field uids to omit"}),
+        (("--locale",), {}), (("--limit",), {"type": int, "default": 25}), (("--preview",), {"action": "store_true"}))
+    cmd("delivery-sync", "initial or incremental delta sync via /v1/delivery/sync",
+        (("--delivery-token",), {"required": True}), (("--initial",), {"action": "store_true"}),
+        (("--sync-token",), {}), (("--next-page-token",), {}), (("--content-type",), {}), (("--limit",), {"type": int, "default": 100}))
+    cmd("delivery-graphql", "run a GraphQL query against /v1/delivery/graphql",
+        (("--delivery-token",), {"required": True}), (("--query",), {"required": True}),
+        (("--variables",), {"help": "JSON object"}), (("--preview",), {"action": "store_true"}))
     cmd("webhooks", "a project's webhooks", pid)
     cmd("create-webhook", "a webhook (its secret is shown once: only when the user asks)", pid, (("name",), {}), (("webhook_url",), {"metavar": "url"}),
         (("--events",), {"required": True, "help": "comma-separated, e.g. entry.published,asset.uploaded,release.released"}),
@@ -3208,6 +3265,12 @@ def main(argv: list[str] | None = None) -> int:
             elif c == "delivery-tokens": result = g.delivery_tokens(project())
             elif c == "create-delivery-token": result = g.create_delivery_token(project(), args.name, args.env, args.expires, args.preview)
             elif c == "revoke-delivery-token": result = g.revoke_delivery_token(project(), args.delivery_token)
+            elif c == "delivery-entries":
+                result = g.delivery_entries(args.delivery_token, args.content_type, args.search, args.only, args.except_fields, args.locale, args.limit, args.preview)
+            elif c == "delivery-sync":
+                result = g.delivery_sync(args.delivery_token, args.initial, args.sync_token, args.next_page_token, args.content_type, args.limit)
+            elif c == "delivery-graphql":
+                result = g.delivery_graphql(args.delivery_token, args.query, read_json(args.variables) if args.variables else None, args.preview)
             elif c == "webhooks": result = g.webhooks(project())
             elif c == "create-webhook":
                 csv = lambda v: [x.strip() for x in v.split(",") if x.strip()]  # noqa: E731

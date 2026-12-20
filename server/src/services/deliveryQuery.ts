@@ -5,7 +5,16 @@
 // and the Mongo filter is built here. There is no regex operator: $contains and
 // $startsWith match literal text, so a client can't run an expensive pattern.
 import type { Document, Sort } from 'mongodb';
-import { LOCALE_CODE, termSubtreeUids, type FieldDef, type TaxonomyMap } from '@opencms/shared';
+import {
+  DELIVERY_SEARCH_MAX_LENGTH,
+  LOCALE_CODE,
+  parseFieldProjection,
+  termSubtreeUids,
+  validateFieldProjection,
+  type FieldDef,
+  type FieldProjection,
+  type TaxonomyMap,
+} from '@opencms/shared';
 
 export class QueryError extends Error {}
 
@@ -184,4 +193,49 @@ export function parseOrder(raw: string | undefined, schema: FieldDef[], opts: De
   }
   sort._id = 1;   // a stable order for paging
   return sort;
+}
+
+function collectTextPaths(fields: FieldDef[], prefix = '', out: string[] = []): string[] {
+  for (const f of fields) {
+    const path = prefix ? `${prefix}.${f.uid}` : f.uid;
+    if (f.type === 'text' || f.type === 'multiline' || f.type === 'select' || f.type === 'auto_id' || f.type === 'parent_id' || f.type === 'child_ids') {
+      out.push(`fields.${path}`);
+    } else if (f.type === 'group') {
+      collectTextPaths(f.fields, path, out);
+    } else if (f.type === 'blocks') {
+      for (const b of f.blocks) collectTextPaths(b.fields, path, out);
+    }
+  }
+  return out;
+}
+
+// Full-text search (?q=): literal case-insensitive match against `title`, indexed `search.text`,
+// and (for published entries that predate `search`) direct text/multiline field paths.
+export function parseSearchQuery(raw: string | undefined, schema: FieldDef[], opts: { preview?: boolean } = {}): Document {
+  if (!raw) return {};
+  const q = raw.trim();
+  if (!q) return {};
+  if (q.length > DELIVERY_SEARCH_MAX_LENGTH) {
+    throw new QueryError(`Search query can be at most ${DELIVERY_SEARCH_MAX_LENGTH} characters`);
+  }
+  const pattern = { $regex: escapeRegex(q.normalize('NFC')), $options: 'i' };
+  const clauses: Document[] = [{ title: pattern }, { 'search.text': pattern }];
+  if (!opts.preview) {
+    const seen = new Set<string>();
+    for (const key of collectTextPaths(schema)) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      clauses.push({ [key]: pattern });
+    }
+  }
+  return { $or: clauses };
+}
+
+// REST field projection (?only=a,b or ?except=a,b), validated against the content type schema.
+export function parseProjection(only: string | undefined, except: string | undefined, schema: FieldDef[]): FieldProjection {
+  const { projection, error } = parseFieldProjection(only, except);
+  if (error) throw new QueryError(error);
+  const schemaError = validateFieldProjection(projection, schema);
+  if (schemaError) throw new QueryError(schemaError);
+  return projection;
 }

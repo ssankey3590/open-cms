@@ -667,6 +667,36 @@ TOOLS: list[dict] = [
                      "environment": S("create (default production)"), "preview": {"type": "boolean", "description": "create: true for a gpt_ preview token (/v1/preview drafts)"},
                      "expires_at": S("create: e.g. 2027-12-31"),
                      "token": S("revoke: id or name")}, "required": ["project"]}},
+    {"name": "opencms_delivery_entries",
+     "description": "Query published entries from /v1/delivery (or live drafts from /v1/preview) using a delivery token, with optional full-text search (q) and field projection (only or except).",
+     "inputSchema": {"type": "object", "properties": {
+                     "delivery_token": S("Delivery (gdt_…) or preview (gpt_…) token"),
+                     "content_type": S("Content type uid"),
+                     "q": S("Full-text search query"),
+                     "only": S("Comma-separated field uids to include"),
+                     "except": S("Comma-separated field uids to omit"),
+                     "locale": S("Locale code, e.g. fr-fr"),
+                     "limit": {"type": "integer", "description": "Max entries (1-100, default 25)"},
+                     "preview": {"type": "boolean", "description": "true to query /v1/preview drafts"}},
+                     "required": ["delivery_token", "content_type"]}},
+    {"name": "opencms_delivery_sync",
+     "description": "Initial paginated sync (initial=true) or incremental delta sync (sync_token) against GET /v1/delivery/sync, returning upserted entries and deleted_entry tombstones.",
+     "inputSchema": {"type": "object", "properties": {
+                     "delivery_token": S("Delivery token (gdt_…)"),
+                     "initial": {"type": "boolean", "description": "true for initial sync"},
+                     "sync_token": S("Opaque syncToken from a previous sync"),
+                     "next_page_token": S("Opaque nextPageToken when hasMore is true"),
+                     "content_type": S("Optional content type uid filter for initial sync"),
+                     "limit": {"type": "integer", "description": "Max items per page (1-100, default 100)"}},
+                     "required": ["delivery_token"]}},
+    {"name": "opencms_delivery_graphql",
+     "description": "Run a read-only GraphQL query against POST /v1/delivery/graphql (or /v1/preview/graphql).",
+     "inputSchema": {"type": "object", "properties": {
+                     "delivery_token": S("Delivery (gdt_…) or preview (gpt_…) token"),
+                     "query": S("GraphQL query string"),
+                     "variables": {"type": "object", "description": "Optional GraphQL variables"},
+                     "preview": {"type": "boolean", "description": "true to query /v1/preview/graphql"}},
+                     "required": ["delivery_token", "query"]}},
     {"name": "opencms_webhooks",
      "description": "A project's webhooks, or change them: action create (name, url, events such as entry.published, asset.uploaded, "
                     "release.released, optional environments, content_types, headers), update (webhook, changes = any of name, url, "
@@ -1114,6 +1144,12 @@ def call_tool(name: str, a: dict):
         if action == "create": return g.create_delivery_token(p, a["name"], a.get("environment") or "production", a.get("expires_at"), bool(a.get("preview")))
         if action == "revoke": return g.revoke_delivery_token(p, a["token"])
         return g.delivery_tokens(p)
+    if name == "opencms_delivery_entries":
+        return g.delivery_entries(a["delivery_token"], a["content_type"], a.get("q"), a.get("only"), a.get("except"), a.get("locale"), int(a.get("limit") or 25), bool(a.get("preview")))
+    if name == "opencms_delivery_sync":
+        return g.delivery_sync(a["delivery_token"], bool(a.get("initial")), a.get("sync_token"), a.get("next_page_token"), a.get("content_type"), int(a.get("limit") or 100))
+    if name == "opencms_delivery_graphql":
+        return g.delivery_graphql(a["delivery_token"], a["query"], a.get("variables"), bool(a.get("preview")))
     if name == "opencms_webhooks":
         action, p = a.get("action") or "list", pid()
         if action == "create":
