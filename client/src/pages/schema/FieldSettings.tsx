@@ -11,6 +11,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import type { PlaceChoice } from '../../utils/schemaTree';
 import { CheckboxField, ErrorText, Muted } from '../../components/ui';
+import { isoToLocalInput, localInputToIso } from '../../utils/scheduleTime';
 import { followsDisplayName, uidFromName } from '../../utils/schemaTree';
 
 interface Props {
@@ -26,6 +27,7 @@ interface Props {
   issues: SchemaIssue[];                    // issues for this field, paths relative to it
   globalFields: { uid: string; title: string }[];
   contentTypes: { uid: string; title: string }[];   // what a reference may link to
+  taxonomies?: { uid: string; name: string }[];     // what a taxonomy field may use
   canEdit: boolean;
   onChange: (field: FieldDef) => void;
   // The team's sections, when a blocks field here may use them (a content type's top level).
@@ -53,14 +55,22 @@ function withOption<F extends FieldDef>(f: F, key: string, value: unknown): F {
 
 const FORMAT_LABELS: Record<TextFormat, string> = { email: 'Email', url: 'URL', slug: 'Slug', regex: 'Regex' };
 
-// A pattern and its message belong to the Regex format only.
+// A pattern and its message belong to Regex; slugSource belongs to Slug.
 function withFormat<F extends FieldDef>(f: F, format: TextFormat | undefined): F {
   let out = withOption(f, 'format', format);
   if (format !== 'regex') out = withOption(withOption(out, 'pattern', undefined), 'patternMessage', undefined);
+  if (format !== 'slug') out = withOption(out, 'slugSource', undefined);
   return out;
 }
 
-export function FieldSettings({ field, siblings, placement, uidLocked, isTitleField, isBlockType, isTopLevel, canBeUnique, issues, globalFields, contentTypes, canEdit, onChange, librarySections, reusable, inReusableBlock }: Props) {
+function withDefaultValue<F extends FieldDef>(f: F, value: unknown): F {
+  const next = { ...f } as Record<string, unknown>;
+  if (value === undefined || value === '') delete next.defaultValue;
+  else next.defaultValue = value;
+  return next as F;
+}
+
+export function FieldSettings({ field, siblings, placement, uidLocked, isTitleField, isBlockType, isTopLevel, canBeUnique, issues, globalFields, contentTypes, taxonomies = [], canEdit, onChange, librarySections, reusable, inReusableBlock }: Props) {
   const disabled = !canEdit;
   const issueFor = (...keys: (string | number)[]) =>
     issues.find(i => keys.every((k, n) => i.path[n] === k))?.message;
@@ -137,7 +147,14 @@ export function FieldSettings({ field, siblings, placement, uidLocked, isTitleFi
             label={field.type === 'group' || field.type === 'global_field' ? 'Multiple items' : 'Multiple values'}
             checked={!!field.multiple}
             disabled={disabled || isTitleField}
-            onChange={e => set({ multiple: e.target.checked || undefined })}
+            onChange={e => {
+              let next: FieldDef = { ...field, multiple: e.target.checked || undefined };
+              if (e.target.checked) {
+                next = withDefaultValue(next, undefined);
+                if (next.type === 'text' && next.options?.slugSource) next = withOption(next, 'slugSource', undefined);
+              }
+              onChange(next);
+            }}
           />
         )}
       </Stack>}
@@ -155,7 +172,11 @@ export function FieldSettings({ field, siblings, placement, uidLocked, isTitleFi
             label="Unique (no two entries may share a value)"
             checked={!!field.unique}
             disabled={disabled}
-            onChange={e => set({ unique: e.target.checked || undefined })}
+            onChange={e => {
+              let next: FieldDef = { ...field, unique: e.target.checked || undefined };
+              if (e.target.checked) next = withDefaultValue(next, undefined);
+              onChange(next);
+            }}
           />
           <Muted>
             {field.type === 'text'
@@ -187,7 +208,7 @@ export function FieldSettings({ field, siblings, placement, uidLocked, isTitleFi
         </Stack>
       )}
 
-      {!isBlockType && <TypeOptions field={field} disabled={disabled} onChange={onChange} issueFor={issueFor} globalFields={globalFields} contentTypes={contentTypes} isTitleField={isTitleField} />}
+      {!isBlockType && <TypeOptions field={field} siblings={siblings} disabled={disabled} onChange={onChange} issueFor={issueFor} globalFields={globalFields} contentTypes={contentTypes} taxonomies={taxonomies} isTitleField={isTitleField} />}
     </Stack>
   );
 }
@@ -261,17 +282,20 @@ function MarkdownOption({ field, disabled, onChange, issue, isTitleField }: {
   );
 }
 
-function TypeOptions({ field, disabled, onChange, issueFor, globalFields, contentTypes, isTitleField }: {
+function TypeOptions({ field, siblings, disabled, onChange, issueFor, globalFields, contentTypes, taxonomies, isTitleField }: {
   field: FieldDef;
+  siblings: FieldDef[];
   disabled: boolean;
   onChange: (f: FieldDef) => void;
   issueFor: (...keys: (string | number)[]) => string | undefined;
   globalFields: { uid: string; title: string }[];
   contentTypes: { uid: string; title: string }[];
+  taxonomies: { uid: string; name: string }[];
   isTitleField: boolean;
 }) {
   switch (field.type) {
-    case 'text':
+    case 'text': {
+      const slugSources = siblings.filter(s => s.uid !== field.uid && s.type === 'text' && !s.multiple);
       return (
         <Stack spacing={1.5}>
           <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1.5 }}>
@@ -286,6 +310,16 @@ function TypeOptions({ field, disabled, onChange, issueFor, globalFields, conten
             <MenuItem value="">Any text</MenuItem>
             {TEXT_FORMATS.map(f => <MenuItem key={f} value={f}>{FORMAT_LABELS[f]}</MenuItem>)}
           </TextField>
+          {field.options?.format === 'slug' && !field.multiple && (
+            <TextField select label="Generate from field" value={field.options.slugSource ?? ''} disabled={disabled}
+              onChange={e => onChange(withOption(field, 'slugSource', e.target.value || undefined))}
+              error={!!issueFor('options', 'slugSource')}
+              helperText={issueFor('options', 'slugSource') ?? 'Auto-generates the slug as writers type in this field until edited by hand.'}
+              slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+              <MenuItem value="">None (typed by hand)</MenuItem>
+              {slugSources.map(s => <MenuItem key={s.uid} value={s.uid}>{s.displayName}</MenuItem>)}
+            </TextField>
+          )}
           {field.options?.format === 'regex' && <>
             <TextField label="Pattern" value={field.options.pattern ?? ''} disabled={disabled} onChange={e => onChange(withOption(field, 'pattern', e.target.value))}
               error={!!issueFor('options', 'pattern')} helperText={issueFor('options', 'pattern') ?? 'RE2 syntax, matched against the whole value. No backreferences or lookaround.'}
@@ -293,14 +327,25 @@ function TypeOptions({ field, disabled, onChange, issueFor, globalFields, conten
             <TextField label="Message when it doesn't match" value={field.options.patternMessage ?? ''} disabled={disabled} onChange={e => onChange(withOption(field, 'patternMessage', e.target.value || undefined))}
               error={!!issueFor('options', 'patternMessage')} helperText={issueFor('options', 'patternMessage')} placeholder={DEFAULT_PATTERN_MESSAGE} />
           </>}
+          {!field.multiple && !field.unique && (
+            <TextField label="Default value" value={field.defaultValue ?? ''} disabled={disabled}
+              onChange={e => onChange(withDefaultValue(field, e.target.value || undefined))}
+              error={!!issueFor('defaultValue')} helperText={issueFor('defaultValue') ?? 'Pre-filled on new entries when left blank.'} />
+          )}
           <MarkdownOption field={field} disabled={disabled} onChange={onChange} issue={issueFor('options', 'markdown')} isTitleField={isTitleField} />
         </Stack>
       );
+    }
     case 'multiline':
       return (
         <Stack spacing={1.5}>
           <TextField label="Maximum length" type="number" value={str(field.options?.maxLength)} disabled={disabled} onChange={e => onChange(withOption(field, 'maxLength', num(e.target.value)))}
             slotProps={{ htmlInput: { min: 1 } }} />
+          {!field.multiple && (
+            <TextField label="Default value" multiline minRows={2} value={field.defaultValue ?? ''} disabled={disabled}
+              onChange={e => onChange(withDefaultValue(field, e.target.value || undefined))}
+              error={!!issueFor('defaultValue')} helperText={issueFor('defaultValue') ?? 'Pre-filled on new entries when left blank.'} />
+          )}
           <MarkdownOption field={field} disabled={disabled} onChange={onChange} issue={issueFor('options', 'markdown')} isTitleField={isTitleField} />
         </Stack>
       );
@@ -313,20 +358,58 @@ function TypeOptions({ field, disabled, onChange, issueFor, globalFields, conten
           </Box>
           <ErrorText>{issueFor('options', 'min')}</ErrorText>
           <CheckboxField label="Whole numbers only" checked={!!field.options?.integer} disabled={disabled} onChange={e => onChange(withOption(field, 'integer', e.target.checked || undefined))} />
+          {!field.multiple && !field.unique && (
+            <TextField label="Default value" type="number" value={str(field.defaultValue)} disabled={disabled}
+              onChange={e => onChange(withDefaultValue(field, num(e.target.value)))}
+              error={!!issueFor('defaultValue')} helperText={issueFor('defaultValue')} />
+          )}
         </Stack>
       );
-    case 'date':
+    case 'boolean':
+      return (
+        <CheckboxField
+          label="Checked by default on new entries"
+          checked={field.defaultValue === true}
+          disabled={disabled}
+          onChange={e => onChange(withDefaultValue(field, e.target.checked ? true : undefined))}
+        />
+      );
+    case 'date': {
+      const includeTime = !!field.options?.includeTime;
+      const inputType = includeTime ? 'datetime-local' : 'date';
+      const toInput = (v?: string) => (includeTime ? isoToLocalInput(v) : (v ?? ''));
+      const fromInput = (v: string) => (includeTime ? (localInputToIso(v) || undefined) : (v || undefined));
       return (
         <Stack spacing={1.5}>
+          <CheckboxField
+            label="Include time (ISO-8601 UTC)"
+            checked={includeTime}
+            disabled={disabled}
+            onChange={e => {
+              const on = e.target.checked;
+              // Clear date-only / date-time bounds & default when switching format.
+              let next: FieldDef = withOption(field, 'includeTime', on || undefined);
+              next = withOption(withOption(next, 'min', undefined), 'max', undefined);
+              next = withDefaultValue(next, undefined);
+              onChange(next);
+            }}
+          />
           <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1.5 }}>
-            <TextField label="Earliest" type="date" value={field.options?.min ?? ''} disabled={disabled} onChange={e => onChange(withOption(field, 'min', e.target.value || undefined))}
+            <TextField label="Earliest" type={inputType} value={toInput(field.options?.min)} disabled={disabled} onChange={e => onChange(withOption(field, 'min', fromInput(e.target.value)))}
               slotProps={{ inputLabel: { shrink: true } }} />
-            <TextField label="Latest" type="date" value={field.options?.max ?? ''} disabled={disabled} onChange={e => onChange(withOption(field, 'max', e.target.value || undefined))}
+            <TextField label="Latest" type={inputType} value={toInput(field.options?.max)} disabled={disabled} onChange={e => onChange(withOption(field, 'max', fromInput(e.target.value)))}
               slotProps={{ inputLabel: { shrink: true } }} />
           </Box>
-          <ErrorText>{issueFor('options', 'min')}</ErrorText>
+          <ErrorText>{issueFor('options', 'min') ?? issueFor('options', 'max')}</ErrorText>
+          {!field.multiple && (
+            <TextField label="Default value" type={inputType} value={toInput(field.defaultValue)} disabled={disabled}
+              onChange={e => onChange(withDefaultValue(field, fromInput(e.target.value)))}
+              error={!!issueFor('defaultValue')} helperText={issueFor('defaultValue')}
+              slotProps={{ inputLabel: { shrink: true } }} />
+          )}
         </Stack>
       );
+    }
     case 'auto_id':
       return <AutoIdOptions field={field} disabled={disabled} onChange={onChange} issueFor={issueFor} />;
     case 'parent_id':
@@ -334,7 +417,45 @@ function TypeOptions({ field, disabled, onChange, issueFor, globalFields, conten
     case 'child_ids':
       return <Muted>Filled in automatically with the IDs of the items whose parent this item is, in list order. Nobody types it.</Muted>;
     case 'select':
-      return <ChoicesEditor field={field} disabled={disabled} onChange={onChange} issueFor={issueFor} />;
+      return (
+        <Stack spacing={1.5}>
+          <ChoicesEditor field={field} disabled={disabled} onChange={onChange} issueFor={issueFor} />
+          {!field.multiple && (
+            <TextField select label="Default value" value={field.defaultValue ?? ''} disabled={disabled}
+              onChange={e => onChange(withDefaultValue(field, e.target.value || undefined))}
+              error={!!issueFor('defaultValue')} helperText={issueFor('defaultValue')}
+              slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+              <MenuItem value="">None</MenuItem>
+              {field.options.choices.map(c => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+            </TextField>
+          )}
+        </Stack>
+      );
+    case 'taxonomy':
+      return (
+        <Stack spacing={1.5}>
+          <TextField select label="Taxonomy" value={field.taxonomy} disabled={disabled} onChange={e => onChange({ ...field, taxonomy: e.target.value })}
+            slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+            <MenuItem value="">Choose…</MenuItem>
+            {taxonomies.map(t => <MenuItem key={t.uid} value={t.uid}>{t.name}</MenuItem>)}
+          </TextField>
+          {taxonomies.length === 0 && <Muted>This project has no taxonomies yet. Create one under Content model → Taxonomies.</Muted>}
+          <ErrorText>{field.taxonomy ? issueFor('taxonomy') : 'Choose a taxonomy'}</ErrorText>
+          {field.multiple && (
+            <>
+              <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1.5 }}>
+                <TextField label="Minimum terms" type="number" value={str(field.options?.minItems)} disabled={disabled}
+                  onChange={e => onChange(withOption(field, 'minItems', num(e.target.value)))}
+                  slotProps={{ htmlInput: { min: 1 } }} />
+                <TextField label="Maximum terms" type="number" value={str(field.options?.maxItems)} disabled={disabled}
+                  onChange={e => onChange(withOption(field, 'maxItems', num(e.target.value)))}
+                  slotProps={{ htmlInput: { min: 1 } }} />
+              </Box>
+              <ErrorText>{issueFor('options', 'minItems') ?? issueFor('options', 'maxItems')}</ErrorText>
+            </>
+          )}
+        </Stack>
+      );
     case 'reference': {
       // Saved links to a content type that's gone still show, so they can be unticked.
       const options = [...contentTypes, ...field.refTo.filter(uid => !contentTypes.some(ct => ct.uid === uid)).map(uid => ({ uid, title: uid }))];

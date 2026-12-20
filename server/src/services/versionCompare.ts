@@ -4,6 +4,7 @@ import type { ProjectRepos } from '../db/projectScope';
 import type { EntryDoc, EntryVersionDoc } from '../db/schema';
 import { notFound } from '../http/errors';
 import { entryVersionSummary, loadContentTypeContext, notTrashed, userNames } from './entries';
+import { loadTaxonomyMap } from './taxonomies';
 
 // Two versions of an entry compared (GET /entries/:id/versions/compare): `from` a saved
 // version, `to` another one or, without it, the entry as it is now. Changes use the content
@@ -23,10 +24,11 @@ export async function compareVersions(repos: ProjectRepos, entry: EntryDoc, from
   const both = [before, after];
   const refIds = [...new Set(both.flatMap(v => collectReferences(schema, v).map(r => r.id)))];
   const assetIds = [...new Set(both.flatMap(v => collectAssets(schema, v).map(r => r.id)))];
-  const [linked, files, names] = await Promise.all([
+  const [linked, files, names, taxonomies] = await Promise.all([
     refIds.length ? repos.entries.find({ _id: { $in: refIds.map(id => new ObjectId(id)) }, ...notTrashed }, { projection: { title: 1 } }).toArray() : [],
     assetIds.length ? repos.assets.find({ _id: { $in: assetIds.map(id => new ObjectId(id)) } }, { projection: { filename: 1 } }).toArray() : [],
     userNames([a.createdBy, ...(b ? [b.createdBy] : [])]),
+    loadTaxonomyMap(repos),
   ]);
 
   const summary = (v: EntryVersionDoc) => entryVersionSummary(v, names);
@@ -36,6 +38,7 @@ export async function compareVersions(repos: ProjectRepos, entry: EntryDoc, from
     changes: compareValues(schema, before, after, {
       refs: Object.fromEntries(linked.map(d => [d._id.toHexString(), d.title || 'Untitled'])),
       assets: Object.fromEntries(files.map(d => [d._id.toHexString(), d.filename])),
+      taxonomies,
     }),
   };
 }

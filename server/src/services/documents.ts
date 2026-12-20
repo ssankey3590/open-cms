@@ -41,6 +41,7 @@ import { getStore } from './storage';
 import { imagesForDocument } from './assets';
 import { diagramImagesForDocument, diagramPictures, placeDiagramPictures } from './diagrams';
 import { chainFor } from './locales';
+import { loadTaxonomyMap, taxonomyTermTitles } from './taxonomies';
 import { emitEvent } from './webhooks';
 
 export const DEFAULT_TEMPLATE_NAME = 'Default';
@@ -134,14 +135,18 @@ export function checkFormat(template: { name: string; kind?: DocumentTemplateDoc
 // entries published in that environment, so drafts never show through.
 export async function referenceTitles(repos: ProjectRepos, ctx: ContentTypeContext, fields: Record<string, unknown>, environment?: string) {
   const assetIds = [...new Set(collectAssets(ctx.resolved, fields).map(r => r.id))].map(id => new ObjectId(id));
-  const assets = assetIds.length ? await repos.assets.find({ _id: { $in: assetIds } }, { projection: { title: 1 } }).toArray() : [];
+  const [assets, taxonomies] = await Promise.all([
+    assetIds.length ? repos.assets.find({ _id: { $in: assetIds } }, { projection: { title: 1 } }).toArray() : [],
+    loadTaxonomyMap(repos),
+  ]);
+  const taxTitles = taxonomyTermTitles(taxonomies);
   const assetTitles = assets.map(a => [a._id.toHexString(), a.title] as const);
   const ids = [...new Set(collectReferences(ctx.resolved, fields).map(r => r.id))].map(id => new ObjectId(id));
-  if (ids.length === 0) return Object.fromEntries(assetTitles);
+  if (ids.length === 0) return { ...taxTitles, ...Object.fromEntries(assetTitles) };
   const docs = environment
     ? (await repos.published.find({ environment, entryId: { $in: ids } }, { projection: { entryId: 1, title: 1 } }).toArray()).map(p => [p.entryId, p.title] as const)
     : (await repos.entries.find({ _id: { $in: ids }, ...notTrashed }, { projection: { title: 1 } }).toArray()).map(e => [e._id, e.title] as const);
-  return Object.fromEntries([...docs.map(([id, title]) => [id.toHexString(), title] as const), ...assetTitles]);
+  return { ...taxTitles, ...Object.fromEntries([...docs.map(([id, title]) => [id.toHexString(), title] as const), ...assetTitles]) };
 }
 
 export async function renderDocument(

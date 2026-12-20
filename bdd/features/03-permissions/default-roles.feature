@@ -37,6 +37,7 @@ Feature: Default roles
       | Manage content types        |            |             |        |        |           | x     | x     |
       | Manage global fields        |            |             |        |        |           | x     | x     |
       | Manage reusable blocks      |            |             |        |        |           | x     | x     |
+      | Manage taxonomies           |            |             |        |        |           | x     | x     |
       | Manage document templates   |            |             |        |        |           | x     | x     |
       | Upload assets               |            |             | x      | x      | x         | x     | x     |
       | Delete any asset            |            |             |        | x      | x         | x     | x     |

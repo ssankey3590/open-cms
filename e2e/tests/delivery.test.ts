@@ -79,7 +79,7 @@ describe('headless delivery', () => {
 
   it('creates a delivery token and reads the published entry with it', async () => {
     await ui.goto(`/projects/${projectId}?tab=delivery`);
-    const tokens = await ui.card('Delivery tokens');
+    const tokens = await ui.card('Delivery & preview tokens');
     await ui.fill(tokens, 'Token name', 'Website');
     await ui.select(tokens, 'Environment', 'production');
     await ui.click(tokens, 'Create token');

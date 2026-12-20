@@ -4,9 +4,9 @@
 import { z } from 'zod/mini';
 import { RECOUNT_MODES, digitsProblem, prefixProblem, type AutoIdOptions } from './autoIds';
 import { TABLE_LIMITS } from './tables';
-import { TEXT_PATTERN_LIMITS, textPatternProblem } from './textPattern';
+import { TEXT_PATTERN_LIMITS, matchesTextPattern, textPatternProblem } from './textPattern';
 
-export const FIELD_TYPES = ['text', 'multiline', 'rich_text', 'number', 'boolean', 'date', 'select', 'reference', 'asset', 'table', 'diagram', 'auto_id', 'parent_id', 'child_ids', 'group', 'blocks', 'global_field'] as const;
+export const FIELD_TYPES = ['text', 'multiline', 'rich_text', 'number', 'boolean', 'date', 'select', 'taxonomy', 'reference', 'asset', 'table', 'diagram', 'auto_id', 'parent_id', 'child_ids', 'group', 'blocks', 'global_field'] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
 
 // 'regex' takes the field's own `pattern`, which runs through RE2 (textPattern.ts),
@@ -22,6 +22,7 @@ export const FIELD_TYPE_INFO: Record<FieldType, { label: string; description: st
   boolean: { label: 'Checkbox', description: 'Yes / no' },
   date: { label: 'Date', description: 'A calendar date' },
   select: { label: 'Select', description: 'One (or several) of a fixed list of choices' },
+  taxonomy: { label: 'Taxonomy', description: 'One or more terms from a project taxonomy (categories, tags, topics…)' },
   reference: { label: 'Reference', description: 'A link to another entry, e.g. an author or related pages' },
   asset: { label: 'File / image', description: 'A file from the project’s assets, e.g. a photo or a PDF' },
   table: { label: 'Table', description: 'Rows and columns of text, typed in or imported from a spreadsheet' },
@@ -48,12 +49,15 @@ interface BaseField {
 export interface TextField extends BaseField {
   type: 'text';
   unique?: boolean;
-  // pattern and patternMessage: only with format 'regex'. markdown: the value is Markdown
+  defaultValue?: string;
+  // pattern and patternMessage: only with format 'regex'. slugSource: only with format 'slug'
+  // (uid of a sibling single-value text field). markdown: the value is Markdown
   // (inline formatting only), printed formatted (markdownText.ts); not with a format.
-  options?: { minLength?: number; maxLength?: number; format?: TextFormat; pattern?: string; patternMessage?: string; markdown?: boolean };
+  options?: { minLength?: number; maxLength?: number; format?: TextFormat; pattern?: string; patternMessage?: string; slugSource?: string; markdown?: boolean };
 }
 export interface MultilineField extends BaseField {
   type: 'multiline';
+  defaultValue?: string;
   // markdown: the value is Markdown, printed formatted (markdownText.ts).
   options?: { maxLength?: number; markdown?: boolean };
 }
@@ -64,14 +68,19 @@ export interface RichTextField extends BaseField {
 export interface NumberField extends BaseField {
   type: 'number';
   unique?: boolean;
+  defaultValue?: number;
   options?: { min?: number; max?: number; integer?: boolean };
 }
 export interface BooleanField extends BaseField {
   type: 'boolean';
+  defaultValue?: boolean;
 }
 export interface DateField extends BaseField {
   type: 'date';
-  options?: { min?: string; max?: string };   // YYYY-MM-DD
+  defaultValue?: string;
+  // includeTime: when true, values (and min/max/defaultValue) are ISO-8601 date-times
+  // normalized to canonical UTC (YYYY-MM-DDTHH:mm:ssZ); otherwise YYYY-MM-DD.
+  options?: { min?: string; max?: string; includeTime?: boolean };
 }
 export interface SelectChoice {
   value: string;
@@ -79,7 +88,14 @@ export interface SelectChoice {
 }
 export interface SelectField extends BaseField {
   type: 'select';
+  defaultValue?: string;
   options: { choices: SelectChoice[] };
+}
+// One or more term uids from a project taxonomy (taxonomies.ts).
+export interface TaxonomyField extends BaseField {
+  type: 'taxonomy';
+  taxonomy: string;             // uid of a project taxonomy
+  options?: { minItems?: number; maxItems?: number };
 }
 // The value is the linked entry's id (a list of ids when `multiple`).
 export interface ReferenceField extends BaseField {
@@ -171,7 +187,7 @@ export interface GlobalFieldRef extends BaseField {
 }
 
 export type FieldDef =
-  | TextField | MultilineField | RichTextField | NumberField | BooleanField | DateField | SelectField | ReferenceField | AssetField | TableField | DiagramField
+  | TextField | MultilineField | RichTextField | NumberField | BooleanField | DateField | SelectField | TaxonomyField | ReferenceField | AssetField | TableField | DiagramField
   | AutoIdField | ParentIdField | ChildIdsField | GroupField | BlocksField | GlobalFieldRef;
 
 // Global fields available to a schema, by uid (only their schema matters here).
@@ -199,11 +215,38 @@ export const SCHEMA_LIMITS = {
 } as const;
 
 export const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+export const DATETIME_PATTERN = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-]\d{2}:\d{2})?$/;
 
 export function isValidDate(value: string): boolean {
   if (!DATE_PATTERN.test(value)) return false;
   const d = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(value);
+}
+
+// Parses an ISO-8601 date-time string (with optional seconds, ms, and Z/offset; naive treated
+// as UTC) and returns canonical UTC `YYYY-MM-DDTHH:mm:ssZ`, or null if invalid.
+export function normalizeDateTime(value: string): string | null {
+  const m = DATETIME_PATTERN.exec(value);
+  if (!m) return null;
+  const [, datePart, hh, mm, ss = '00', , tz = 'Z'] = m;
+  if (!isValidDate(datePart!)) return null;
+  const h = Number(hh);
+  const mi = Number(mm);
+  const s = Number(ss);
+  if (h > 23 || mi > 59 || s > 59) return null;
+  if (tz !== 'Z') {
+    const offH = Number(tz.slice(1, 3));
+    const offM = Number(tz.slice(4, 6));
+    if (offH > 23 || offM > 59) return null;
+  }
+  const iso = `${datePart}T${hh}:${mm}:${ss}${tz}`;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+export function isValidDateTime(value: string): boolean {
+  return normalizeDateTime(value) !== null;
 }
 
 // 'Project Title' → 'project_title'. Used for new fields and content types in the builder.
@@ -223,8 +266,6 @@ export function toUid(name: string): string {
 
 const uidSchema = z.string().check(z.regex(UID_PATTERN, 'Use lowercase letters, numbers and underscores, starting with a letter'));
 const count = (...checks: z.core.$ZodCheck<number>[]) => z.int().check(z.nonnegative(), ...checks);
-const dateString = z.string().check(z.refine(isValidDate, 'Use a valid date (YYYY-MM-DD)'));
-
 const base = {
   uid: uidSchema,
   displayName: z.string().check(z.trim(), z.minLength(1, 'Display name is required'), z.maxLength(120)),
@@ -240,18 +281,21 @@ export const fieldDefSchema: z.ZodMiniType<FieldDef> = z.lazy(() =>
       ...base,
       type: z.literal('text'),
       unique: z.optional(z.boolean()),
+      defaultValue: z.optional(z.string()),
       options: z.optional(z.strictObject({
         minLength: z.optional(count(z.maximum(SCHEMA_LIMITS.textMaxLength))),
         maxLength: z.optional(count(z.minimum(1), z.maximum(SCHEMA_LIMITS.textMaxLength))),
         format: z.optional(z.enum(TEXT_FORMATS)),
         pattern: z.optional(z.string().check(z.maxLength(TEXT_PATTERN_LIMITS.maxLength))),
         patternMessage: z.optional(z.string().check(z.trim(), z.maxLength(TEXT_PATTERN_LIMITS.maxMessageLength))),
+        slugSource: z.optional(uidSchema),
         markdown: z.optional(z.boolean()),
       })),
     }),
     z.strictObject({
       ...base,
       type: z.literal('multiline'),
+      defaultValue: z.optional(z.string()),
       options: z.optional(z.strictObject({
         maxLength: z.optional(count(z.minimum(1), z.maximum(SCHEMA_LIMITS.multilineMaxLength))),
         markdown: z.optional(z.boolean()),
@@ -262,27 +306,43 @@ export const fieldDefSchema: z.ZodMiniType<FieldDef> = z.lazy(() =>
       ...base,
       type: z.literal('number'),
       unique: z.optional(z.boolean()),
+      defaultValue: z.optional(z.number()),
       options: z.optional(z.strictObject({
         min: z.optional(z.number()),   // Zod 4 numbers are finite
         max: z.optional(z.number()),
         integer: z.optional(z.boolean()),
       })),
     }),
-    z.strictObject({ ...base, type: z.literal('boolean') }),
+    z.strictObject({ ...base, type: z.literal('boolean'), defaultValue: z.optional(z.boolean()) }),
     z.strictObject({
       ...base,
       type: z.literal('date'),
-      options: z.optional(z.strictObject({ min: z.optional(dateString), max: z.optional(dateString) })),
+      defaultValue: z.optional(z.string()),
+      options: z.optional(z.strictObject({
+        min: z.optional(z.string()),
+        max: z.optional(z.string()),
+        includeTime: z.optional(z.boolean()),
+      })),
     }),
     z.strictObject({
       ...base,
       type: z.literal('select'),
+      defaultValue: z.optional(z.string()),
       options: z.strictObject({
         choices: z.array(z.strictObject({
           value: z.string().check(z.trim(), z.minLength(1, 'Choice value is required'), z.maxLength(100)),
           label: z.string().check(z.trim(), z.minLength(1, 'Choice label is required'), z.maxLength(200)),
         })).check(z.minLength(1, 'Add at least one choice'), z.maxLength(SCHEMA_LIMITS.maxChoices)),
       }),
+    }),
+    z.strictObject({
+      ...base,
+      type: z.literal('taxonomy'),
+      taxonomy: uidSchema,
+      options: z.optional(z.strictObject({
+        minItems: z.optional(count(z.minimum(1), z.maximum(SCHEMA_LIMITS.maxListItems))),
+        maxItems: z.optional(count(z.minimum(1), z.maximum(SCHEMA_LIMITS.maxListItems))),
+      })),
     }),
     z.strictObject({
       ...base, type: z.literal('reference'),
@@ -342,6 +402,8 @@ export interface ValidateSchemaOptions {
   isGlobalField?: boolean;
   // The project's content type uids, to check what references may link to.
   contentTypes?: string[];
+  // The project's taxonomy uids, to check what taxonomy fields may reference.
+  taxonomies?: string[];
   // A section of a team's library (sections.ts): the fields of one block type, used by
   // every project of the team, so nothing that belongs to one project (global fields,
   // references) and no blocks.
@@ -415,13 +477,18 @@ export function validateSchema(input: unknown, opts: ValidateSchemaOptions = {})
         issues.push({ path: at('required'), message: 'Only a group with multiple items can be required (at least one item)' });
       }
 
+      if ('defaultValue' in f && f.defaultValue !== undefined) {
+        const defIssue = defaultValueIssue(f);
+        if (defIssue) issues.push({ path: at('defaultValue'), message: defIssue });
+      }
+
       switch (f.type) {
         case 'text': {
           const { minLength, maxLength } = f.options ?? {};
           if (minLength !== undefined && maxLength !== undefined && minLength > maxLength) {
             issues.push({ path: at('options', 'minLength'), message: 'Minimum length is greater than maximum length' });
           }
-          const { format, pattern, patternMessage, markdown } = f.options ?? {};
+          const { format, pattern, patternMessage, slugSource, markdown } = f.options ?? {};
           if (markdown && format) issues.push({ path: at('options', 'markdown'), message: 'Markdown text can’t also have a format' });
           if (format === 'regex') {
             const problem = textPatternProblem(pattern ?? '');
@@ -429,6 +496,17 @@ export function validateSchema(input: unknown, opts: ValidateSchemaOptions = {})
           } else {
             if (pattern !== undefined) issues.push({ path: at('options', 'pattern'), message: 'A pattern needs the Regex format' });
             if (patternMessage !== undefined) issues.push({ path: at('options', 'patternMessage'), message: 'A pattern message needs the Regex format' });
+          }
+          if (slugSource !== undefined) {
+            if (format !== 'slug') issues.push({ path: at('options', 'slugSource'), message: 'Generate from field needs the Slug format' });
+            else if (f.multiple) issues.push({ path: at('options', 'slugSource'), message: 'A multi-value slug field can’t be generated from another field' });
+            else if (slugSource === f.uid) issues.push({ path: at('options', 'slugSource'), message: 'A slug field can’t be generated from itself' });
+            else {
+              const source = fields.find(s => s.uid === slugSource);
+              if (!source || source.type !== 'text' || source.multiple) {
+                issues.push({ path: at('options', 'slugSource'), message: 'Choose a single-line text field at the same level' });
+              }
+            }
           }
           break;
         }
@@ -440,8 +518,16 @@ export function validateSchema(input: unknown, opts: ValidateSchemaOptions = {})
           break;
         }
         case 'date': {
-          const { min, max } = f.options ?? {};
-          if (min && max && min > max) issues.push({ path: at('options', 'min'), message: 'Earliest date is after latest date' });
+          const { min, max, includeTime } = f.options ?? {};
+          const check = includeTime ? isValidDateTime : isValidDate;
+          const hint = includeTime ? 'Use a valid ISO-8601 date and time' : 'Use a valid date (YYYY-MM-DD)';
+          if (min !== undefined && !check(min)) issues.push({ path: at('options', 'min'), message: hint });
+          if (max !== undefined && !check(max)) issues.push({ path: at('options', 'max'), message: hint });
+          if (min && max && check(min) && check(max)) {
+            const minVal = includeTime ? normalizeDateTime(min)! : min;
+            const maxVal = includeTime ? normalizeDateTime(max)! : max;
+            if (minVal > maxVal) issues.push({ path: at('options', 'min'), message: 'Earliest date is after latest date' });
+          }
           break;
         }
         case 'select': {
@@ -497,6 +583,19 @@ export function validateSchema(input: unknown, opts: ValidateSchemaOptions = {})
           });
           break;
         }
+        case 'taxonomy': {
+          if (opts.isSection) { issues.push({ path: at('type'), message: 'A section is shared by the team’s projects, so it can’t use one project’s taxonomies' }); break; }
+          if (opts.taxonomies && !opts.taxonomies.includes(f.taxonomy)) {
+            issues.push({ path: at('taxonomy'), message: `There's no taxonomy "${f.taxonomy}"` });
+          }
+          const { minItems, maxItems } = f.options ?? {};
+          if (!f.multiple && (minItems !== undefined || maxItems !== undefined)) {
+            issues.push({ path: at('options', minItems !== undefined ? 'minItems' : 'maxItems'), message: 'Minimum and maximum items only apply when multiple values are allowed' });
+          } else if (minItems !== undefined && maxItems !== undefined && minItems > maxItems) {
+            issues.push({ path: at('options', 'minItems'), message: 'Minimum items is greater than maximum items' });
+          }
+          break;
+        }
         case 'reference': {
           if (opts.isSection) { issues.push({ path: at('type'), message: 'A section is shared by the team’s projects, so it can’t link to one project’s entries' }); break; }
           const seen = new Set<string>();
@@ -529,6 +628,63 @@ export function validateSchema(input: unknown, opts: ValidateSchemaOptions = {})
     issues.push({ path: [], message: `A schema can have at most ${SCHEMA_LIMITS.maxFields} fields` });
   }
   return { schema: issues.length ? null : parsed.data, issues };
+}
+
+// Checks that a field's `defaultValue` is allowed and satisfies the field's own constraints.
+function defaultValueIssue(f: Extract<FieldDef, { defaultValue?: unknown }>): string | null {
+  const v = f.defaultValue;
+  if (v === undefined) return null;
+  if (f.multiple) return 'A field with multiple values can’t have a default value';
+  if ((f.type === 'text' || f.type === 'number') && f.unique) return 'A unique field can’t have a default value';
+  switch (f.type) {
+    case 'text': {
+      if (typeof v !== 'string') return 'Default value must be text';
+      if (v.trim() === '') return 'Default value can’t be blank';
+      const max = f.options?.maxLength ?? SCHEMA_LIMITS.textMaxLength;
+      if (v.length > max) return `Default value can be at most ${max} characters`;
+      if (f.options?.minLength !== undefined && v.length < f.options.minLength) return `Default value must be at least ${f.options.minLength} characters`;
+      const fmt = f.options?.format;
+      if (fmt === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return 'Default value must be a valid email address';
+      if (fmt === 'url' && !/^https?:\/\/[^\s/?#.]+(\.[^\s/?#.]+)*(:\d+)?([/?#]\S*)?$/i.test(v)) return 'Default value must be a valid http(s) URL';
+      if (fmt === 'slug' && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(v)) return 'Default value must be a valid slug';
+      if (fmt === 'regex' && f.options?.pattern !== undefined && matchesTextPattern(f.options.pattern, v) === false) return 'Default value doesn’t match the pattern';
+      return null;
+    }
+    case 'multiline': {
+      if (typeof v !== 'string') return 'Default value must be text';
+      if (v.trim() === '') return 'Default value can’t be blank';
+      const max = f.options?.maxLength ?? SCHEMA_LIMITS.multilineMaxLength;
+      if (v.length > max) return `Default value can be at most ${max} characters`;
+      return null;
+    }
+    case 'number': {
+      if (typeof v !== 'number' || !Number.isFinite(v)) return 'Default value must be a number';
+      if (f.options?.integer && !Number.isInteger(v)) return 'Default value must be a whole number';
+      if (f.options?.min !== undefined && v < f.options.min) return `Default value must be at least ${f.options.min}`;
+      if (f.options?.max !== undefined && v > f.options.max) return `Default value can be at most ${f.options.max}`;
+      return null;
+    }
+    case 'boolean':
+      return typeof v === 'boolean' ? null : 'Default value must be true or false';
+    case 'select':
+      return typeof v === 'string' && f.options.choices.some(c => c.value === v) ? null : 'Default value must be one of the choices';
+    case 'date': {
+      if (typeof v !== 'string') return 'Default value must be a date';
+      const includeTime = !!f.options?.includeTime;
+      const check = includeTime ? isValidDateTime : isValidDate;
+      if (!check(v)) return includeTime ? 'Default value must be a valid ISO-8601 date and time' : 'Default value must be a valid date (YYYY-MM-DD)';
+      const val = includeTime ? normalizeDateTime(v)! : v;
+      if (f.options?.min && check(f.options.min)) {
+        const minVal = includeTime ? normalizeDateTime(f.options.min)! : f.options.min;
+        if (val < minVal) return `Default value must be on or after ${f.options.min}`;
+      }
+      if (f.options?.max && check(f.options.max)) {
+        const maxVal = includeTime ? normalizeDateTime(f.options.max)! : f.options.max;
+        if (val > maxVal) return `Default value must be on or before ${f.options.max}`;
+      }
+      return null;
+    }
+  }
 }
 
 interface Where { list?: boolean; outer?: boolean; translated?: boolean }

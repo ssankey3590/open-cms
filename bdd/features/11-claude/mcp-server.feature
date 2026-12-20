@@ -1667,6 +1667,39 @@ Feature: Claude Desktop's connector
       { "status": 401 }
       """
 
+  Scenario: Managing project taxonomies with a tool
+    When Claude Desktop calls the tool "opencms_taxonomies" with:
+      """
+      { "project": "Harbor Site", "action": "create", "definition": { "name": "Topics", "terms": [{ "uid": "harbor", "name": "Harbor" }, { "uid": "ferries", "name": "Ferries", "parentUid": "harbor" }] } }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "uid": "topics", "name": "Topics", "version": 1 }
+      """
+    When Claude Desktop calls the tool "opencms_taxonomies" with:
+      """
+      { "project": "Harbor Site", "action": "update", "uid": "topics", "changes": { "name": "Harbor Topics" } }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "uid": "topics", "name": "Harbor Topics", "version": 2 }
+      """
+    When Claude Desktop calls the tool "opencms_taxonomies" with:
+      """
+      { "project": "Harbor Site", "uid": "topics" }
+      """
+    Then the tool's result contains:
+      """
+      { "uid": "topics", "name": "Harbor Topics", "version": 2 }
+      """
+    When Claude Desktop calls the tool "opencms_taxonomies" with:
+      """
+      { "project": "Harbor Site", "action": "delete", "uid": "topics" }
+      """
+    Then the tool call succeeds
+
   Scenario: A revoked token stops working at once
     Given "Olive Owner" has revoked Claude's token
     When Claude Desktop calls the tool "opencms_whoami"
@@ -1686,10 +1719,87 @@ Feature: Claude Desktop's connector
       """
     And Claude waited about 2 seconds for OpenCMS
 
+  Scenario: Configuring an environment Site URL and minting a preview token via MCP
+    When Claude Desktop calls the tool "opencms_environments" with:
+      """
+      { "project": "Harbor Site", "action": "update", "uid": "staging", "base_url": "https://staging.example.com/" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "uid": "staging", "baseUrl": "https://staging.example.com" }
+      """
+    When Claude Desktop calls the tool "opencms_delivery_tokens" with:
+      """
+      { "project": "Harbor Site", "action": "create", "name": "Staging Preview", "environment": "staging", "preview": true }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "name": "Staging Preview", "environment": "staging", "preview": true }
+      """
+
   Scenario: Before setup, Claude is told how to get a token
     Given Claude has no token
     When Claude Desktop calls the tool "opencms_whoami"
     Then the tool call fails saying "Access tokens"
+
+  Scenario: Duplicating an entry, checking where it is used, and publishing with references
+    Given the project has a content type "Author" with fields:
+      | uid   | name | type | required |
+      | title | Name | text | yes      |
+    And the project has a content type "Story" with schema:
+      """
+      [
+        { "uid": "title", "displayName": "Title", "type": "text", "required": true },
+        { "uid": "slug", "displayName": "Slug", "type": "text", "unique": true },
+        { "uid": "author", "displayName": "Author", "type": "reference", "refTo": ["author"] }
+      ]
+      """
+    When "Olive Owner" starts an "Author" entry with:
+      """
+      { "title": "Ada" }
+      """
+    And "Olive Owner" starts a "Story" entry with:
+      """
+      { "title": "Engines", "slug": "engines", "author": "{entry:Ada}" }
+      """
+    And Claude Desktop calls the tool "opencms_duplicate_entry" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Engines}" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "title": "Engines (copy)", "clearedUniqueFields": ["slug"] }
+      """
+    When Claude Desktop calls the tool "opencms_where_used" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Ada}" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "total": 2 }
+      """
+    When Claude Desktop calls the tool "opencms_publish_check" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Engines}", "environment": "production" }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "environment": "production", "summary": { "unpublished": 1, "publishable": 1 } }
+      """
+    When Claude Desktop calls the tool "opencms_publish_entry" with:
+      """
+      { "project": "Harbor Site", "entry_id": "{entry:Engines}", "environments": ["production"], "with_references": true }
+      """
+    Then the tool call succeeds
+    And the tool's result contains:
+      """
+      { "publishedReferences": [{ "title": "Ada" }] }
+      """
 
   Scenario: A tool the connector doesn't have
     When Claude Desktop calls the tool "opencms_make_coffee"

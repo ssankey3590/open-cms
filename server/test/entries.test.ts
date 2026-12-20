@@ -149,7 +149,7 @@ describe('who may do what', () => {
 
     expect((await as.contributor2.put(`/entries/${id}`, { fields: { title: 'Mine now' }, version: 1 })).status).toBe(403);
     expect((await as.contributor2.del(`/entries/${id}`)).status).toBe(403);
-    expect((await as.contributor2.get(`/entries/${id}`)).body.actions).toEqual({ canEdit: false, canDelete: false, transitions: [], canExport: true, canPublish: false, canUnpublish: false, canUploadAssets: false, canCreateSections: false, canManageContentTypes: false });
+    expect((await as.contributor2.get(`/entries/${id}`)).body.actions).toEqual({ canEdit: false, canDelete: false, canDuplicate: true, transitions: [], canExport: true, canPublish: false, canUnpublish: false, canUploadAssets: false, canCreateSections: false, canManageContentTypes: false });
 
     expect((await as.editor.put(`/entries/${id}`, { fields: { title: 'Edited' }, version: 1 })).status).toBe(200);
   });

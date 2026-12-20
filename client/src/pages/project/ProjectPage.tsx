@@ -51,7 +51,7 @@ export function ProjectPage() {
   // Leaving the project or a role change can change what the caller may see.
   const refreshAccess = () => { access.reload(); project.reload(); };
 
-  const canReadSchemas = can('entries.read') || can('content_types.manage') || can('global_fields.manage');
+  const canReadSchemas = can('entries.read') || can('content_types.manage') || can('global_fields.manage') || can('taxonomies.manage');
   const tabs: { id: TabId; label: string; icon: ReactElement }[] = [
     { id: 'overview', label: 'Overview', icon: <DashboardOutlinedIcon fontSize="small" /> },
     ...(can('entries.read') ? [{ id: 'entries' as const, label: 'Entries', icon: <ArticleOutlinedIcon fontSize="small" /> }] : []),
@@ -67,7 +67,10 @@ export function ProjectPage() {
 
   const requested = params.get('tab') as TabId | null;
   const tab: TabId = tabs.some(t => t.id === requested) ? requested! : 'overview';
-  const setTab = (id: TabId) => setParams(id === 'overview' ? {} : { tab: id }, { replace: true });
+  const setTab = (id: TabId, extra?: Record<string, string>) => setParams(
+    id === 'overview' ? {} : { tab: id, ...extra },
+    { replace: true },
+  );
 
   return (
     <AppShell breadcrumbs={[{ label: 'Teams', to: '/' }, ...(p.team ? [{ label: p.team.name, to: `/teams/${p.team.id}` }] : [])]}>

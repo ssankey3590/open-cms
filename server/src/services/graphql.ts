@@ -35,15 +35,16 @@ import {
   type SelectionSetNode,
 } from 'graphql';
 import { ObjectId } from 'mongodb';
-import { BLOCK_KEY, ENTRY_ID_PATTERN, isTableValue, localizedValues, resolveSchema, type FieldDef, type TableValue } from '@opencms/shared';
+import { BLOCK_KEY, ENTRY_ID_PATTERN, isTableValue, localizedValues, resolveSchema, type FieldDef, type TableValue, type TaxonomyMap } from '@opencms/shared';
 import { collections } from '../db/mongo';
 import { forProject, type ProjectRepos } from '../db/projectScope';
-import type { ContentTypeDoc, GlobalFieldDoc, ProjectDoc, PublishedEntryDoc } from '../db/schema';
+import type { ContentTypeDoc, EntryDoc, GlobalFieldDoc, ProjectDoc, PublishedEntryDoc, TaxonomyDoc } from '../db/schema';
 import { HttpError } from '../http/errors';
 import { assetsByIds, deliveryAsset, expandAssets } from './assets';
 import { QueryError, buildFilter, parseOrder } from './deliveryQuery';
+import { notTrashed } from './entries';
 import { chainFor, projectLocales } from './locales';
-import { deliveryEntry } from './publishing';
+import { deliveryEntry, draftDeliveryEntry } from './publishing';
 
 export const GRAPHQL_LIMITS = { maxQueryLength: 20_000, maxTokens: 5_000, maxDepth: 15, maxFields: 1_000, maxRootFields: 20, maxLimit: 100, maxSkip: 10_000 } as const;
 
@@ -57,6 +58,7 @@ interface ValuesNode { v: Values; chain: string[] }
 interface Context {
   repos: ProjectRepos;
   environment: string;
+  preview: boolean;
   project: ProjectDoc;
   model: Model;
   load: (id: string, chain: string[]) => Promise<Delivered | null>;
@@ -65,6 +67,8 @@ interface Context {
 interface Model {
   contentTypes: ContentTypeDoc[];
   globalFields: GlobalFieldDoc[];
+  taxonomies: TaxonomyDoc[];
+  taxonomyMap: TaxonomyMap;
   resolved: Map<string, FieldDef[]>;   // content type uid → schema with global fields resolved
 }
 
@@ -83,11 +87,13 @@ function userError(err: unknown): never {
   throw err;
 }
 
-// Published copies in a locale, with assets expanded (as the REST endpoints return them).
-async function deliver(ctx: Pick<Context, 'repos' | 'model'>, docs: PublishedEntryDoc[], chain: string[]): Promise<Delivered[]> {
-  const out = docs.map(p => {
-    const schema = ctx.model.resolved.get(p.contentTypeUid) ?? [];
-    return { ...deliveryEntry(p), locale: chain[0]!, fields: chain.length > 1 ? localizedValues(schema, p.fields, p.translations, chain) : p.fields };
+// Published (or draft in preview mode) copies in a locale, with assets expanded.
+async function deliver(ctx: Pick<Context, 'repos' | 'model'>, docs: (PublishedEntryDoc | EntryDoc)[], chain: string[], preview = false): Promise<Delivered[]> {
+  const out = docs.map(d => {
+    const schema = ctx.model.resolved.get(d.contentTypeUid) ?? [];
+    const base = preview ? draftDeliveryEntry(d as EntryDoc) : deliveryEntry(d as PublishedEntryDoc);
+    const values = chain.length > 1 ? localizedValues(schema, d.fields, d.translations, chain) : structuredClone(d.fields);
+    return { ...base, locale: chain[0]!, fields: values };
   });
   for (const uid of new Set(out.map(e => e.contentType))) {
     await expandAssets(ctx.repos, ctx.model.resolved.get(uid) ?? [], out.filter(e => e.contentType === uid).map(e => e.fields));
@@ -108,8 +114,10 @@ function entryLoader(ctx: Omit<Context, 'load'>): Context['load'] {
     for (const items of byChain.values()) {
       try {
         const ids = [...new Set(items.map(i => i.id))].map(id => new ObjectId(id));
-        const docs = await ctx.repos.published.find({ environment: ctx.environment, entryId: { $in: ids } }).toArray();
-        const found = new Map((await deliver(ctx, docs, items[0]!.chain)).map(e => [e.id, e]));
+        const docs = ctx.preview
+          ? await ctx.repos.entries.find({ _id: { $in: ids }, ...notTrashed }).toArray()
+          : await ctx.repos.published.find({ environment: ctx.environment, entryId: { $in: ids } }).toArray();
+        const found = new Map((await deliver(ctx, docs, items[0]!.chain, ctx.preview)).map(e => [e.id, e]));
         items.forEach(i => i.resolve(found.get(i.id) ?? null));
       } catch (err) {
         items.forEach(i => i.reject(err));
@@ -207,6 +215,27 @@ const LocaleType = new GraphQLObjectType({
   fields: { code: { type: nn(GraphQLString) }, name: { type: nn(GraphQLString) }, fallback: { type: GraphQLString } },
 });
 
+const TaxonomyTermType = new GraphQLObjectType({
+  name: 'TaxonomyTerm',
+  description: 'One term in a project taxonomy',
+  fields: {
+    uid: { type: nn(GraphQLString) },
+    name: { type: nn(GraphQLString) },
+    parentUid: { type: GraphQLString },
+  },
+});
+
+const TaxonomyType = new GraphQLObjectType({
+  name: 'Taxonomy',
+  description: 'A project taxonomy and its hierarchical terms',
+  fields: {
+    uid: { type: nn(GraphQLString) },
+    name: { type: nn(GraphQLString) },
+    description: { type: nn(GraphQLString) },
+    terms: { type: listOf(TaxonomyTermType) },
+  },
+});
+
 const OrderDirection = new GraphQLEnumType({ name: 'OrderDirection', values: { ASC: {}, DESC: {} } });
 
 const FILTER_OPS = {
@@ -214,6 +243,7 @@ const FILTER_OPS = {
   FloatFilter: ['eq', 'ne', 'in', 'nin', 'lt', 'lte', 'gt', 'gte', 'exists'],
   BooleanFilter: ['eq', 'ne', 'exists'],
   IdFilter: ['eq', 'ne', 'in', 'nin', 'exists'],
+  TaxonomyFilter: ['eq', 'ne', 'in', 'nin', 'under', 'exists'],
 } as const;
 const filterType = (name: keyof typeof FILTER_OPS, scalar: GraphQLScalarType, description: string) => new GraphQLInputObjectType({
   name,
@@ -221,14 +251,16 @@ const filterType = (name: keyof typeof FILTER_OPS, scalar: GraphQLScalarType, de
   fields: Object.fromEntries(FILTER_OPS[name].map(op => [op, {
     type: op === 'exists' ? GraphQLBoolean : op === 'in' || op === 'nin' ? new GraphQLList(nn(scalar)) : scalar,
     ...(op === 'exists' && { description: 'Filled in (true) or empty (false)' }),
+    ...(op === 'under' && { description: 'Matches this term and all of its descendant terms' }),
     ...((op === 'contains' || op === 'startsWith') && { description: 'Literal text, ignoring case' }),
   }])),
 });
 const FILTERS = {
-  string: filterType('StringFilter', GraphQLString, 'Text, dates (YYYY-MM-DD) and choices'),
+  string: filterType('StringFilter', GraphQLString, 'Text, dates (YYYY-MM-DD or ISO-8601 date-time) and choices'),
   number: filterType('FloatFilter', GraphQLFloat, 'Numbers'),
   boolean: filterType('BooleanFilter', GraphQLBoolean, 'Checkboxes'),
   id: filterType('IdFilter', GraphQLID, 'References, by the linked entry’s id'),
+  taxonomy: filterType('TaxonomyFilter', GraphQLString, 'Taxonomy terms, by term uid (use `under` to match descendants)'),
 };
 
 // How to turn a `where` input into the REST query: per input type, what each key is.
@@ -236,7 +268,7 @@ type WhereKey = { kind: 'filter' } | { kind: 'nested'; type: string } | { kind: 
 
 export function buildSchema(model: Model): { schema: GraphQLSchema; where: Map<string, Map<string, WhereKey>> } {
   const taken = new Set([
-    'Query', 'Entry', 'Asset', 'Table', 'JSON', 'Locale', 'AssetFit', 'AssetFormat', 'OrderDirection',
+    'Query', 'Entry', 'Asset', 'Table', 'JSON', 'Locale', 'Taxonomy', 'TaxonomyTerm', 'AssetFit', 'AssetFormat', 'OrderDirection',
     ...Object.keys(FILTER_OPS), 'String', 'Int', 'Float', 'Boolean', 'ID',
   ]);
   const unique = (name: string, used = taken) => {
@@ -296,7 +328,7 @@ export function buildSchema(model: Model): { schema: GraphQLSchema; where: Map<s
     };
 
     switch (f.type) {
-      case 'text': case 'multiline': case 'date': case 'select': case 'auto_id': case 'parent_id':
+      case 'text': case 'multiline': case 'date': case 'select': case 'taxonomy': case 'auto_id': case 'parent_id':
         return scalar(GraphQLString);
       case 'child_ids':
         return { type: listOf(GraphQLString), description, resolve: n => asList(value(n)).filter(x => typeof x === 'string') };
@@ -418,6 +450,7 @@ export function buildSchema(model: Model): { schema: GraphQLSchema; where: Map<s
       let t: GraphQLInputType | null = null;
       switch (f.type) {
         case 'text': case 'multiline': case 'date': case 'select': case 'auto_id': case 'parent_id': case 'child_ids': t = FILTERS.string; break;
+        case 'taxonomy': t = FILTERS.taxonomy; break;
         case 'number': t = FILTERS.number; break;
         case 'boolean': t = FILTERS.boolean; break;
         case 'reference': t = FILTERS.id; break;
@@ -442,12 +475,12 @@ export function buildSchema(model: Model): { schema: GraphQLSchema; where: Map<s
     return fields.flatMap(f => {
       if (f.multiple || f.type === 'blocks') return [];
       if (f.type === 'group' || f.type === 'global_field') return orderPaths(fieldsOf(f)[0]!, `${prefix}${f.uid}.`);
-      return ['text', 'multiline', 'date', 'select', 'number', 'boolean', 'reference'].includes(f.type) ? [`${prefix}${f.uid}`] : [];
+      return ['text', 'multiline', 'date', 'select', 'taxonomy', 'number', 'boolean', 'reference'].includes(f.type) ? [`${prefix}${f.uid}`] : [];
     });
   }
 
   // ── Root fields ──
-  const rootNames = new Set(['asset', 'locales', 'defaultLocale']);
+  const rootNames = new Set(['asset', 'locales', 'defaultLocale', 'taxonomies', 'taxonomy']);
   const query: Record<string, GraphQLFieldConfig<unknown, Context>> = {
     asset: {
       type: AssetType,
@@ -459,6 +492,17 @@ export function buildSchema(model: Model): { schema: GraphQLSchema; where: Map<s
     },
     locales: { type: listOf(LocaleType), resolve: (_s, _a, ctx) => projectLocales(ctx.project).locales },
     defaultLocale: { type: nn(GraphQLString), resolve: (_s, _a, ctx) => projectLocales(ctx.project).defaultLocale },
+    taxonomies: {
+      type: listOf(TaxonomyType),
+      description: 'The project’s taxonomies and their terms',
+      resolve: (_s, _a, ctx) => ctx.model.taxonomies,
+    },
+    taxonomy: {
+      type: TaxonomyType,
+      description: 'One taxonomy by uid',
+      args: { uid: { type: nn(GraphQLString) } },
+      resolve: (_s, { uid }: { uid: string }, ctx) => ctx.model.taxonomies.find(t => t.uid === uid) ?? null,
+    },
   };
 
   for (const ct of contentTypes) {
@@ -487,14 +531,25 @@ export function buildSchema(model: Model): { schema: GraphQLSchema; where: Map<s
 
     query[unique(camel(ct.uid), rootNames)] = {
       type,
-      description: `One ${ct.title} entry`,
-      args: { id: { type: nn(GraphQLID) }, locale },
-      resolve: async (_s, args: { id: string; locale?: string | null }, ctx) => {
+      description: ct.singleton ? `The ${ct.title} singleton entry` : `One ${ct.title} entry`,
+      args: { id: { type: ct.singleton ? GraphQLID : nn(GraphQLID) }, locale },
+      resolve: async (_s, args: { id?: string | null; locale?: string | null }, ctx) => {
         const chain = localeChain(ctx, args.locale);
-        if (!ENTRY_ID_PATTERN.test(args.id)) return null;
-        const doc = await ctx.repos.published.findOne({ environment: ctx.environment, contentTypeUid: ct.uid, entryId: new ObjectId(args.id) });
+        let doc: PublishedEntryDoc | EntryDoc | null;
+        if (args.id) {
+          if (!ENTRY_ID_PATTERN.test(args.id)) return null;
+          doc = ctx.preview
+            ? await ctx.repos.entries.findOne({ contentTypeUid: ct.uid, _id: new ObjectId(args.id), ...notTrashed })
+            : await ctx.repos.published.findOne({ environment: ctx.environment, contentTypeUid: ct.uid, entryId: new ObjectId(args.id) });
+        } else if (ct.singleton) {
+          doc = ctx.preview
+            ? await ctx.repos.entries.findOne({ contentTypeUid: ct.uid, ...notTrashed })
+            : await ctx.repos.published.findOne({ environment: ctx.environment, contentTypeUid: ct.uid });
+        } else {
+          return null;
+        }
         if (!doc) return null;
-        const [entry] = await deliver(ctx, [doc], chain);
+        const [entry] = await deliver(ctx, [doc], chain, ctx.preview);
         return { entry: entry!, chain };
       },
     };
@@ -512,12 +567,19 @@ export function buildSchema(model: Model): { schema: GraphQLSchema; where: Map<s
         if (args.limit < 1 || args.limit > GRAPHQL_LIMITS.maxLimit) throw new GraphQLError(`limit must be 1 to ${GRAPHQL_LIMITS.maxLimit}`, { extensions: { code: 'BAD_USER_INPUT' } });
         if (args.skip < 0 || args.skip > GRAPHQL_LIMITS.maxSkip) throw new GraphQLError(`skip must be 0 to ${GRAPHQL_LIMITS.maxSkip}`, { extensions: { code: 'BAD_USER_INPUT' } });
         const chain = localeChain(ctx, args.locale);
+        const queryOpts = { preview: ctx.preview };
         let filter, sort;
         try {
-          filter = buildFilter(args.where ? toRestWhere(args.where, whereType.name, where) : {}, resolved);
-          sort = parseOrder(args.order?.map(o => `${o.direction === 'DESC' ? '-' : ''}${o.field}`).join(','), resolved);
+          filter = buildFilter(args.where ? toRestWhere(args.where, whereType.name, where) : {}, resolved, { ...queryOpts, taxonomies: ctx.model.taxonomyMap });
+          sort = parseOrder(args.order?.map(o => `${o.direction === 'DESC' ? '-' : ''}${o.field}`).join(','), resolved, queryOpts);
         } catch (err) {
           userError(err);
+        }
+        if (ctx.preview) {
+          const q = { $and: [{ contentTypeUid: ct.uid, ...notTrashed }, filter] };
+          const docs = await ctx.repos.entries.find(q).sort(sort).skip(args.skip).limit(args.limit).toArray();
+          const entries = await deliver(ctx, docs, chain, true);
+          return { items: entries.map(entry => ({ entry, chain })), total: () => ctx.repos.entries.countDocuments(q) };
         }
         const q = { $and: [{ environment: ctx.environment, contentTypeUid: ct.uid }, filter] };
         const docs = await ctx.repos.published.find(q).sort(sort).skip(args.skip).limit(args.limit).toArray();
@@ -542,7 +604,7 @@ function localeChain(ctx: Context, code: string | null | undefined): string[] {
 }
 
 const OPS: Record<string, string> = {
-  eq: '$eq', ne: '$ne', in: '$in', nin: '$nin', lt: '$lt', lte: '$lte', gt: '$gt', gte: '$gte', contains: '$contains', startsWith: '$startsWith', exists: '$exists',
+  eq: '$eq', ne: '$ne', in: '$in', nin: '$nin', lt: '$lt', lte: '$lte', gt: '$gt', gte: '$gte', contains: '$contains', startsWith: '$startsWith', under: '$under', exists: '$exists',
 };
 
 // { owner: { name: { eq: 'Ann' } }, OR: [{ price: { lt: 5 } }] } → { 'owner.name': { $eq: 'Ann' }, $or: [{ price: { $lt: 5 } }] }
@@ -569,11 +631,16 @@ const cache = new Map<string, { key: string; built: ReturnType<typeof buildSchem
 const MAX_CACHED = 50;
 
 async function projectSchema(repos: ProjectRepos, projectId: string) {
-  const [contentTypes, globalFields] = await Promise.all([repos.contentTypes.find().toArray(), repos.globalFields.find().toArray()]);
+  const [contentTypes, globalFields, taxonomies] = await Promise.all([
+    repos.contentTypes.find().toArray(),
+    repos.globalFields.find().toArray(),
+    repos.taxonomies.find().sort({ name: 1 }).toArray(),
+  ]);
   const stamp = (d: { uid: string; version: number; updatedAt: Date }) => `${d.uid}@${d.version}@${d.updatedAt.getTime()}`;
-  const key = [...contentTypes.map(stamp).sort(), '|', ...globalFields.map(stamp).sort()].join(',');
+  const key = [...contentTypes.map(stamp).sort(), '|', ...globalFields.map(stamp).sort(), '|', ...taxonomies.map(stamp).sort()].join(',');
   const globalMap = Object.fromEntries(globalFields.map(g => [g.uid, { title: g.title, schema: g.schema }]));
-  const model: Model = { contentTypes, globalFields, resolved: new Map(contentTypes.map(ct => [ct.uid, resolveSchema(ct.schema, globalMap)])) };
+  const taxonomyMap: TaxonomyMap = Object.fromEntries(taxonomies.map(t => [t.uid, { name: t.name, terms: t.terms }]));
+  const model: Model = { contentTypes, globalFields, taxonomies, taxonomyMap, resolved: new Map(contentTypes.map(ct => [ct.uid, resolveSchema(ct.schema, globalMap)])) };
   let hit = cache.get(projectId);
   if (hit?.key !== key) {
     hit = { key, built: buildSchema(model) };
@@ -626,7 +693,7 @@ export interface GraphQLRequest {
 
 // Returns the HTTP status and body: 400 when the query can't run, 200 otherwise (field
 // errors are in `errors`, next to the `data` that could be read).
-export async function runGraphQL(projectId: ObjectId, environment: string, request: GraphQLRequest): Promise<{ status: number; body: object }> {
+export async function runGraphQL(projectId: ObjectId, environment: string, request: GraphQLRequest, opts: { preview?: boolean } = {}): Promise<{ status: number; body: object }> {
   const fail = (message: string) => ({ status: 400, body: { errors: [{ message }] } });
   if (request.query.length > GRAPHQL_LIMITS.maxQueryLength) return fail(`A query can be at most ${GRAPHQL_LIMITS.maxQueryLength} characters`);
   const project = await collections().projects.findOne({ _id: projectId });
@@ -646,7 +713,7 @@ export async function runGraphQL(projectId: ObjectId, environment: string, reque
   const tooBig = checkCost(document, request.operationName);
   if (tooBig) return fail(tooBig);
 
-  const base = { repos, environment, project, model };
+  const base = { repos, environment, preview: !!opts.preview, project, model };
   const result = await execute({
     schema, document, variableValues: request.variables ?? undefined, operationName: request.operationName ?? undefined,
     contextValue: { ...base, load: entryLoader(base) } satisfies Context,

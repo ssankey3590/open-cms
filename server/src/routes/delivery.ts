@@ -26,6 +26,7 @@ import { projectTypes } from '../services/types';
 import { runGraphQL } from '../services/graphql';
 import { assetsByIds, deliveryAsset, expandAssets } from '../services/assets';
 import { chainFor, projectLocales } from '../services/locales';
+import { loadTaxonomyMap } from '../services/taxonomies';
 
 export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
@@ -39,7 +40,7 @@ export function resetRateLimits() {
   windows.clear();
 }
 
-function rateLimit(tokenId: string, res: Response) {
+export function rateLimit(tokenId: string, res: Response) {
   const now = Date.now();
   let w = windows.get(tokenId);
   if (!w || now - w.start >= WINDOW_MS) {
@@ -66,7 +67,7 @@ async function authenticate(req: Request, res: Response, next: NextFunction) {
   if (!token?.startsWith(DELIVERY_TOKEN_PREFIX)) throw unauthorized('Send a delivery token: Authorization: Bearer gdt_…');
 
   const doc = await collections().deliveryTokens.findOne({ hash: hashToken(token) });
-  if (!doc) throw unauthorized('Unknown or revoked delivery token');
+  if (!doc || doc.preview) throw unauthorized('Unknown or revoked delivery token');
   if (doc.expiresAt && doc.expiresAt < new Date()) throw unauthorized('This delivery token has expired');
 
   rateLimit(doc._id.toHexString(), res);
@@ -123,7 +124,7 @@ router.get('/content-types', async (req: Request, res: Response) => {
   const [list, globals] = await Promise.all([r.contentTypes.find().sort({ uid: 1 }).toArray(), loadGlobalFieldMap(r)]);
   res.json({
     contentTypes: list.map(ct => ({
-      uid: ct.uid, title: ct.title, description: ct.description, titleField: ct.titleField, version: ct.version,
+      uid: ct.uid, title: ct.title, description: ct.description, titleField: ct.titleField, singleton: ct.singleton === true, version: ct.version,
       schema: resolveSchema(ct.schema, globals),
     })),
   });
@@ -140,7 +141,24 @@ router.get('/types', async (req: Request, res: Response) => {
 // GET /content-types/:uid
 router.get('/content-types/:uid', async (req: Request<{ uid: string }>, res: Response) => {
   const { doc, resolved } = await contextFor(req, req.params.uid);
-  res.json({ uid: doc.uid, title: doc.title, description: doc.description, titleField: doc.titleField, version: doc.version, schema: resolved });
+  res.json({ uid: doc.uid, title: doc.title, description: doc.description, titleField: doc.titleField, singleton: doc.singleton === true, version: doc.version, schema: resolved });
+});
+
+// GET /content-types/:uid/singleton?include=author&locale=fr
+// Returns the single published entry of a singleton content type (404 if not a singleton or not published).
+router.get('/content-types/:uid/singleton', async (req: Request<{ uid: string }>, res: Response) => {
+  const include = await asQueryError(() => parseInclude(listQuery.shape.include.parse(req.query.include)));
+  const ctx = await contextFor(req, req.params.uid);
+  if (!ctx.doc.singleton) throw notFound('This content type is not a singleton');
+  const p = await repos(req).published.findOne({
+    environment: req.delivery!.environment, contentTypeUid: ctx.doc.uid,
+  });
+  if (!p) throw notFound('Entry not found');
+  const chain = await localeChain(req, req.query.locale);
+  const entry = localizedEntry(p, ctx.resolved, chain);
+  await asQueryError(() => resolveIncludes(repos(req), req.delivery!.environment, ctx.resolved, [entry.fields], include, chain));
+  await expandAssets(repos(req), ctx.resolved, [entry.fields]);
+  res.json({ entry });
 });
 
 const listQuery = z.object({
@@ -167,8 +185,9 @@ async function asQueryError<T>(fn: () => Promise<T> | T): Promise<T> {
 router.get('/content-types/:uid/entries', async (req: Request<{ uid: string }>, res: Response) => {
   const query = listQuery.parse(req.query);
   const ctx = await contextFor(req, req.params.uid);
+  const taxonomies = query.where ? await loadTaxonomyMap(repos(req)) : {};
   const { filter, sort, include } = await asQueryError(() => ({
-    filter: parseWhere(query.where, ctx.resolved),
+    filter: parseWhere(query.where, ctx.resolved, { taxonomies }),
     sort: parseOrder(query.order, ctx.resolved),
     include: parseInclude(query.include),
   }));
@@ -213,6 +232,21 @@ router.post('/graphql', async (req: Request, res: Response) => {
   if (!parsed.success) throw badRequest('Send JSON: { "query": "…", "variables": { … } }');
   const { status, body } = await runGraphQL(req.delivery!.projectId, req.delivery!.environment, parsed.data);
   res.status(status).json(body);
+});
+
+// GET /taxonomies — the project's taxonomies and hierarchical terms
+router.get('/taxonomies', async (req: Request, res: Response) => {
+  const list = await repos(req).taxonomies.find().sort({ name: 1 }).toArray();
+  res.json({
+    taxonomies: list.map(t => ({ uid: t.uid, name: t.name, description: t.description, terms: t.terms })),
+  });
+});
+
+// GET /taxonomies/:uid — one taxonomy with its terms
+router.get('/taxonomies/:uid', async (req: Request<{ uid: string }>, res: Response) => {
+  const t = await repos(req).taxonomies.findOne({ uid: uidParam(req.params.uid) });
+  if (!t) throw notFound('Taxonomy not found');
+  res.json({ taxonomy: { uid: t.uid, name: t.name, description: t.description, terms: t.terms } });
 });
 
 // GET /locales — the project's locales, for ?locale=

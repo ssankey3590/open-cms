@@ -1,5 +1,5 @@
 import { ObjectId, type Db } from 'mongodb';
-import { BUILT_IN_SECTIONS, DEFAULT_ENVIRONMENTS, DEFAULT_LOCALE } from '@opencms/shared';
+import { BUILT_IN_SECTIONS, DEFAULT_ENVIRONMENTS, DEFAULT_LOCALE, collectReferences, resolveSchema, type FieldDef } from '@opencms/shared';
 import { collections } from './mongo';
 import { forProject } from './projectScope';
 import { rebuildProjectSearch } from '../services/search';
@@ -282,6 +282,53 @@ const MIGRATIONS: Migration[] = [
       // A project's block groups by uid, and each one's versions (routes/blockGroups.ts).
       await c.blockGroups.createIndex({ projectId: 1, uid: 1 }, { unique: true });
       await c.blockGroupVersions.createIndex({ projectId: 1, groupUid: 1, version: 1 }, { unique: true });
+    },
+  },
+  {
+    id: '026-entry-references',
+    async up(db) {
+      const c = collections(db);
+      // Incoming references ("Where used", services/entryReferences.ts): indexed lookup of entries referencing a given entry.
+      await c.entries.createIndex({ projectId: 1, referencedIds: 1 });
+      for (const { _id } of await c.projects.find({}, { projection: { _id: 1 } }).toArray()) {
+        const repos = forProject(_id);
+        const [cts, gfs] = await Promise.all([repos.contentTypes.find({}).toArray(), repos.globalFields.find({}).toArray()]);
+        const globals = Object.fromEntries(gfs.map(g => [g.uid, { title: g.title, schema: g.schema }]));
+        const schemas = new Map<string, FieldDef[]>(cts.map(ct => [ct.uid, resolveSchema(ct.schema, globals)]));
+        for (const entry of await repos.entries.find({}).toArray()) {
+          const schema = schemas.get(entry.contentTypeUid);
+          if (!schema) continue;
+          const ids = new Set<string>();
+          for (const r of collectReferences(schema, entry.fields)) ids.add(r.id);
+          for (const t of Object.values(entry.translations ?? {})) {
+            for (const r of collectReferences(schema, t)) ids.add(r.id);
+          }
+          await repos.entries.updateOne({ _id: entry._id }, { $set: { referencedIds: [...ids].map(id => new ObjectId(id)) } });
+        }
+      }
+    },
+  },
+  {
+    id: '027-taxonomies',
+    async up(db) {
+      const c = collections(db);
+      // A project's taxonomies by uid (routes/taxonomies.ts).
+      await c.taxonomies.createIndex({ projectId: 1, uid: 1 }, { unique: true });
+    },
+  },
+  {
+    id: '028-governance-indexes',
+    async up(db) {
+      const c = collections(db);
+      // Filtered project & org audit log queries (services/auditQuery.ts).
+      await c.auditLog.createIndex({ projectId: 1, action: 1, createdAt: -1 });
+      await c.auditLog.createIndex({ projectId: 1, actorId: 1, createdAt: -1 });
+      await c.auditLog.createIndex({ projectId: 1, 'target.type': 1, createdAt: -1 });
+      await c.auditLog.createIndex({ createdAt: -1, _id: -1 });
+      await c.auditLog.createIndex({ action: 1, createdAt: -1 });
+      // Entries list sorting by createdAt and title (routes/entries.ts).
+      await c.entries.createIndex({ projectId: 1, createdAt: -1 });
+      await c.entries.createIndex({ projectId: 1, title: 1 });
     },
   },
 ];

@@ -9,7 +9,7 @@ import { TRASH_RETENTION_DAYS, canDeleteEntryForever, canRestoreEntry, trashPurg
 import { collections, withTransaction } from '../db/mongo';
 import { forProject, type ProjectRepos } from '../db/projectScope';
 import type { EntryDoc } from '../db/schema';
-import { forbidden, notFound } from '../http/errors';
+import { HttpError, forbidden, notFound } from '../http/errors';
 import { entryPermissions, type ProjectAccess } from './access';
 import { recordAudit, target } from './audit';
 import { entryActions, loadContentTypeContext, notTrashed, recordEntryVersion, staleEntry, userNames } from './entries';
@@ -109,9 +109,20 @@ export async function restoreEntry(entry: EntryDoc, actorId: ObjectId, opts: Tra
   delete next.deletedBy;
   delete next.trashedUniqueKeys;
   if (entry.trashedUniqueKeys) next.uniqueKeys = entry.trashedUniqueKeys;
-  const schema = (await loadContentTypeContext(repos, entry.contentTypeUid))?.resolved ?? [];
+  const ctx = await loadContentTypeContext(repos, entry.contentTypeUid);
+  const schema = ctx?.resolved ?? [];
   // Its unique values come back with it, unless another entry took one meanwhile (409).
   await restoringUniqueKeys(repos, entry, schema, () => withTransaction(async session => {
+    if (ctx?.doc.singleton) {
+      await repos.contentTypes.updateOne({ uid: ctx.doc.uid }, { $inc: { singletonVersion: 1 } }, { session });
+      const existing = await repos.entries.findOne({ contentTypeUid: entry.contentTypeUid, ...notTrashed }, { projection: { _id: 1 }, session });
+      if (existing) {
+        throw new HttpError(409, `${ctx.doc.title} is a singleton and already has an entry. Delete it first to restore this one.`, {
+          code: 'singleton_exists',
+          entryId: existing._id.toHexString(),
+        });
+      }
+    }
     const result = await repos.entries.updateOne(
       { _id: entry._id, version: entry.version, ...inTrash },
       [

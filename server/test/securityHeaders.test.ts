@@ -35,7 +35,7 @@ function expectAppHeaders(headers: Record<string, string>) {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self' data:",   // Vite inlines small font files as data: URLs
-    "frame-src 'self'",
+    "frame-src 'self' https: http:",
     "connect-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",

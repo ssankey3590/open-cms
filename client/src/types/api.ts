@@ -1,8 +1,8 @@
 // Response shapes from the API (see server/src/services/dto.ts and the routes).
 import type {
-  AssetKind, BlockDef, NotificationType, ReleaseAction, ReleaseItemState, ReleaseProblem, ReleaseStatus,
+  AssetKind, BlockDef, IncomingReferenceItem, NotificationType, PublishCheckItem, PublishCheckSummary, ReleaseAction, ReleaseItemState, ReleaseProblem, ReleaseStatus,
   DocumentTemplateDef, EntryValues, FieldDef, FormLayout, LayoutIssue, MemberRole, OrgRole, OutputFormat, Permission, SchemaChange, SchemaIssue, TemplateKind,
-  CustomStage, IdCounters, Locale, ScheduleAction, ScheduledStatus, SearchPart, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
+  CustomStage, IdCounters, Locale, ScheduleAction, ScheduledStatus, SearchPart, TaxonomyMap, TaxonomyTerm, TeamRole, TemplateIssue, Translations, UserPreferences, VersionChange, WebhookEvent, WorkflowStage,
 } from '@opencms/shared';
 
 export interface User {
@@ -151,6 +151,75 @@ export interface AuditEntry {
   target?: { type: string; id: string };
   details: Record<string, unknown>;
   createdAt: string;
+  scope?: 'org' | 'team' | 'project';
+  project?: { id: string; name: string } | null;
+  team?: { id: string; name: string } | null;
+}
+
+export interface OrgAuditResponse {
+  items: AuditEntry[];
+  hasMore: boolean;
+  nextBefore: string | null;
+}
+
+export interface ProjectOverview {
+  counts: {
+    contentTypes: number;
+    assets: number;
+    environments: number;
+    members: number;
+  };
+  entries: {
+    total: number;
+    trashed: number;
+    byStage: { stage: WorkflowStage; name: string; count: number }[];
+  } | null;
+  waitingForReview: {
+    count: number;
+    items: {
+      id: string;
+      title: string;
+      contentType: { uid: string; title: string };
+      workflowStage: WorkflowStage;
+      stageName: string;
+      updatedAt: string;
+      updatedBy: Person;
+    }[];
+  } | null;
+  stalePublished: {
+    count: number;
+    items: {
+      id: string;
+      title: string;
+      contentType: { uid: string; title: string };
+      version: number;
+      staleEnvironments: string[];
+      updatedAt: string;
+    }[];
+  } | null;
+  scheduled: {
+    count: number;
+    items: {
+      id: string;
+      entryId: string;
+      title: string;
+      action: ScheduleAction;
+      environment: string;
+      at: string;
+    }[];
+  } | null;
+  releases: {
+    count: number;
+    items: {
+      id: string;
+      name: string;
+      environment: string;
+      status: ReleaseStatus;
+      itemCount: number;
+      at?: string;
+    }[];
+  } | null;
+  recentActivity: AuditEntry[] | null;
 }
 
 export interface SchemaSummary {
@@ -160,6 +229,9 @@ export interface SchemaSummary {
   fieldCount: number;
   entryCount?: number;   // content types only
   titleField?: string;   // content types only
+  urlPattern?: string | null;   // content types only
+  singleton?: boolean;   // content types only
+  singletonEntryId?: string | null;   // content types only (when singleton)
   version: number;
   updatedAt: string;
 }
@@ -169,6 +241,8 @@ export interface ContentType {
   title: string;
   description: string;
   titleField: string;
+  urlPattern: string | null;
+  singleton?: boolean;
   schema: FieldDef[];
   formLayout: FormLayout;
   version: number;
@@ -183,6 +257,22 @@ export interface GlobalField {
   version: number;
   updatedAt: string;
   usedBy: { uid: string; title: string }[];
+}
+
+export interface Taxonomy {
+  uid: string;
+  name: string;
+  description: string;
+  terms: TaxonomyTerm[];
+  termCount: number;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  usedBy?: {
+    contentTypes: { uid: string; title: string }[];
+    globalFields: { uid: string; title: string }[];
+    reusableBlocks: { uid: string; title: string }[];
+  };
 }
 
 // A block type defined once for the project (shared/reusableBlocks.ts). usedBy: from
@@ -278,6 +368,7 @@ export interface Person { id: string; name: string | null }
 export interface EntryActions {
   canEdit: boolean;
   canDelete: boolean;
+  canDuplicate: boolean;
   transitions: { to: WorkflowStage; label: string; requiresValid: boolean }[];
   canExport: boolean;
   canPublish: boolean;
@@ -302,11 +393,12 @@ export interface Entry {
   referenced: Record<string, { title: string; contentTypeUid: string }>;   // entries its references link to, by id
   assets: Record<string, Asset>;   // assets its fields use, by id
   diagrams: Record<string, DiagramImage>;   // its diagrams' pictures, by render id
+  taxonomies?: TaxonomyMap;        // project taxonomies for term pickers & document view
   translations: Translations;      // other locales' translated fields
   locales: Locale[];
   defaultLocale: string;
   // The current content type, global fields resolved.
-  contentType: { uid: string; title: string; titleField: string; version: number; schema: FieldDef[]; formLayout: FormLayout };
+  contentType: { uid: string; title: string; titleField: string; urlPattern: string | null; singleton?: boolean; version: number; schema: FieldDef[]; formLayout: FormLayout };
   createdBy: Person;
   updatedBy: Person;
   createdAt: string;
@@ -327,13 +419,36 @@ export interface EntrySummary {
   version: number;
   createdBy: Person;
   updatedBy: Person;
+  createdAt: string;
   updatedAt: string;
   canEdit: boolean;
   publishedIn: string[];
+  staleIn: string[];
+  hasUnpublishedChanges: boolean;
   match?: SearchPart;           // with a search: the field it was found in (not the title) and the words around it
 }
 
 export interface EntryList { items: EntrySummary[]; total: number }
+
+export interface DuplicateEntryResponse extends Entry {
+  clearedUniqueFields: string[];
+  droppedReferences: number;
+}
+
+export interface IncomingReferencesResponse {
+  total: number;
+  items: IncomingReferenceItem[];
+}
+
+export interface PublishCheckResponse {
+  environment: string;
+  items: PublishCheckItem[];
+  summary: PublishCheckSummary;
+}
+
+export interface PublishEntryResponse extends Entry {
+  publishedReferences?: { id: string; title: string; version: number }[];
+}
 
 // GET /projects/:id/workflow: the project's own stages, and every stage in order.
 export interface WorkflowStageInfo extends CustomStage { enterNames: string[]; leaveNames: string[]; entries: number }
@@ -377,10 +492,11 @@ export interface ScheduledList { upcoming: ScheduledAction[]; recent: ScheduledA
 
 export interface EntryVersion {
   version: number;
-  reason: 'created' | 'updated' | 'restored' | 'workflow' | 'moved' | 'restored_from_trash' | 'ids_recounted' | 'ids_assigned';
+  reason: 'created' | 'updated' | 'restored' | 'workflow' | 'moved' | 'restored_from_trash' | 'ids_recounted' | 'ids_assigned' | 'duplicated';
   title: string;
   workflowStage: WorkflowStage;
   restoredFrom?: number;
+  duplicatedFrom?: string;
   transition?: { from: WorkflowStage; to: WorkflowStage };
   comment?: string;
   createdBy: Person;
@@ -491,13 +607,14 @@ export interface LibraryImportPreview { team: string | null; exportedAt: string 
 // error.details for 400 invalid_library_file
 export interface InvalidLibraryFileDetails { code: 'invalid_library_file'; errors: { item: string; message: string }[] }
 
-export interface Environment { uid: string; name: string; publishedCount: number; createdAt: string }
+export interface Environment { uid: string; name: string; baseUrl: string | null; publishedCount: number; createdAt: string }
 
 export interface DeliveryToken {
   id: string;
   name: string;
   environment: string;
-  display: string;          // the first characters, e.g. "gdt_AbCdEfGh…"
+  preview: boolean;         // true: gpt_ preview token for /v1/preview drafts
+  display: string;          // the first characters, e.g. "gdt_AbCdEfGh…" or "gpt_…"
   createdBy: Person;
   createdAt: string;
   lastUsedAt?: string;

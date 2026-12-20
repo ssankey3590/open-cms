@@ -1,7 +1,7 @@
 // What diagram fields and diagrams in rich text share: the draw.io editor, the picture, and
 // exporting a .drawio file (rendering is renderDiagram in diagramContext.ts).
 import { useEffect, useRef, useState } from 'react';
-import { safeFilename } from '@opencms/shared';
+import { diagramXmlProblem, safeFilename } from '@opencms/shared';
 import Alert from '@mui/material/Alert';
 import AppBar from '@mui/material/AppBar';
 import Box from '@mui/material/Box';
@@ -57,6 +57,14 @@ const EDITOR_URL = '/drawio/index.html?embed=1&proto=json&spin=1&libraries=1&sav
 
 interface DrawioMessage { event?: string; xml?: string; exit?: boolean; modified?: boolean }
 
+// Encodes a draw.io embed-protocol payload (only validated diagram XML and the field label,
+// never credentials). The /drawio iframe is sandboxed without allow-same-origin so it has an
+// opaque ("null") origin; '*' is the only targetOrigin the HTML spec accepts for postMessage
+// to an opaque-origin iframe.
+function encodeDrawioMessage(msg: object): string {
+  return JSON.stringify(msg);
+}
+
 // The draw.io editor, full screen, in a sandboxed frame: scripts run, but in an origin of
 // their own, so draw.io can't reach the app's cookies or pages. It talks to us with
 // postMessage: init → we send the diagram; save → we render it; exit → we close.
@@ -75,9 +83,9 @@ export function DrawioEditor({ title, xml, onSave, onClose }: {
   useEffect(() => { current.current = { xml, onSave, onClose }; });
 
   useEffect(() => {
-    const post = (msg: object) => frame.current?.contentWindow?.postMessage(JSON.stringify(msg), '*');
+    const post = (msg: object) => frame.current?.contentWindow?.postMessage(encodeDrawioMessage(msg), '*');
     async function onMessage(e: MessageEvent) {
-      if (e.source !== frame.current?.contentWindow || typeof e.data !== 'string') return;
+      if (e.source !== frame.current?.contentWindow || e.origin !== 'null' || typeof e.data !== 'string') return;
       let msg: DrawioMessage;
       try {
         msg = JSON.parse(e.data) as DrawioMessage;
@@ -85,7 +93,9 @@ export function DrawioEditor({ title, xml, onSave, onClose }: {
         return;
       }
       if (msg.event === 'init') {
-        post({ action: 'load', xml: current.current.xml, autosave: 0, title });
+        const xml = current.current.xml;
+        const safeXml = xml && !diagramXmlProblem(xml) ? xml : '';
+        post({ action: 'load', xml: safeXml, autosave: 0, title });
       } else if (msg.event === 'save' && typeof msg.xml === 'string') {
         setProblem('');
         const failed = await current.current.onSave(msg.xml);

@@ -1,8 +1,9 @@
 import { useState, type SubmitEvent } from 'react';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
-import { BULK_LIMIT, ENTRY_LIST_MAX, ENTRY_PAGE_SIZES, type EntryPageSize, type Locale, type Permission, type WorkflowStage } from '@opencms/shared';
+import { BULK_LIMIT, ENTRY_LIST_MAX, ENTRY_PAGE_SIZES, ENTRY_SORTS, ENTRY_SORT_LABELS, PUBLISH_STATUSES, PUBLISH_STATUS_LABELS, flattenTaxonomyTerms, isWorkflowStage, type EntryPageSize, type EntrySort, type Locale, type Permission, type PublishStatus, type WorkflowStage } from '@opencms/shared';
 import AddIcon from '@mui/icons-material/Add';
 import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
+import ContentCopyOutlinedIcon from '@mui/icons-material/ContentCopyOutlined';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlined';
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import RocketLaunchOutlinedIcon from '@mui/icons-material/RocketLaunchOutlined';
@@ -14,6 +15,7 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
+import IconButton from '@mui/material/IconButton';
 import InputAdornment from '@mui/material/InputAdornment';
 import Link from '@mui/material/Link';
 import Menu from '@mui/material/Menu';
@@ -29,7 +31,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { Card, CheckboxField, Dialog, EmptyState, ErrorText, Loading } from '../../components/ui';
 import { useAuth } from '../../contexts/AuthContext';
-import type { Entry, EntryList, ProjectAccess, SchemaSummary, WorkflowPage } from '../../types/api';
+import type { DuplicateEntryResponse, Entry, EntryList, ProjectAccess, SchemaSummary, Taxonomy, WorkflowPage } from '../../types/api';
 import { api, errorMessage } from '../../utils/api';
 import { pageOffset, pageRange } from '../../utils/paging';
 import { useApi } from '../../utils/useApi';
@@ -95,14 +97,31 @@ export function EntriesTab(props: EntriesTabProps) {
 }
 
 function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: EntriesTabProps & { onOpen: (view: 'trash' | 'scheduled' | 'releases') => void }) {
+  const navigate = useNavigate();
+  const [urlParams] = useSearchParams();
+  const initialStage = urlParams.get('stage');
+  const initialPublish = urlParams.get('publishStatus');
+  const initialSort = urlParams.get('sort');
   const contentTypes = useApi<SchemaSummary[]>(`/projects/${projectId}/content-types`);
-  const [contentType, setContentType] = useState('');
-  const [stage, setStage] = useState<WorkflowStage | ''>('');
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
+  const [duplicateError, setDuplicateError] = useState('');
+  const taxonomies = useApi<Taxonomy[]>(`/projects/${projectId}/taxonomies`);
+  const [contentType, setContentType] = useState(urlParams.get('contentType') ?? '');
+  const [stage, setStage] = useState<WorkflowStage | ''>(initialStage && isWorkflowStage(initialStage) ? initialStage : '');
+  const [taxonomyUid, setTaxonomyUid] = useState('');
+  const [termUid, setTermUid] = useState('');
+  const [publishStatus, setPublishStatus] = useState<PublishStatus | ''>(
+    initialPublish && (PUBLISH_STATUSES as readonly string[]).includes(initialPublish) ? initialPublish as PublishStatus : '',
+  );
+  const [sort, setSort] = useState<EntrySort>(
+    initialSort && (ENTRY_SORTS as readonly string[]).includes(initialSort) ? initialSort as EntrySort : 'updated_desc',
+  );
   const [mine, setMine] = useState(false);
   const [search, setSearch] = useState('');
   const [offset, setOffset] = useState(0);
   const q = useDebounced(search.trim(), 300);
   const [creating, setCreating] = useState(false);
+  const [creatingType, setCreatingType] = useState('');
   const [importing, setImporting] = useState(false);
   // Entries ticked for export: kept across pages and filters until cleared.
   const [picked, setPicked] = useState<Picked>(new Map());
@@ -136,6 +155,9 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
   const query = new URLSearchParams({
     ...(contentType && { contentType }),
     ...(stage && { stage }),
+    ...(taxonomyUid && termUid && { taxonomy: taxonomyUid, term: termUid }),
+    ...(publishStatus && { publishStatus }),
+    ...(sort !== 'updated_desc' && { sort }),
     ...(mine && { mine: 'true' }),
     ...(q && { q }),
     limit: String(limit),
@@ -145,9 +167,13 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
   // Any filter change starts again from the first page.
   const filter = <T,>(set: (v: T) => void) => (v: T) => { set(v); setOffset(0); };
 
-  // A role limited to some content types creates entries of those only.
+  // Singletons: content types limited to one entry, opened directly from the quick strip.
+  const singletons = (contentTypes.data ?? []).filter(ct => ct.singleton);
+  const canCreateType = (uid: string) =>
+    access.permissions.includes('entries.create') && (!access.contentTypes || access.contentTypes.includes(uid));
+  // A role limited to some content types creates entries of those only; populated singletons can't have a second entry.
   const creatable = access.permissions.includes('entries.create')
-    ? (contentTypes.data ?? []).filter(ct => !access.contentTypes || access.contentTypes.includes(ct.uid))
+    ? (contentTypes.data ?? []).filter(ct => (!access.contentTypes || access.contentTypes.includes(ct.uid)) && !(ct.singleton && ct.singletonEntryId))
     : [];
   const canCreate = creatable.length > 0;
   // Importing makes entries, or updates them: the server checks each row.
@@ -179,10 +205,40 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
           <Button variant="outlined" startIcon={<ScheduleOutlinedIcon fontSize="small" />} onClick={() => onOpen('scheduled')}>Scheduled</Button>
           <Button variant="outlined" startIcon={<DeleteOutlineIcon fontSize="small" />} onClick={() => onOpen('trash')}>Trash</Button>
           {canImport && <Button variant="outlined" startIcon={<UploadFileOutlinedIcon fontSize="small" />} onClick={() => setImporting(true)}>Import…</Button>}
-          {canCreate && <Button variant="contained" startIcon={<AddIcon fontSize="small" />} onClick={() => setCreating(true)}>New entry</Button>}
+          {canCreate && <Button variant="contained" startIcon={<AddIcon fontSize="small" />} onClick={() => { setCreatingType(''); setCreating(true); }}>New entry</Button>}
         </Stack>
       }
     >
+      {singletons.length > 0 && (
+        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center', mb: 2 }}>
+          <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 500 }}>Singletons:</Typography>
+          {singletons.map(ct => (
+            ct.singletonEntryId ? (
+              <Button
+                key={ct.uid}
+                size="small"
+                variant="outlined"
+                component={RouterLink}
+                to={`/projects/${projectId}/entries/${ct.singletonEntryId}`}
+              >
+                Open {ct.title}
+              </Button>
+            ) : canCreateType(ct.uid) ? (
+              <Button
+                key={ct.uid}
+                size="small"
+                variant="outlined"
+                startIcon={<AddIcon fontSize="small" />}
+                onClick={() => { setCreatingType(ct.uid); setCreating(true); }}
+              >
+                Create {ct.title}
+              </Button>
+            ) : (
+              <Chip key={ct.uid} size="small" variant="outlined" label={`${ct.title} (empty)`} />
+            )
+          ))}
+        </Stack>
+      )}
       <Box sx={{ p: 1.5, mb: 2.5, borderRadius: 2, bgcolor: 'background.default', border: 1, borderColor: 'divider' }}>
         <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
           <TextField select label="Content type" value={contentType} onChange={e => filter(setContentType)(e.target.value)} sx={{ minWidth: 180, bgcolor: 'background.paper', borderRadius: 1 }}
@@ -194,6 +250,32 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
             slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
             <MenuItem value="">All</MenuItem>
             {(workflow.data?.workflow ?? []).map(s => <MenuItem key={s.stage} value={s.stage}>{s.name}</MenuItem>)}
+          </TextField>
+          {(taxonomies.data?.length ?? 0) > 0 && (
+            <>
+              <TextField select label="Taxonomy" value={taxonomyUid} onChange={e => { setTaxonomyUid(e.target.value); setTermUid(''); setOffset(0); }} sx={{ minWidth: 150, bgcolor: 'background.paper', borderRadius: 1 }}
+                slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+                <MenuItem value="">All</MenuItem>
+                {taxonomies.data!.map(t => <MenuItem key={t.uid} value={t.uid}>{t.name}</MenuItem>)}
+              </TextField>
+              {taxonomyUid && (
+                <TextField select label="Term" value={termUid} onChange={e => filter(setTermUid)(e.target.value)} sx={{ minWidth: 160, bgcolor: 'background.paper', borderRadius: 1 }}
+                  slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+                  <MenuItem value="">Any</MenuItem>
+                  {flattenTaxonomyTerms(taxonomies.data!.find(t => t.uid === taxonomyUid)?.terms ?? []).map(x => (
+                    <MenuItem key={x.term.uid} value={x.term.uid} sx={{ pl: 2 + x.depth * 2 }}>{x.term.name}</MenuItem>
+                  ))}
+                </TextField>
+              )}
+            </>
+          )}
+          <TextField select label="Publish status" value={publishStatus} onChange={e => filter(setPublishStatus)(e.target.value as PublishStatus | '')} sx={{ minWidth: 185, bgcolor: 'background.paper', borderRadius: 1 }}
+            slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+            <MenuItem value="">All</MenuItem>
+            {PUBLISH_STATUSES.map(p => <MenuItem key={p} value={p}>{PUBLISH_STATUS_LABELS[p]}</MenuItem>)}
+          </TextField>
+          <TextField select label="Sort by" value={sort} onChange={e => filter(setSort)(e.target.value as EntrySort)} sx={{ minWidth: 170, bgcolor: 'background.paper', borderRadius: 1 }}>
+            {ENTRY_SORTS.map(s => <MenuItem key={s} value={s}>{ENTRY_SORT_LABELS[s]}</MenuItem>)}
           </TextField>
           <TextField
             type="search"
@@ -227,7 +309,7 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
       </Box>
 
       {entries.loading && !entries.data && <Loading />}
-      <ErrorText>{entries.error}</ErrorText>
+      <ErrorText>{entries.error || duplicateError}</ErrorText>
       {contentTypes.data?.length === 0 && (
         <EmptyState icon={<ArticleOutlinedIcon fontSize="small" />}>
           There are no content types yet. Entries are created from a content type, defined under Content model.
@@ -309,6 +391,7 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
                 <TableCell>Stage</TableCell>
                 <TableCell>Live in</TableCell>
                 <TableCell>Last changed</TableCell>
+                {canCreate && <TableCell align="right" sx={{ width: 56 }} />}
               </TableRow>
             </TableHead>
             <TableBody>
@@ -334,16 +417,55 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
                   <TableCell><Chip size="small" color={stageColor(e.workflowStage)} label={e.stageName} /></TableCell>
                   <TableCell sx={{ color: 'text.secondary' }}>
                     {e.publishedIn.length > 0 ? (
-                      <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap' }}>
-                        {e.publishedIn.map(env => (
-                          <Chip key={env} size="small" variant="outlined" color="success" label={env} />
-                        ))}
+                      <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+                        {e.publishedIn.map(env => {
+                          const stale = e.staleIn?.includes(env);
+                          return (
+                            <Chip
+                              key={env}
+                              size="small"
+                              variant="outlined"
+                              color={stale ? 'warning' : 'success'}
+                              label={env}
+                            />
+                          );
+                        })}
+                        {e.hasUnpublishedChanges && (
+                          <Chip size="small" color="warning" label="Unpublished changes" />
+                        )}
                       </Stack>
                     ) : '—'}
                   </TableCell>
                   <TableCell sx={{ color: 'text.secondary' }}>
                     {new Date(e.updatedAt).toLocaleString()}{e.updatedBy.name && ` by ${e.updatedBy.name}`}
                   </TableCell>
+                  {canCreate && (
+                    <TableCell align="right">
+                      {creatable.some(ct => ct.uid === e.contentType.uid) && (
+                        <IconButton
+                          size="small"
+                          aria-label={`Duplicate ${e.title || 'Untitled'}`}
+                          title="Duplicate"
+                          disabled={duplicatingId !== null}
+                          onClick={async () => {
+                            setDuplicateError('');
+                            setDuplicatingId(e.id);
+                            try {
+                              const dup = await api<DuplicateEntryResponse>(`/projects/${projectId}/entries/${e.id}/duplicate`, 'POST', {});
+                              navigate(`/projects/${projectId}/entries/${dup.id}`, {
+                                state: { duplicated: { clearedUniqueFields: dup.clearedUniqueFields, droppedReferences: dup.droppedReferences } },
+                              });
+                            } catch (err) {
+                              setDuplicateError(errorMessage(err));
+                              setDuplicatingId(null);
+                            }
+                          }}
+                        >
+                          <ContentCopyOutlinedIcon fontSize="small" />
+                        </IconButton>
+                      )}
+                    </TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody>
@@ -397,11 +519,12 @@ function EntriesList({ projectId, access, locales, defaultLocale, onOpen }: Entr
 
       {canCreate && (
         <NewEntryDialog
+          key={`${creating}:${creatingType || contentType}`}
           open={creating}
           projectId={projectId}
           contentTypes={creatable}
-          initialType={creatable.some(ct => ct.uid === contentType) ? contentType : ''}
-          onClose={() => setCreating(false)}
+          initialType={creatable.some(ct => ct.uid === (creatingType || contentType)) ? (creatingType || contentType) : ''}
+          onClose={() => { setCreating(false); setCreatingType(''); }}
         />
       )}
     </Card>

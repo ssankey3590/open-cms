@@ -34,8 +34,8 @@ export const MAX_PERSONAL_TOKENS = 20;
 export const COLOR_SCHEMES = ['system', 'light', 'dark'] as const;
 export type ColorScheme = (typeof COLOR_SCHEMES)[number];
 
-// How the entry editor opens entries: the form, or the document (edited by clicking on it).
-export const ENTRY_VIEWS = ['form', 'document'] as const;
+// How the entry editor opens entries: the form, the document, or the live frontend site.
+export const ENTRY_VIEWS = ['form', 'document', 'frontend'] as const;
 export type EntryView = (typeof ENTRY_VIEWS)[number];
 
 // How many entries the entries list shows on a page. 'all' shows up to ENTRY_LIST_MAX.
@@ -57,12 +57,22 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
 // Lowercase letters, digits and single hyphens: safe in URLs and as unique keys.
 export const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-export function slugify(name: string): string {
-  return name
+function trimHyphens(s: string): string {
+  let start = 0;
+  let end = s.length;
+  while (start < end && s.charCodeAt(start) === 45) start++;
+  while (end > start && s.charCodeAt(end - 1) === 45) end--;
+  return s.slice(start, end);
+}
+
+export function slugify(name: string, maxLength = 60): string {
+  const limit = maxLength > 0 ? maxLength : 60;
+  const collapsed = name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 60);
+    .replace(/[^a-z0-9]+/g, '-');
+  return trimHyphens(trimHyphens(collapsed).slice(0, limit));
 }
 
 export function isStrongPassword(password: string): boolean {
