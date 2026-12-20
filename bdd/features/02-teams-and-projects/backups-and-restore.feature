@@ -38,6 +38,7 @@ Feature: Backups and restore
   Scenario: An empty file store can be backed up and restored
     Given "Olive Owner" has deleted the file "logo.png"
     And "Olive Owner" has deleted the file "price-list.pdf"
+    And "Olive Owner" empties the Asset Trash
     And the operator has made a backup
     And "Olive Owner" has uploaded the file "menu.pdf"
     When the operator restores the backup

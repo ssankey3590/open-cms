@@ -29,9 +29,9 @@ describe('images in rich text', () => {
 
   it('count as used assets, images only', () => {
     expect(collectAssets(schema, values)).toEqual([
-      { path: 'photo', id: IMG, imagesOnly: true },
-      { path: 'brochure', id: PDF, imagesOnly: false },
-      { path: 'body', id: IMG, imagesOnly: true },
+      { path: 'photo', id: IMG, imagesOnly: true, kind: 'image' },
+      { path: 'brochure', id: PDF, imagesOnly: false, kind: undefined },
+      { path: 'body', id: IMG, imagesOnly: true, kind: 'image' },
     ]);
   });
 });

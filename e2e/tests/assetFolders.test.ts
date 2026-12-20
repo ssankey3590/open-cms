@@ -102,7 +102,7 @@ describe('asset folders', () => {
   });
 
   it('renames the folder shown', async () => {
-    await ui.click(page, 'Rename folder');
+    await ui.click(page, 'Edit folder');
     const dialog = await ui.dialog();
     await ui.fill(dialog, 'Folder name', 'Harbor photos');
     await ui.click(dialog, 'Save');

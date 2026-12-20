@@ -17,6 +17,7 @@ import { forProject } from '../db/projectScope';
 import type { WebhookDeliveryDoc } from '../db/schema';
 import { notFound } from '../http/errors';
 import { enqueueJob, registerJob } from './jobs';
+import { dispatchNotificationChannels } from './outboundNotifications';
 
 const TIMEOUT_MS = 10_000;
 const MAX_ATTEMPTS = 5;
@@ -145,7 +146,6 @@ export async function emitEvent(projectId: ObjectId, event: WebhookEvent, data: 
     await queueDelivery(projectId, hook._id, event, { ...data, ...(environment && { environment }) });
   }
   if (event === 'entry.published' || event === 'entry.unpublished') {
-    const { dispatchNotificationChannels } = await import('./outboundNotifications.js');
     const title = typeof data.title === 'string' && data.title ? data.title : 'Entry';
     const verb = event === 'entry.published' ? 'published to' : 'unpublished from';
     const text = `“${title}” was ${verb} ${environment ?? 'an environment'}.`;

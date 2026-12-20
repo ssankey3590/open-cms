@@ -201,6 +201,7 @@ export function ApiExplorerCard({ projectId }: { projectId: string }) {
               value={selectedCt}
               onChange={e => setCtUid(e.target.value)}
               size="small"
+              slotProps={{ inputLabel: { shrink: true } }}
               sx={{ minWidth: 180 }}
             >
               {cts.map(ct => <MenuItem key={ct.uid} value={ct.uid}>{ct.title} ({ct.uid})</MenuItem>)}
