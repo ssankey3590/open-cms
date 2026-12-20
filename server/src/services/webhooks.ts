@@ -11,10 +11,11 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import { ObjectId } from 'mongodb';
-import type { WebhookEvent } from '@opencms/shared';
+import { RESERVED_WEBHOOK_HEADERS, type WebhookEvent } from '@opencms/shared';
 import { collections } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import type { WebhookDeliveryDoc } from '../db/schema';
+import { notFound } from '../http/errors';
 import { enqueueJob, registerJob } from './jobs';
 
 const TIMEOUT_MS = 10_000;
@@ -72,7 +73,16 @@ export const newWebhookSecret = () => `whsec_${randomBytes(24).toString('base64u
 
 interface SendResult { status?: number; error?: string; durationMs: number }
 
-function send(rawUrl: string, body: string, headers: Record<string, string>): Promise<SendResult> {
+function safeCustomHeaders(custom?: Record<string, string>): Record<string, string> {
+  if (!custom) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(custom)) {
+    if (!RESERVED_WEBHOOK_HEADERS.has(k.toLowerCase())) out[k] = v;
+  }
+  return out;
+}
+
+function send(rawUrl: string, body: string, headers: Record<string, string>, customHeaders?: Record<string, string>): Promise<SendResult> {
   const started = Date.now();
   const problem = webhookUrlProblem(rawUrl);
   if (problem) return Promise.resolve({ error: problem, durationMs: 0 });
@@ -81,7 +91,14 @@ function send(rawUrl: string, body: string, headers: Record<string, string>): Pr
   return new Promise(resolve => {
     const req = client.request(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), 'User-Agent': 'OpenCMS-Webhooks', ...headers },
+      // Custom headers first so OpenCMS transport and signature headers always take precedence.
+      headers: {
+        ...safeCustomHeaders(customHeaders),
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body),
+        'User-Agent': 'OpenCMS-Webhooks',
+        ...headers,
+      },
       lookup: safeLookup,
       timeout: TIMEOUT_MS,
     }, res => {
@@ -95,13 +112,27 @@ function send(rawUrl: string, body: string, headers: Record<string, string>): Pr
   });
 }
 
+function entryContentTypeOf(data: Record<string, unknown>): string | undefined {
+  if (typeof data.contentType === 'string') return data.contentType;
+  const entry = data.entry;
+  if (entry && typeof entry === 'object' && typeof (entry as { contentType?: unknown }).contentType === 'string') {
+    return (entry as { contentType: string }).contentType;
+  }
+  return undefined;
+}
+
 // Queues `event` for every enabled webhook of the project that subscribes to it (and,
-// for environment events, to that environment). Call after the change has committed.
+// for environment events, to that environment; for entry.* events, to that content type).
+// Call after the change has committed.
 export async function emitEvent(projectId: ObjectId, event: WebhookEvent, data: Record<string, unknown>, environment?: string) {
   const repos = forProject(projectId);
   const hooks = await repos.webhooks.find({ enabled: true, events: event }).toArray();
+  const entryContentType = event.startsWith('entry.') ? entryContentTypeOf(data) : undefined;
   for (const hook of hooks) {
     if (environment && hook.environments.length && !hook.environments.includes(environment)) continue;
+    if (event.startsWith('entry.') && hook.contentTypes?.length) {
+      if (!entryContentType || !hook.contentTypes.includes(entryContentType)) continue;
+    }
     await queueDelivery(projectId, hook._id, event, { ...data, ...(environment && { environment }) });
   }
 }
@@ -115,6 +146,16 @@ export async function queueDelivery(projectId: ObjectId, webhookId: ObjectId, ev
   });
   await enqueueJob('webhook', { projectId: projectId.toHexString(), deliveryId: _id.toHexString() }, undefined, MAX_ATTEMPTS);
   return _id;
+}
+
+export async function retryDelivery(projectId: ObjectId, webhookId: ObjectId, deliveryId: ObjectId): Promise<WebhookDeliveryDoc> {
+  const repos = forProject(projectId);
+  const existing = await repos.webhookDeliveries.findOne({ _id: deliveryId, webhookId });
+  if (!existing) throw notFound('Delivery not found');
+  const rawData = (existing.payload as { data?: unknown }).data;
+  const data = rawData && typeof rawData === 'object' && !Array.isArray(rawData) ? rawData as Record<string, unknown> : {};
+  const newId = await queueDelivery(projectId, webhookId, existing.event, data);
+  return (await repos.webhookDeliveries.findOne({ _id: newId }))!;
 }
 
 registerJob('webhook', {
@@ -135,7 +176,7 @@ registerJob('webhook', {
       'X-OpenCMS-Event': delivery.event,
       'X-OpenCMS-Delivery': delivery._id.toHexString(),
       'X-OpenCMS-Signature': `t=${timestamp},v1=${signPayload(hook.secret, timestamp, body)}`,
-    });
+    }, hook.headers);
     const ok = result.status !== undefined && result.status >= 200 && result.status < 300;
     await repos.webhookDeliveries.updateOne({ _id: delivery._id }, {
       $set: {
