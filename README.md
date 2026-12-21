@@ -639,6 +639,7 @@ For host-based dev these live in `server/.env`. In the container, the non-secret
 | `DELIVERY_RATE_LIMIT` | Optional. Delivery API requests per minute per token | `600` (default) |
 | `PREVIEW_RATE_LIMIT` | Optional. Requests per minute per address to the Preview API (`/v1/preview`), counted before the preview token is checked | The higher of `API_RATE_LIMIT` and `DELIVERY_RATE_LIMIT` (default) |
 | `PUBLIC_ASSET_RATE_LIMIT` | Optional. Requests per minute per address to signed asset URLs (`/v1/assets/…`) | The higher of `API_RATE_LIMIT` and `1000` (default) |
+| `PUBLIC_DIAGRAM_RATE_LIMIT` | Optional. Requests per minute per address to signed diagram pictures (`/v1/diagrams/…`) | The higher of `API_RATE_LIMIT` and `1000` (default) |
 | `API_RATE_LIMIT` | Optional. Requests per minute to the app's API (`/api`, but the health check): per person for someone signed in, per address for personal access tokens, sign-ins and anyone not signed in. Past it: 429 with `Retry-After` | `1000` (default) |
 | `TRUST_PROXY` | Optional. Express `trust proxy`: which proxies' `X-Forwarded-For` gives the client's address, which the sign-in throttle and the API's request limit count by. The default trusts loopback and private networks (nginx in compose); set it to your proxy's address or hop count if it's elsewhere, or `false` with no proxy | `loopback, linklocal, uniquelocal` (default) |
 | `PASSWORD_RESET_RATE_LIMIT` | Optional. **Forgot password?** requests per address per 15 minutes. Past it: 429 `rate_limited` | `20` (default) |
