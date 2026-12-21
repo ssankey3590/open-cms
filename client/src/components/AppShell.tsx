@@ -31,6 +31,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { helpLinkFrom } from '../help/returnLink';
 import { STICKY_Z_INDEX, stickyTopFor } from '../utils/stickyLayout';
 import { topBarLinks } from '../utils/topBar';
+import { SKIP_LINK_TARGET_ID } from '../utils/uxFeedback';
 import { userInitials } from '../utils/userInitials';
 import { BrandMark } from './BrandMark';
 import { NotificationBell } from './NotificationBell';
@@ -63,7 +64,10 @@ export function AppShell({ breadcrumbs, fullWidth, children }: { breadcrumbs?: {
   }
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', display: 'flex', flexDirection: 'column' }}>
+    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', display: 'flex', flexDirection: 'column', overflowX: 'clip' }}>
+      <Box component="a" href={`#${SKIP_LINK_TARGET_ID}`} className="skip-link">
+        Skip to main content
+      </Box>
       <AppBar
         position="sticky"
         color="default"
@@ -185,7 +189,13 @@ export function AppShell({ breadcrumbs, fullWidth, children }: { breadcrumbs?: {
           </Toolbar>
         </Container>
       </AppBar>
-      <Container maxWidth={maxWidth} component="main" sx={{ py: { xs: 3, sm: 4 }, flex: 1 }}>
+      <Container
+        id={SKIP_LINK_TARGET_ID}
+        tabIndex={-1}
+        maxWidth={maxWidth}
+        component="main"
+        sx={{ py: { xs: 2.5, sm: 3.5 }, flex: 1, '&:focus': { outline: 'none' } }}
+      >
         {breadcrumbs && breadcrumbs.length > 0 && (
           <Breadcrumbs
             aria-label="Breadcrumb"

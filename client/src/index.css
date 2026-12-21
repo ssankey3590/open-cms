@@ -1,6 +1,31 @@
+html {
+  scroll-padding-top: 76px;
+}
+
 #root {
   width: 100%;
   min-height: 100vh;
+}
+
+/* Keyboard-accessible skip link (IDF UX Accessibility & Findability). */
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 1400;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--mui-palette-primary-main);
+  color: var(--mui-palette-primary-contrastText);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  transform: translateY(-160%);
+  transition: transform 150ms ease;
+}
+
+.skip-link:focus-visible {
+  transform: translateY(0);
 }
 
 /* Smooth focus rings for keyboard navigation using theme tokens. */

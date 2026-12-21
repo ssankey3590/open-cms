@@ -38,7 +38,11 @@ import IconButton from '@mui/material/IconButton';
 import ListItemButton from '@mui/material/ListItemButton';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
+import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutlined';
 import CloseIcon from '@mui/icons-material/Close';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import ErrorOutlineIcon from '@mui/icons-material/ErrorOutlineOutlined';
+import CircularProgress from '@mui/material/CircularProgress';
 import MenuIcon from '@mui/icons-material/Menu';
 import MenuOpenIcon from '@mui/icons-material/MenuOpen';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
@@ -86,6 +90,7 @@ import { formatWhen, scheduledActionLabel } from '../../utils/scheduleTime';
 import { TranslationEditor } from './TranslationEditor';
 import { VersionChanges } from './VersionChanges';
 import { stickyEditorBarSx, stickyMaxHeight, stickyTopFor } from '../../utils/stickyLayout';
+import { saveStatusPresentation } from '../../utils/uxFeedback';
 import { stageColor } from './stages';
 
 const AUTOSAVE_DELAY_MS = 1200;
@@ -1034,20 +1039,17 @@ function PageForm({ field, index, value, onChange, errors, disabled }: {
   );
 }
 
-const STATUS_TEXT: Record<SaveStatus, string> = {
-  saved: 'All changes saved',
-  pending: 'Unsaved changes',
-  saving: 'Saving…',
-  invalid: 'Not saved: fix the highlighted fields',
-  error: 'Couldn’t save',
-  conflict: 'Not saved',
-};
-
 function SaveState({ status, onRetry }: { status: SaveStatus; onRetry: () => void }) {
+  const pres = saveStatusPresentation(status);
+  const color = pres.tone === 'success' ? 'success.main' : pres.tone === 'error' ? 'error.main' : pres.tone === 'warning' ? 'warning.main' : 'info.main';
   return (
-    <Box component="span" role="status" sx={status === 'error' || status === 'invalid' ? { color: 'error.main' } : undefined}>
-      {STATUS_TEXT[status]}
-      {status === 'error' && <Button variant="text" size="small" onClick={onRetry} sx={{ ml: 1, py: 0, minWidth: 0 }}>Try again</Button>}
+    <Box component="span" role="status" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, color, fontWeight: 500, verticalAlign: 'middle' }}>
+      {pres.icon === 'check' && <CheckCircleOutlineIcon sx={{ fontSize: 15 }} aria-hidden="true" />}
+      {pres.icon === 'pending' && <EditOutlinedIcon sx={{ fontSize: 15 }} aria-hidden="true" />}
+      {pres.icon === 'spinner' && <CircularProgress size={12} color="inherit" aria-hidden="true" />}
+      {pres.icon === 'error' && <ErrorOutlineIcon sx={{ fontSize: 15 }} aria-hidden="true" />}
+      <span>{pres.label}</span>
+      {status === 'error' && <Button variant="text" size="small" onClick={onRetry} sx={{ ml: 0.5, py: 0, minWidth: 0 }}>Try again</Button>}
     </Box>
   );
 }

@@ -1,4 +1,5 @@
 import type { ChangeEvent, ReactElement, ReactNode } from 'react';
+import ErrorOutlineIcon from '@mui/icons-material/ErrorOutlineOutlined';
 import Box from '@mui/material/Box';
 import MuiCard from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
@@ -75,7 +76,17 @@ export function Dialog({ open, title, onClose, children, actions, maxWidth = 'sm
 
 export function ErrorText({ children }: { children: ReactNode }) {
   if (!children) return null;
-  return <Typography role="alert" variant="body2" color="error" sx={{ fontWeight: 500 }}>{children}</Typography>;
+  return (
+    <Typography
+      role="alert"
+      variant="body2"
+      color="error"
+      sx={{ display: 'inline-flex', alignItems: 'flex-start', gap: 0.75, fontWeight: 500 }}
+    >
+      <ErrorOutlineIcon fontSize="small" aria-hidden="true" sx={{ mt: '1px', flexShrink: 0 }} />
+      <Box component="span">{children}</Box>
+    </Typography>
+  );
 }
 
 export function Muted({ children }: { children: ReactNode }) {
