@@ -199,17 +199,19 @@ function Editor({ projectId, saved, contentType, schema, canEdit, onSaved, onRel
           <Stack spacing={3} sx={{ minWidth: 0 }}>
             <Card title="Blocks">
               {general.map((i, n) => <ErrorText key={n}>{i.message}</ErrorText>)}
-              <BlockTree
-                layout={draft.layout}
-                selected={selected}
-                onSelect={setSelected}
-                onMove={(path, delta) => { const m = moveBlock(draft.layout, path, delta); setLayout(m.blocks); setSelected(m.path); }}
-                onPlace={place}
-                onRemove={path => { setLayout(removeBlock(draft.layout, path)); setSelected(null); }}
-                onAdd={(parent, type) => { const a = appendBlock(draft.layout, parent, newBlock(type)); setLayout(a.blocks); setSelected(a.path); }}
-                issueCounts={new Map([...issuesByBlock].map(([k, v]) => [k, v.length]))}
-                canEdit={canEdit}
-              />
+              <Box sx={{ maxHeight: { lg: 300 }, overflowY: { lg: 'auto' }, pr: { lg: 0.5 } }}>
+                <BlockTree
+                  layout={draft.layout}
+                  selected={selected}
+                  onSelect={setSelected}
+                  onMove={(path, delta) => { const m = moveBlock(draft.layout, path, delta); setLayout(m.blocks); setSelected(m.path); }}
+                  onPlace={place}
+                  onRemove={path => { setLayout(removeBlock(draft.layout, path)); setSelected(null); }}
+                  onAdd={(parent, type) => { const a = appendBlock(draft.layout, parent, newBlock(type)); setLayout(a.blocks); setSelected(a.path); }}
+                  issueCounts={new Map([...issuesByBlock].map(([k, v]) => [k, v.length]))}
+                  canEdit={canEdit}
+                />
+              </Box>
             </Card>
 
             {selected && block && (

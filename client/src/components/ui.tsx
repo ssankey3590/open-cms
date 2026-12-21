@@ -149,6 +149,7 @@ export function Tabs<T extends string>({ tabs, active, onChange, sticky = false 
   if (!sticky) return tabsEl;
   return (
     <Box
+      data-testid="sticky-tabs"
       sx={{
         position: 'sticky',
         top: stickyTopFor('tabs'),

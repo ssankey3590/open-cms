@@ -100,12 +100,12 @@ function Level(props: Props & { drag: Drag; blocks: TemplateBlock[]; parent: Blo
 function AddBlock({ onAdd, inside }: { onAdd: (t: BlockType) => void; inside: boolean }) {
   const [type, setType] = useState<BlockType>('text');
   return (
-    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mt: 1 }}>
-      <TextField select value={type} onChange={e => setType(e.target.value as BlockType)} sx={{ minWidth: 200 }}
+    <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', mt: 1 }}>
+      <TextField select value={type} onChange={e => setType(e.target.value as BlockType)} sx={{ minWidth: { xs: 140, sm: 200 }, flex: { xs: '1 1 140px', sm: '0 0 auto' } }}
         slotProps={{ htmlInput: { 'aria-label': inside ? 'Block type to add inside' : 'Block type to add' } }}>
         {BLOCK_TYPES.map(t => <MenuItem key={t} value={t}>{BLOCK_TYPE_LABELS[t]}</MenuItem>)}
       </TextField>
-      <Button variant="outlined" onClick={() => onAdd(type)}>+ Add block{inside ? ' inside' : ''}</Button>
+      <Button variant="outlined" sx={{ whiteSpace: 'nowrap' }} onClick={() => onAdd(type)}>+ Add block{inside ? ' inside' : ''}</Button>
     </Stack>
   );
 }
