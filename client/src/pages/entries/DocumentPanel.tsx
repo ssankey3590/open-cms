@@ -1,13 +1,14 @@
 import { useMemo } from 'react';
 import {
-  FILE_TEMPLATE_KINDS, fallbackChain, isFileTemplate, localizedValues, renderHtml, resolveDocument, type EntryValues, type FieldDef, type Locale, type Translations,
+  FILE_TEMPLATE_KINDS, fallbackChain, isFileTemplate, localizedValues, resolveDocument, type EntryValues, type FieldDef, type Locale, type Translations,
 } from '@opencms/shared';
-import Box from '@mui/material/Box';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
+import { DocumentPreviewFrame } from '../../components/DocumentPreviewFrame';
 import { Card, ErrorText, Loading, Muted } from '../../components/ui';
 import { errorMessage } from '../../utils/api';
+import { renderDocumentPreviewHtml } from '../../utils/previewSplit';
 import { useDebounced } from '../../utils/useDebounced';
 import { useDocumentTemplate, usePreviewSources, type TemplateChoice } from './documentPreview';
 
@@ -40,7 +41,7 @@ export function DocumentPanel({ projectId, contentTypeUid, schema, values, trans
     if (!template.data || isFileTemplate(template.data.kind)) return null;
     try {
       const ir = resolveDocument(template.data, schema, previewValues, 'pdf', title, refs, images);
-      return { html: renderHtml(ir, { imageOrigin: window.location.origin }) };
+      return { html: renderDocumentPreviewHtml(ir, window.location.origin) };
     } catch (err) {
       return { error: errorMessage(err) };
     }
@@ -48,7 +49,7 @@ export function DocumentPanel({ projectId, contentTypeUid, schema, values, trans
 
   return (
     <Card title="Document">
-      <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center', mb: 2 }}>
+      <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'flex-end', mb: 1.5 }}>
         <TextField select label="Template" value={templateId} onChange={e => setTemplateId(e.target.value)} sx={{ minWidth: 200 }}
           slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
           {templates.data?.map(t => <MenuItem key={t.id} value={t.id}>{t.name}{isFileTemplate(t.kind) ? ` (${FILE_TEMPLATE_KINDS[t.kind].label})` : ''}</MenuItem>)}
@@ -59,7 +60,6 @@ export function DocumentPanel({ projectId, contentTypeUid, schema, values, trans
             {locales.map(l => <MenuItem key={l.code} value={l.code}>{l.name}</MenuItem>)}
           </TextField>
         )}
-        <Muted>Export, at the top, makes the file from this template{locales.length > 1 ? ' and language' : ''}.</Muted>
       </Stack>
       <ErrorText>{templates.error || template.error}</ErrorText>
 
@@ -67,18 +67,11 @@ export function DocumentPanel({ projectId, contentTypeUid, schema, values, trans
       {(templates.loading || template.loading) && !preview && !fileKind && <Loading />}
       {preview?.error && <ErrorText>{preview.error}</ErrorText>}
       {preview?.html && (
-        <>
-          <Muted>Preview of the current values. Page headers, footers and page breaks appear in the exported file.</Muted>
-          {/* sandbox="": no scripts, no same-origin access; the HTML also carries a strict CSP. */}
-          <Box
-            component="iframe"
-            title="Document preview"
-            sandbox=""
-            srcDoc={preview.html}
-            // The document is a white page, in dark mode too.
-            sx={{ display: 'block', mt: 1, width: '100%', height: '70vh', border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'common.white' }}
-          />
-        </>
+        <DocumentPreviewFrame
+          html={preview.html}
+          title="Document preview"
+          subtitle={`Export uses this template${locales.length > 1 ? ' and language' : ''}.`}
+        />
       )}
     </Card>
   );

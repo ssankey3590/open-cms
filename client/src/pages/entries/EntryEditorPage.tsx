@@ -25,6 +25,7 @@ import {
   type WorkflowStage,
 } from '@opencms/shared';
 import { AppShell } from '../../components/AppShell';
+import { ResizableSplit } from '../../components/ResizableSplit';
 import { FormRenderer } from '../../components/form/FormRenderer';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -556,6 +557,62 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
   const showNav = (steps.length > 1 || !!library) && !translating;
   const viewTitle = (i: number) => (i < steps.length ? steps[i]!.title : pageTitle(library!, pages[i - steps.length]));
 
+  // The active form or translation card, reused both standalone and beside the resizable preview.
+  const formPane = translating ? (
+    <TranslationEditor
+      key={locale}
+      base={base}
+      locale={locale}
+      localeName={localeName(locale)}
+      defaultName={localeName(saved.defaultLocale)}
+      schema={schema}
+      entry={meta}
+      canEdit={canEdit}
+      versionRef={versionRef}
+      saversRef={saversRef}
+      onSaved={applyEntry}
+      onStatus={s => { if (s === 'pending') presence.edited(); setTranslationStatus(s); }}
+    />
+  ) : (
+    <Box aria-busy={switching || undefined} sx={{ opacity: switching ? 0.6 : 1, transition: 'opacity 150ms' }}>
+      <Card
+        title={showNav ? viewTitle(shown) : 'Fields'}
+        // Off while another step is being shown, so they never act on the page that's going.
+        actions={pageIndex !== null && canEdit ? (
+          <Stack direction="row">
+            <IconButton size="small" aria-label="Move page up" title="Move up" disabled={switching || pageIndex === 0} onClick={() => movePage(pageIndex, pageIndex - 1)}><ArrowUpwardIcon fontSize="small" /></IconButton>
+            <IconButton size="small" aria-label="Move page down" title="Move down" disabled={switching || pageIndex === pages.length - 1} onClick={() => movePage(pageIndex, pageIndex + 1)}><ArrowDownwardIcon fontSize="small" /></IconButton>
+            <Button variant="outlined" color="error" size="small" disabled={switching} onClick={() => removePage(pageIndex)} sx={{ ml: 1 }}>Remove page</Button>
+          </Stack>
+        ) : undefined}
+      >
+        {showRequired && firstStepWithErrors !== -1 && (
+          <Typography variant="body2" color="error" sx={{ mb: 2 }}>Some required fields are empty or invalid. Steps that need attention are marked red.</Typography>
+        )}
+        {pageIndex === null ? (
+          // The whole value object goes in, so a change keeps the other steps' values.
+          <FormRenderer key={formKey} fields={current.fields} values={values} onChange={change} errors={errors} disabled={!canEdit} />
+        ) : (
+          <PageForm
+            key={`${formKey}:${pageIndex}`}
+            field={library!}
+            index={pageIndex}
+            value={pages[pageIndex]!}
+            onChange={v => change({ ...values, [library!.uid]: pages.map((p, j) => (j === pageIndex ? { ...v, [BLOCK_KEY]: p[BLOCK_KEY] } : p)) })}
+            errors={errors}
+            disabled={!canEdit}
+          />
+        )}
+        {viewCount > 1 && (
+          <Stack direction="row" sx={{ justifyContent: 'space-between', mt: 3, pt: 2, borderTop: 1, borderColor: 'divider' }}>
+            <Button variant="outlined" disabled={shown === 0} onClick={() => setStep(shown - 1)}>Previous</Button>
+            <Button variant="outlined" disabled={shown === viewCount - 1} onClick={() => setStep(shown + 1)}>Next</Button>
+          </Stack>
+        )}
+      </Card>
+    </Box>
+  );
+
   // The steps (then a flexible document's pages), in the drawer beside the content on wide
   // screens, or over it on narrow ones.
   const stepsNav = (
@@ -740,24 +797,9 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
               </Box>
             )}
 
-            {/* The form keeps a readable width; the document and frontend views take all there is. */}
-            <Stack spacing={3} sx={{ flex: 1, minWidth: 0, maxWidth: view === 'form' ? 1200 : undefined }}>
-              {translating ? (
-                <TranslationEditor
-                  key={locale}
-                  base={base}
-                  locale={locale}
-                  localeName={localeName(locale)}
-                  defaultName={localeName(saved.defaultLocale)}
-                  schema={schema}
-                  entry={meta}
-                  canEdit={canEdit}
-                  versionRef={versionRef}
-                  saversRef={saversRef}
-                  onSaved={applyEntry}
-                  onStatus={s => { if (s === 'pending') presence.edited(); setTranslationStatus(s); }}
-                />
-              ) : view === 'document' ? (
+            {/* The form keeps a readable width on its own; side-by-side preview, document, and frontend views take the full width. */}
+            <Stack spacing={3} sx={{ flex: 1, minWidth: 0, maxWidth: view === 'form' && !showDocument ? 1200 : undefined }}>
+              {view === 'document' ? (
                 <DocumentEditor
                   projectId={projectId}
                   contentTypeUid={saved.contentType.uid}
@@ -790,61 +832,33 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
                   title={title}
                   formKey={formKey}
                 />
-              ) : (
-              <Box aria-busy={switching || undefined} sx={{ opacity: switching ? 0.6 : 1, transition: 'opacity 150ms' }}>
-                <Card
-                  title={showNav ? viewTitle(shown) : 'Fields'}
-                  // Off while another step is being shown, so they never act on the page that's going.
-                  actions={pageIndex !== null && canEdit ? (
-                    <Stack direction="row">
-                      <IconButton size="small" aria-label="Move page up" title="Move up" disabled={switching || pageIndex === 0} onClick={() => movePage(pageIndex, pageIndex - 1)}><ArrowUpwardIcon fontSize="small" /></IconButton>
-                      <IconButton size="small" aria-label="Move page down" title="Move down" disabled={switching || pageIndex === pages.length - 1} onClick={() => movePage(pageIndex, pageIndex + 1)}><ArrowDownwardIcon fontSize="small" /></IconButton>
-                      <Button variant="outlined" color="error" size="small" disabled={switching} onClick={() => removePage(pageIndex)} sx={{ ml: 1 }}>Remove page</Button>
-                    </Stack>
-                  ) : undefined}
-                >
-                  {showRequired && firstStepWithErrors !== -1 && (
-                    <Typography variant="body2" color="error" sx={{ mb: 2 }}>Some required fields are empty or invalid. Steps that need attention are marked red.</Typography>
-                  )}
-                  {pageIndex === null ? (
-                    // The whole value object goes in, so a change keeps the other steps' values.
-                    <FormRenderer key={formKey} fields={current.fields} values={values} onChange={change} errors={errors} disabled={!canEdit} />
-                  ) : (
-                    <PageForm
-                      key={`${formKey}:${pageIndex}`}
-                      field={library!}
-                      index={pageIndex}
-                      value={pages[pageIndex]!}
-                      onChange={v => change({ ...values, [library!.uid]: pages.map((p, j) => (j === pageIndex ? { ...v, [BLOCK_KEY]: p[BLOCK_KEY] } : p)) })}
-                      errors={errors}
-                      disabled={!canEdit}
+              ) : showDocument ? (
+                <ResizableSplit
+                  storageKey="entry-preview"
+                  desktopBreakpoint="lg"
+                  defaultLeftPercent={50}
+                  minLeftPercent={30}
+                  maxLeftPercent={72}
+                  ariaLabel="Resize document preview"
+                  stickyRight
+                  left={formPane}
+                  right={(
+                    <DocumentPanel
+                      projectId={projectId}
+                      contentTypeUid={saved.contentType.uid}
+                      schema={schema}
+                      values={values}
+                      translations={meta.translations}
+                      locales={saved.locales}
+                      defaultLocale={saved.defaultLocale}
+                      title={title}
+                      choice={templateChoice}
+                      locale={previewLocale}
+                      onLocale={setPreviewLocale}
                     />
                   )}
-                  {viewCount > 1 && (
-                    <Stack direction="row" sx={{ justifyContent: 'space-between', mt: 3, pt: 2, borderTop: 1, borderColor: 'divider' }}>
-                      <Button variant="outlined" disabled={shown === 0} onClick={() => setStep(shown - 1)}>Previous</Button>
-                      <Button variant="outlined" disabled={shown === viewCount - 1} onClick={() => setStep(shown + 1)}>Next</Button>
-                    </Stack>
-                  )}
-                </Card>
-              </Box>
-              )}
-
-              {showDocument && view === 'form' && (
-                <DocumentPanel
-                  projectId={projectId}
-                  contentTypeUid={saved.contentType.uid}
-                  schema={schema}
-                  values={values}
-                  translations={meta.translations}
-                  locales={saved.locales}
-                  defaultLocale={saved.defaultLocale}
-                  title={title}
-                  choice={templateChoice}
-                  locale={previewLocale}
-                  onLocale={setPreviewLocale}
                 />
-              )}
+              ) : formPane}
             </Stack>
           </Box>
 
