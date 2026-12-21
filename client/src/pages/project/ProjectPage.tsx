@@ -78,7 +78,14 @@ export function ProjectPage() {
         <Stack direction="row" spacing={1.25} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
           <Typography variant="h4" component="h1">{p.name}</Typography>
           {a.role && <Chip size="small" label={a.roleName} />}
-          {a.isTeamAdmin && <Chip size="small" color="primary" variant="outlined" label="Team admin" />}
+          {a.isTeamAdmin && (
+            <Chip
+              size="small"
+              color="primary"
+              variant="outlined"
+              label={a.isOrgAdmin ? 'Org admin' : a.isTeamOwner ? 'Team owner' : 'Team admin'}
+            />
+          )}
         </Stack>
         {p.description && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75 }}>{p.description}</Typography>}
       </Box>

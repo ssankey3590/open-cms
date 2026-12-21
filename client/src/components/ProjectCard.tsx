@@ -13,7 +13,15 @@ import type { Project } from '../types/api';
 // Stretches the project-name link across the entire card via ::after so clicking
 // anywhere (including the arrow icon) opens the project, while keeping the <a> text
 // limited to the project name for screen readers and browser tests.
-export function ProjectCard({ project, showDescription = false }: { project: Project; showDescription?: boolean }) {
+export function ProjectCard({
+  project,
+  showDescription = false,
+  inheritedRoleLabel = 'Team access',
+}: {
+  project: Project;
+  showDescription?: boolean;
+  inheritedRoleLabel?: string;
+}) {
   return (
     <Paper
       variant="outlined"
@@ -95,7 +103,7 @@ export function ProjectCard({ project, showDescription = false }: { project: Pro
         </Typography>
       )}
       <Box sx={{ mt: 'auto', pt: 0.5 }}>
-        {project.myRole ? <Chip size="small" label={project.myRoleName} /> : <Chip size="small" color="primary" variant="outlined" label="Oversight" />}
+        {project.myRole ? <Chip size="small" label={project.myRoleName} /> : <Chip size="small" color="primary" variant="outlined" label={inheritedRoleLabel} />}
       </Box>
     </Paper>
   );

@@ -45,12 +45,13 @@ describe('effective permissions', () => {
     expect(res.body.permissions).toEqual([...DEFAULT_ROLE_PERMISSIONS.editor].sort());
   });
 
-  it('gives a non-member team admin oversight but no content access', async () => {
+  it('gives a non-member team admin full project admin permissions (without owner-only permissions)', async () => {
     const { teamAdmin, base } = await setup();
     const res = await api().get(`${base}/me`).set('Cookie', await cookieFor(teamAdmin));
-    expect(res.body).toMatchObject({ role: null, isTeamAdmin: true });
-    expect(res.body.permissions).toContain('members.manage');
-    expect(res.body.permissions).not.toContain('entries.read');
+    expect(res.body).toMatchObject({ role: null, isTeamAdmin: true, isTeamOwner: false, isOrgAdmin: false });
+    expect(res.body.permissions).toEqual([...DEFAULT_ROLE_PERMISSIONS.admin].sort());
+    expect(res.body.permissions).not.toContain('roles.manage');
+    expect(res.body.permissions).not.toContain('project.delete');
   });
 
   it('enforces permissions on settings', async () => {

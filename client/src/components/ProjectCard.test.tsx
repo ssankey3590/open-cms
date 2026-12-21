@@ -29,13 +29,20 @@ describe('ProjectCard', () => {
     expect(html).toContain('Owner');
   });
 
-  it('omits description when showDescription is false and shows Oversight without a role', () => {
+  it('omits description when showDescription is false and shows inherited access label without a role', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter>
         <ProjectCard project={{ ...project, myRole: null, myRoleName: null }} />
       </MemoryRouter>,
     );
     expect(html).not.toContain('A sample project');
-    expect(html).toContain('Oversight');
+    expect(html).toContain('Team access');
+
+    const orgAdminHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <ProjectCard project={{ ...project, myRole: null, myRoleName: null }} inheritedRoleLabel="Org admin" />
+      </MemoryRouter>,
+    );
+    expect(orgAdminHtml).toContain('Org admin');
   });
 });

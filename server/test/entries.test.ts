@@ -154,15 +154,16 @@ describe('who may do what', () => {
     expect((await as.editor.put(`/entries/${id}`, { fields: { title: 'Edited' }, version: 1 })).status).toBe(200);
   });
 
-  it('gives subscribers read-only access and team admins none', async () => {
+  it('gives subscribers read-only access and team admins full entry CRUD', async () => {
     const { as } = await setup();
     const { id } = await createEntry(as.contributor);
 
     expect((await as.subscriber.get(`/entries/${id}`)).status).toBe(200);
     expect((await as.subscriber.post('/entries', { contentType: 'brief', fields: {} })).status).toBe(403);
     expect((await as.subscriber.put(`/entries/${id}`, { fields: {}, version: 1 })).status).toBe(403);
-    expect((await as.teamAdmin.get('/entries')).status).toBe(403);
-    expect((await as.teamAdmin.get(`/entries/${id}`)).status).toBe(403);
+    expect((await as.teamAdmin.get('/entries')).status).toBe(200);
+    expect((await as.teamAdmin.get(`/entries/${id}`)).status).toBe(200);
+    expect((await as.teamAdmin.put(`/entries/${id}`, { fields: { title: 'Updated by team admin' }, version: 1 })).status).toBe(200);
   });
 
   it('keeps entries inside their project', async () => {

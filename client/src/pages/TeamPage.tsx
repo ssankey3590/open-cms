@@ -24,6 +24,7 @@ import Typography from '@mui/material/Typography';
 import { AppShell } from '../components/AppShell';
 import { ProjectCard } from '../components/ProjectCard';
 import { Card, CheckboxField, Dialog, EmptyState, ErrorText, Loading, Muted, Tabs } from '../components/ui';
+import { useAuth } from '../contexts/AuthContext';
 import { visuallyHidden } from '../theme';
 import type { BreakingChangesDetails, InvalidLibraryFileDetails, LibraryImportPreview, LibraryItem, Project, Team, TeamMember, TeamSection, User } from '../types/api';
 import { ApiError, api, errorCode, errorMessage, uploadFile } from '../utils/api';
@@ -42,6 +43,7 @@ const TABS: { id: Tab; label: string; icon: ReactElement }[] = [
 ];
 
 export function TeamPage() {
+  const { user } = useAuth();
   const { teamId } = useParams<{ teamId: string }>();
   const team = useApi<Team>(`/teams/${teamId}`);
   // ?tab= opens a tab (the section builder links back to Sections).
@@ -50,9 +52,13 @@ export function TeamPage() {
 
   if (team.loading) return <AppShell><Loading /></AppShell>;
   if (!team.data) return <AppShell><ErrorText>{team.error || 'Team not found'}</ErrorText></AppShell>;
-
   const myRole = team.data.myRole;
   const isAdmin = isTeamAdmin(myRole);
+  const inheritedRoleLabel = user?.orgRole === 'org_admin'
+    ? 'Org admin'
+    : myRole
+      ? TEAM_ROLE_NAMES[myRole]
+      : 'Team access';
   // Settings only holds deleting the team for now, which is for team owners (org admins act as owners).
   const tabs = isTeamOwner(myRole) ? TABS : TABS.filter(t => t.id !== 'settings');
   const active = tabs.some(t => t.id === tab) ? tab : 'projects';
@@ -60,12 +66,12 @@ export function TeamPage() {
     <AppShell breadcrumbs={[{ label: 'Teams', to: '/' }]}>
       <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 0.5 }}>
         <Typography variant="h4" component="h1">{team.data.name}</Typography>
-        {myRole && isAdmin && <Chip size="small" color="primary" variant="outlined" label={TEAM_ROLE_NAMES[myRole]} />}
+        {myRole && isAdmin && <Chip size="small" color="primary" variant="outlined" label={inheritedRoleLabel} />}
       </Stack>
       {team.data.description && <Typography color="text.secondary" sx={{ mb: 2 }}>{team.data.description}</Typography>}
 
       <Tabs tabs={tabs} active={active} onChange={setTab} />
-      {active === 'projects' && <TeamProjects teamId={team.data.id} isAdmin={isAdmin} />}
+      {active === 'projects' && <TeamProjects teamId={team.data.id} isAdmin={isAdmin} inheritedRoleLabel={inheritedRoleLabel} />}
       {active === 'members' && <TeamMembers teamId={team.data.id} myRole={myRole} />}
       {active === 'sections' && <TeamSections teamId={team.data.id} isAdmin={isAdmin} />}
       {active === 'library' && <TeamLibrary teamId={team.data.id} isAdmin={isAdmin} />}
@@ -88,7 +94,7 @@ function TeamSettings({ team }: { team: Team }) {
   );
 }
 
-function TeamProjects({ teamId, isAdmin }: { teamId: string; isAdmin: boolean }) {
+function TeamProjects({ teamId, isAdmin, inheritedRoleLabel }: { teamId: string; isAdmin: boolean; inheritedRoleLabel: string }) {
   const projects = useApi<Project[]>(`/teams/${teamId}/projects`);
   const [name, setName] = useState('');
   const [error, setError] = useState('');
@@ -113,7 +119,7 @@ function TeamProjects({ teamId, isAdmin }: { teamId: string; isAdmin: boolean })
         {projects.data?.length === 0 && <EmptyState icon={<FolderOutlinedIcon fontSize="small" />}>No projects you can access.</EmptyState>}
         {projects.data && projects.data.length > 0 && (
           <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(3, 1fr)' } }}>
-            {projects.data.map(p => <ProjectCard key={p.id} project={p} />)}
+            {projects.data.map(p => <ProjectCard key={p.id} project={p} inheritedRoleLabel={inheritedRoleLabel} />)}
           </Box>
         )}
       </Card>

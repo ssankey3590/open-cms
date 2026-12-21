@@ -43,15 +43,17 @@ select **Unlock**. Unlocking is recorded in the audit log.
 If many wrong passwords come from one address for different accounts, that address is paused for
 everyone for up to 15 minutes. That pause isn't tied to an account, so it doesn't show here.
 
-Organization administrators also create teams, and act as an owner of every team. Whoever
-creates a team becomes its first **Team owner** and is listed on its Members tab.
+Organization administrators also create teams, act as a **Team owner** of every team, and have
+full project owner CRUD access on every project across the organization—even when they aren't
+explicitly listed on a team or project. Whoever creates a team becomes its first **Team owner**
+and is listed on its Members tab.
 
 ## Team roles
 
 | Team role | Can do |
 |---|---|
-| **Team owner** | Everything a team admin can, plus delete the team and appoint, change or remove other team owners |
-| **Team admin** | Add and remove members and team admins, create projects, oversee all the team's projects, manage the team's sections and library |
+| **Team owner** | Everything a team admin can, plus delete the team, appoint/change/remove other team owners, and act as a Project owner on all of the team's projects |
+| **Team admin** | Add and remove members and team admins, create projects, manage the team's sections and library, and have full Project admin access (including reading, editing, deleting and publishing any entry) on all of the team's projects |
 | **Member** | See the team and the projects they've been added to |
 
 Team admins can't make anyone a team owner, or change or remove a team owner: only team owners
@@ -89,5 +91,6 @@ A team's page has these tabs:
   [The team library](../05-content-model/05-sharing/02-team-library.md)).
 - **Settings** (team owners only): deleting the team (see above).
 
-Being on a team doesn't open its projects: people also need to be added to each project, except
-team admins and owners, who oversee them all.
+Being on a team doesn't open its projects for regular members: they also need to be added to each
+project. Org admins, team owners and team admins inherit access to all projects in their scope
+automatically.

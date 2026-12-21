@@ -190,7 +190,9 @@ team.patch('/members/:userId', requireTeamAdmin, async (req: Request<{ userId: s
   await withTransaction(async session => {
     const membership = await teamMembers.findOne({ teamId: req.team!._id, userId }, { session });
     if (!membership) throw notFound('Not a member of this team');
-    checkTeamRoleChange(req, membership.teamRole, teamRole);
+    const targetUser = await collections().users.findOne({ _id: userId }, { session, projection: { orgRole: 1 } });
+    const effectiveRole: TeamRole = targetUser?.orgRole === 'org_admin' ? 'team_owner' : membership.teamRole;
+    checkTeamRoleChange(req, effectiveRole, teamRole);
     await keepAnOwner(req.team!._id, membership.teamRole, teamRole, session);
     // Matching the role read keeps a concurrent change from slipping past the check.
     const result = await teamMembers.updateOne({ _id: membership._id, teamRole: membership.teamRole }, { $set: { teamRole } }, { session });
@@ -215,7 +217,9 @@ team.delete('/members/:userId', requireTeamAdmin, async (req: Request<{ userId: 
   await withTransaction(async session => {
     const membership = await teamMembers.findOne({ teamId, userId }, { session });
     if (!membership) throw notFound('Not a member of this team');
-    checkTeamRoleChange(req, membership.teamRole, null);
+    const targetUser = await collections().users.findOne({ _id: userId }, { session, projection: { orgRole: 1 } });
+    const effectiveRole: TeamRole = targetUser?.orgRole === 'org_admin' ? 'team_owner' : membership.teamRole;
+    checkTeamRoleChange(req, effectiveRole, null);
     await keepAnOwner(teamId, membership.teamRole, null, session);
 
     const teamProjectIds = (await projects.find({ teamId }, { session, projection: { _id: 1 } }).toArray()).map(p => p._id);
@@ -324,8 +328,11 @@ team.post('/projects', requireTeamAdmin, async (req: Request, res: Response) => 
   const ownerId = body.ownerId ?? req.user!.id;
   const { projects, projectMembers, teamMembers } = collections();
 
-  if (body.ownerId && !(await teamMembers.findOne({ teamId, userId: body.ownerId }))) {
-    throw badRequest('The owner must be a member of this team');
+  if (body.ownerId) {
+    const ownerUser = await collections().users.findOne({ _id: body.ownerId, isActive: true });
+    if (!ownerUser || (ownerUser.orgRole !== 'org_admin' && !(await teamMembers.findOne({ teamId, userId: body.ownerId })))) {
+      throw badRequest('The owner must be a member of this team');
+    }
   }
 
   const now = new Date();

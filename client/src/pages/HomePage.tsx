@@ -48,7 +48,13 @@ export function HomePage() {
 }
 
 function TeamCard({ team }: { team: Team }) {
+  const { user } = useAuth();
   const projects = useApi<Project[]>(`/teams/${team.id}/projects`);
+  const inheritedRoleLabel = user?.orgRole === 'org_admin'
+    ? 'Org admin'
+    : team.myRole
+      ? TEAM_ROLE_NAMES[team.myRole]
+      : 'Team access';
 
   return (
     <Card
@@ -58,7 +64,14 @@ function TeamCard({ team }: { team: Team }) {
           <Link component={RouterLink} to={`/teams/${team.id}`} underline="hover" color="inherit">{team.name}</Link>
         </Stack>
       }
-      actions={team.myRole && isTeamAdmin(team.myRole) && <Chip size="small" color="primary" variant="outlined" label={TEAM_ROLE_NAMES[team.myRole]} />}
+      actions={team.myRole && isTeamAdmin(team.myRole) && (
+        <Chip
+          size="small"
+          color="primary"
+          variant="outlined"
+          label={user?.orgRole === 'org_admin' ? 'Org admin' : TEAM_ROLE_NAMES[team.myRole]}
+        />
+      )}
     >
       {team.description && <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>{team.description}</Typography>}
       {projects.loading && <Loading />}
@@ -74,7 +87,7 @@ function TeamCard({ team }: { team: Team }) {
             gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(3, 1fr)' },
           }}
         >
-          {projects.data.map(p => <ProjectCard key={p.id} project={p} showDescription />)}
+          {projects.data.map(p => <ProjectCard key={p.id} project={p} showDescription inheritedRoleLabel={inheritedRoleLabel} />)}
         </Box>
       )}
     </Card>

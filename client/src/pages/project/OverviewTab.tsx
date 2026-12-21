@@ -334,10 +334,15 @@ export function OverviewTab({ projectId, access, onNavigateTab }: {
       </Card>
 
       <Card title="What you can do here">
-        {access.isTeamAdmin && !access.role && (
+        {(access.isOrgAdmin || access.isTeamOwner
+          ? access.role !== 'owner'
+          : access.isTeamAdmin && access.role !== 'owner' && access.role !== 'admin') && (
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            You oversee this project as a team admin: you can manage members and appoint owners, but you need a
-            project role to work with content.
+            {access.isOrgAdmin
+              ? 'You have full owner access to this project as an org admin.'
+              : access.isTeamOwner
+                ? 'You have full owner access to this project as a team owner.'
+                : 'You have full admin access to this project as a team admin.'}
           </Typography>
         )}
         {access.contentTypes && (

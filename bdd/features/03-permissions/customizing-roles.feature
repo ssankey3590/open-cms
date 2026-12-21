@@ -94,7 +94,7 @@ Feature: Customizing roles
     And "Eddie Editor" has the permission "Manage document templates"
     And "Eddie Editor" has the permission "Manage global fields"
 
-  Scenario Outline: Only owners change what roles may do (<who>)
+  Scenario Outline: Project admins and non-owner team admins cannot change what roles may do (<who>)
     Given <given>
     When "<person>" grants "Manage document templates" to the "editor" role
     Then the request is refused with status 403
@@ -104,4 +104,14 @@ Feature: Customizing roles
       | who                             | person         | given                                               |
       | a project admin                 | Ada Admin      | "Ada Admin" is an admin of the project              |
       | a team admin who isn't a member | Tess Teamadmin | "Tess Teamadmin" is a team admin of "Handbook team" |
+
+  Scenario Outline: Team owners and org admins can change what roles may do (<who>)
+    Given <given>
+    When "<person>" grants "Manage document templates" to the "editor" role
+    Then the request succeeds
+    And "Eddie Editor" has the permission "Manage document templates"
+
+    Examples:
+      | who                             | person         | given                                               |
+      | a team owner who isn't a member | Tess Teamowner | "Tess Teamowner" is a team owner of "Handbook team" |
       | an org admin who isn't a member | Oscar Orgadmin | an org admin "Oscar Orgadmin"                       |

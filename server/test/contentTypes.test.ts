@@ -42,8 +42,9 @@ describe('content types', () => {
 
     expect((await author.post('/content-types', { title: 'Nope' })).status).toBe(403);
     expect((await author.get('/content-types')).body).toHaveLength(1);
-    // Team admins oversee projects but have no content access.
-    expect((await teamAdmin.get('/content-types')).status).toBe(403);
+    // Team admins have full project admin access across their team's projects.
+    expect((await teamAdmin.get('/content-types')).body).toHaveLength(1);
+    expect((await teamAdmin.post('/content-types', { title: 'Team Admin Type' })).status).toBe(201);
   });
 
   it('returns builder-friendly issues for an invalid schema', async () => {

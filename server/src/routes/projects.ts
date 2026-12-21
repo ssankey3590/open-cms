@@ -81,7 +81,15 @@ project.get('/', async (req: Request, res: Response) => {
 // can hide controls. The server still checks every request.
 project.get('/me', (req: Request, res: Response) => {
   const a = req.access!;
-  res.json({ role: a.role, roleName: a.role && roleName(a.role, req.project!), isTeamAdmin: a.isTeamAdmin, permissions: [...a.permissions].sort(), contentTypes: a.contentTypes });
+  res.json({
+    role: a.role,
+    roleName: a.role && roleName(a.role, req.project!),
+    isTeamAdmin: a.isTeamAdmin,
+    isTeamOwner: a.isTeamOwner,
+    isOrgAdmin: a.isOrgAdmin,
+    permissions: [...a.permissions].sort(),
+    contentTypes: a.contentTypes,
+  });
 });
 
 // GET /api/projects/:projectId/overview — live project metrics (stages, waiting for your
@@ -179,8 +187,9 @@ project.post('/members', requirePermission('members.manage'), async (req: Reques
   if (role === 'owner' && !canManageOwners(req.access!)) throw forbidden('Only owners and team admins can appoint owners.');
 
   const { users, teamMembers } = collections();
-  if (!(await users.findOne({ _id: userId, isActive: true }))) throw badRequest('User not found or inactive');
-  if (!(await teamMembers.findOne({ teamId: p.teamId, userId }))) {
+  const targetUser = await users.findOne({ _id: userId, isActive: true });
+  if (!targetUser) throw badRequest('User not found or inactive');
+  if (targetUser.orgRole !== 'org_admin' && !(await teamMembers.findOne({ teamId: p.teamId, userId }))) {
     throw badRequest('Add this user to the team before adding them to a project.');
   }
 

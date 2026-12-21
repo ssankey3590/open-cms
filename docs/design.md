@@ -55,8 +55,8 @@ Organization (OpenCMS, one document; kept as a model so a second org isn't a rew
 - **Scoping is enforced in the data layer, not in each route.** Repositories are created per project (`forProject(projectId).entries.find(...)`), so a query that forgets the project scope can't be written.
 - **Shared collections, not a database per project.** Separate databases only pay off if a compliance requirement calls for physical separation.
 - **Content types live in the project.** Teams that want consistency across projects use the team library (§9): blueprints are *copied* into a project, not linked. With a live link, one project's schema edit could break another project's entries and delivery clients.
-- **Being on a team doesn't give access to its projects.** Only team admins see all of a team's projects. Everyone else needs project membership.
-- **Deleting a team or a project deletes everything in it** (a team: team owners and org admins; a project: project owners, through the owner-only `project.delete` permission; after two confirmations: a summary of what goes, then the slug typed in, which the API also requires). One transaction removes the team (with its memberships, library and sections) or the project, the projects with their members, delivery tokens, webhooks and assets (everything that leads to the data, including public asset URLs) and queues a `project_purge` job per project; the job deletes the rest of the project's records and its files (`projects/<id>/` in the file store), outside a transaction because a project's history can be large, and is safe to retry. The audit log keeps one org-level `team.deleted` record, or a team-level `project.deleted` one; library items saved from a deleted project stay in the team library.
+- **Hierarchy precedence is Org > Team > Project.** Regular team members need explicit project membership to see or open a project, while team admins have full project admin access (entries, content model, assets, delivery, settings, members and audit) on all of their team's projects, team owners have full project owner access on all of their team's projects, and org admins act as team owners and project owners across every team and project in the organization. Higher-level Org or Team roles are never downgraded by lower or content-type-restricted project memberships or project role overrides.
+- **Deleting a team or a project deletes everything in it** (a team: team owners and org admins; a project: project owners, team owners and org admins, through the owner-only `project.delete` permission; after two confirmations: a summary of what goes, then the slug typed in, which the API also requires). One transaction removes the team (with its memberships, library and sections) or the project, the projects with their members, delivery tokens, webhooks and assets (everything that leads to the data, including public asset URLs) and queues a `project_purge` job per project; the job deletes the rest of the project's records and its files (`projects/<id>/` in the file store), outside a transaction because a project's history can be large, and is safe to retry. The audit log keeps one org-level `team.deleted` record, or a team-level `project.deleted` one; library items saved from a deleted project stay in the team library.
 
 ### Signing in
 
@@ -98,9 +98,9 @@ Organization (OpenCMS, one document; kept as a model so a second org isn't a rew
 
 | Role | Can do |
 |---|---|
-| Org Admin | Create teams (becoming their first owner unless they name one), deactivate users; acts as owner of every team |
-| Team Owner | Everything a Team Admin can, plus delete the team and appoint, change or remove Team Owners |
-| Team Admin | Add and remove team members and admins (people from the organization's users), create projects, appoint Project Owners, manage the team's sections and library |
+| Org Admin | Full CRUD across the organization: manage users, SSO, retention, org audit log, create teams; acts as Team Owner of every team and Project Owner of every project even without explicit membership |
+| Team Owner | Everything a Team Admin can, plus delete the team, appoint/change/remove Team Owners, and act as Project Owner (including `roles.manage` and `project.delete`) on every project in the team |
+| Team Admin | Add and remove team members and admins (people from the organization's users), create projects, appoint Project Owners, manage the team's sections and library, and hold full Project Admin permissions (including entry, schema, asset, delivery, settings, member and audit CRUD) on every project in the team |
 | (anyone else) | Only what their project roles allow |
 
 ---

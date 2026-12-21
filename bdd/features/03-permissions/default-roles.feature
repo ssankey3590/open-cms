@@ -146,16 +146,36 @@ Feature: Default roles
     When "Nora Newcomer" attempts to read the entries
     Then the request is refused with status 404
 
-  Scenario: A team admin who isn't a member oversees the project but can't see its content
+  Scenario: A team admin who isn't a member has full project admin access, without owner-only permissions
     Given "Tess Teamadmin" is a team admin of "Handbook team"
     When "Tess Teamadmin" checks what their role lets them do
     Then the response contains:
       """
-      { "role": null, "roleName": null, "isTeamAdmin": true }
+      { "role": null, "roleName": null, "isTeamAdmin": true, "isTeamOwner": false, "isOrgAdmin": false }
       """
-    And the permissions listed are exactly:
-      | Edit project settings |
-      | Manage members        |
-      | View audit log        |
+    And the permissions listed are exactly the "admin" role's defaults
     When "Tess Teamadmin" attempts to read the entries
+    Then the request succeeds
+    When "Tess Teamadmin" attempts to edit the entry "Welcome"
+    Then the request succeeds
+    When "Tess Teamadmin" attempts to delete the entry "Welcome"
+    Then the request succeeds
+    When "Tess Teamadmin" attempts to delete the project
     Then the request is refused with status 403
+
+  Scenario: An org admin who isn't on the team or project has full project owner access
+    Given an org admin "Oscar Orgadmin"
+    When "Oscar Orgadmin" checks what their role lets them do
+    Then the response contains:
+      """
+      { "role": null, "roleName": null, "isTeamAdmin": true, "isTeamOwner": true, "isOrgAdmin": true }
+      """
+    And the permissions listed are exactly the "owner" role's defaults
+    When "Oscar Orgadmin" attempts to read the entries
+    Then the request succeeds
+    When "Oscar Orgadmin" attempts to edit the entry "Welcome"
+    Then the request succeeds
+    When "Oscar Orgadmin" attempts to delete the entry "Welcome"
+    Then the request succeeds
+    When "Oscar Orgadmin" attempts to change what a role may do
+    Then the request succeeds
