@@ -45,10 +45,10 @@ export const publicDiagrams = Router();
 
 publicDiagrams.get('/:projectId/:id/:file', async (req: Request<{ projectId: string; id: string; file: string }>, res: Response) => {
   const sig = req.params.file.replace(/\.png$/, '');
-  if (!DIAGRAM_ID_PATTERN.test(req.params.id) || !validDiagramSignature(req.params.projectId, req.params.id, sig)) throw notFound();
-  const project = await collections().projects.findOne({ _id: parseId(req.params.projectId) }, { projection: { _id: 1 } });
+  if (!DIAGRAM_ID_PATTERN.test(req.params.id) || !validDiagramSignature(req.params.projectId, req.params.id, sig)) throw notFound('Diagram not found');
+  const project = await collections().projects.findOne({ _id: parseId(req.params.projectId, 'Diagram') }, { projection: { _id: 1 } });
   const png = project && await diagramPng(forProject(project._id), req.params.id);
-  if (!png) throw notFound();
+  if (!png) throw notFound('Diagram not found');
   res.set({
     'Content-Type': 'image/png',
     'Content-Security-Policy': "default-src 'none'; sandbox",

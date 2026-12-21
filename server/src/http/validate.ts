@@ -18,8 +18,8 @@ export function parseBody<S extends z.ZodType>(schema: S, body: unknown): z.infe
 
 // An id in a URL that isn't a valid ObjectId can't match anything, so it's a 404
 // (the same response as a real id the caller can't see).
-export function parseId(value: string | undefined): ObjectId {
-  if (!value || !ObjectId.isValid(value) || value.length !== 24) throw notFound();
+export function parseId(value: string | undefined, what = 'Resource'): ObjectId {
+  if (!value || !ObjectId.isValid(value) || value.length !== 24) throw notFound(`${what} not found`);
   return new ObjectId(value);
 }
 

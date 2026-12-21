@@ -102,7 +102,7 @@ const repos = (req: Request) => forProject(req.delivery!.projectId);
 // The fallback chain for ?locale= (the default locale when it isn't given); 400 for an unknown locale.
 async function localeChain(req: Request, code: unknown): Promise<string[]> {
   const project = await collections().projects.findOne({ _id: req.delivery!.projectId });
-  if (!project) throw notFound();
+  if (!project) throw notFound('Project not found');
   return chainFor(project, typeof code === 'string' && code ? code.toLowerCase() : undefined);
 }
 
@@ -111,7 +111,7 @@ function localizedEntry(p: PublishedEntryDoc, schema: FieldDef[], chain: string[
   const e = deliveryEntry(p);
   return { ...e, locale: chain[0]!, fields: chain.length > 1 ? localizedValues(schema, p.fields, p.translations, chain) : e.fields };
 }
-const uidParam = (v: string) => { if (!UID_PATTERN.test(v)) throw notFound(); return v; };
+const uidParam = (v: string, what = 'Content type') => { if (!UID_PATTERN.test(v)) throw notFound(`${what} not found`); return v; };
 
 async function contextFor(req: Request, uid: string) {
   const ctx = await loadContentTypeContext(repos(req), uidParam(uid));
@@ -135,7 +135,7 @@ router.get('/content-types', async (req: Request, res: Response) => {
 //   curl -H "Authorization: Bearer $TOKEN" https://…/v1/delivery/types -o src/opencms.ts
 router.get('/types', async (req: Request, res: Response) => {
   const project = await collections().projects.findOne({ _id: req.delivery!.projectId });
-  if (!project) throw notFound();
+  if (!project) throw notFound('Project not found');
   res.type('text/plain').send(await projectTypes(project));
 });
 
@@ -295,7 +295,7 @@ router.get('/taxonomies', async (req: Request, res: Response) => {
 
 // GET /taxonomies/:uid — one taxonomy with its terms
 router.get('/taxonomies/:uid', async (req: Request<{ uid: string }>, res: Response) => {
-  const t = await repos(req).taxonomies.findOne({ uid: uidParam(req.params.uid) });
+  const t = await repos(req).taxonomies.findOne({ uid: uidParam(req.params.uid, 'Taxonomy') });
   if (!t) throw notFound('Taxonomy not found');
   res.json({ taxonomy: { uid: t.uid, name: t.name, description: t.description, terms: t.terms } });
 });
@@ -303,7 +303,7 @@ router.get('/taxonomies/:uid', async (req: Request<{ uid: string }>, res: Respon
 // GET /locales — the project's locales, for ?locale=
 router.get('/locales', async (req: Request, res: Response) => {
   const project = await collections().projects.findOne({ _id: req.delivery!.projectId });
-  if (!project) throw notFound();
+  if (!project) throw notFound('Project not found');
   res.json(projectLocales(project));
 });
 
@@ -392,6 +392,6 @@ router.get('/renders/:id/file', async (req: Request<{ id: string }>, res: Respon
 });
 
 // Delivery clients see JSON errors, never the app's HTML.
-router.use(() => { throw notFound(); });
+router.use(() => { throw notFound('Endpoint not found'); });
 
 export default router;

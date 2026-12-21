@@ -42,7 +42,7 @@ describe('serving the built client', () => {
     process.env.CLIENT_DIST_DIR = clientDist;
     const res = await request(createApp()).get('/api/does-not-exist');
     expect(res.status).toBe(404);
-    expect(res.body).toEqual({ error: 'Not found' });
+    expect(res.body).toEqual({ error: 'Endpoint not found' });
   });
 
   it('does not serve the client when CLIENT_DIST_DIR is unset (host-based dev)', async () => {

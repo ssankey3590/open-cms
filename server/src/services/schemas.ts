@@ -28,8 +28,8 @@ import type { ContentTypeDoc, ContentTypeVersionDoc, GlobalFieldDoc } from '../d
 import { HttpError, badRequest, notFound } from '../http/errors';
 
 // A uid in a URL that can't be a uid can't match anything.
-export function parseUid(value: string | undefined): string {
-  if (!value || !UID_PATTERN.test(value)) throw notFound();
+export function parseUid(value: string | undefined, what = 'Resource'): string {
+  if (!value || !UID_PATTERN.test(value)) throw notFound(`${what} not found`);
   return value;
 }
 
