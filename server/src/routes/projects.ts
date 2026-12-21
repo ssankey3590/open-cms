@@ -187,9 +187,9 @@ project.post('/members', requirePermission('members.manage'), async (req: Reques
   if (role === 'owner' && !canManageOwners(req.access!)) throw forbidden('Only owners and team admins can appoint owners.');
 
   const { users, teamMembers } = collections();
-  const targetUser = await users.findOne({ _id: userId, isActive: true });
+  const targetUser = await users.findOne({ _id: { $eq: userId }, isActive: true });
   if (!targetUser) throw badRequest('User not found or inactive');
-  if (targetUser.orgRole !== 'org_admin' && !(await teamMembers.findOne({ teamId: p.teamId, userId }))) {
+  if (targetUser.orgRole !== 'org_admin' && !(await teamMembers.findOne({ teamId: p.teamId, userId: { $eq: userId } }))) {
     throw badRequest('Add this user to the team before adding them to a project.');
   }
 

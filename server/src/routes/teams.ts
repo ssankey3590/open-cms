@@ -329,8 +329,8 @@ team.post('/projects', requireTeamAdmin, async (req: Request, res: Response) => 
   const { projects, projectMembers, teamMembers } = collections();
 
   if (body.ownerId) {
-    const ownerUser = await collections().users.findOne({ _id: body.ownerId, isActive: true });
-    if (!ownerUser || (ownerUser.orgRole !== 'org_admin' && !(await teamMembers.findOne({ teamId, userId: body.ownerId })))) {
+    const ownerUser = await collections().users.findOne({ _id: { $eq: body.ownerId }, isActive: true });
+    if (!ownerUser || (ownerUser.orgRole !== 'org_admin' && !(await teamMembers.findOne({ teamId, userId: { $eq: body.ownerId } })))) {
       throw badRequest('The owner must be a member of this team');
     }
   }
