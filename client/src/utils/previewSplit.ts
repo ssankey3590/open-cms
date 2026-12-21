@@ -69,15 +69,27 @@ export function nextSplitPercentFromKey(
   }
 }
 
+export interface SplitStorageReader {
+  getItem: (key: string) => string | null;
+}
+
+export interface SplitStorageWriter {
+  setItem: (key: string, value: string) => void;
+}
+
+function browserStorage(): (SplitStorageReader & SplitStorageWriter) | undefined {
+  return (globalThis as { localStorage?: SplitStorageReader & SplitStorageWriter }).localStorage;
+}
+
 export function loadSplitPercent(
   storageKey: string,
   defaultPercent: number = SPLIT_DEFAULTS.defaultPercent,
   bounds?: SplitBounds,
-  storage?: Pick<Storage, 'getItem'>,
+  storage?: SplitStorageReader,
 ): number {
   const fallback = clampSplitPercent(defaultPercent, bounds);
   try {
-    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+    const store = storage ?? browserStorage();
     const raw = store?.getItem(`opencms-split:${storageKey}`);
     if (!raw) return fallback;
     const parsed = Number(raw);
@@ -90,10 +102,10 @@ export function loadSplitPercent(
 export function saveSplitPercent(
   storageKey: string,
   percent: number,
-  storage?: Pick<Storage, 'setItem'>,
+  storage?: SplitStorageWriter,
 ): void {
   try {
-    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+    const store = storage ?? browserStorage();
     store?.setItem(`opencms-split:${storageKey}`, String(percent));
   } catch {
     // Storage unavailable (private browsing / quota): keep the in-memory split.

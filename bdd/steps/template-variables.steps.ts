@@ -9,34 +9,33 @@ import {
 import { assert } from '../support/expect';
 import { type OpenCMSWorld } from '../support/world';
 
-const SAMPLE_SCHEMA: FieldDef[] = [
-  { uid: 'title', displayName: 'Title', type: 'text', required: true },
-  {
-    uid: 'owner',
-    displayName: 'Owner',
-    type: 'group',
-    fields: [{ uid: 'email', displayName: 'Email', type: 'text' }],
-  },
-  {
-    uid: 'contacts',
-    displayName: 'Contacts',
-    type: 'group',
-    multiple: true,
-    fields: [{ uid: 'name', displayName: 'Name', type: 'text' }],
-  },
-  {
-    uid: 'parts',
-    displayName: 'Parts',
-    type: 'blocks',
-    blocks: [
-      { uid: 'quote', displayName: 'Quote', type: 'group', fields: [{ uid: 'text', displayName: 'Text', type: 'text' }] },
-      { uid: 'bullets', displayName: 'Bullets', type: 'group', fields: [{ uid: 'items', displayName: 'Items', type: 'text', multiple: true }] },
-    ],
-  },
-];
-
-Given('a content type schema with fields, a repeating group {string}, and modular blocks {string}', function (this: OpenCMSWorld) {
-  this.vars.set('tplSchema', SAMPLE_SCHEMA);
+Given('a content type schema with fields, a repeating group {string}, and modular blocks {string}', function (this: OpenCMSWorld, groupUid: string, blocksUid: string) {
+  const schema: FieldDef[] = [
+    { uid: 'title', displayName: 'Title', type: 'text', required: true },
+    {
+      uid: 'owner',
+      displayName: 'Owner',
+      type: 'group',
+      fields: [{ uid: 'email', displayName: 'Email', type: 'text' }],
+    },
+    {
+      uid: groupUid,
+      displayName: 'Contacts',
+      type: 'group',
+      multiple: true,
+      fields: [{ uid: 'name', displayName: 'Name', type: 'text' }],
+    },
+    {
+      uid: blocksUid,
+      displayName: 'Parts',
+      type: 'blocks',
+      blocks: [
+        { uid: 'quote', displayName: 'Quote', type: 'group', fields: [{ uid: 'text', displayName: 'Text', type: 'text' }] },
+        { uid: 'bullets', displayName: 'Bullets', type: 'group', fields: [{ uid: 'items', displayName: 'Items', type: 'text', multiple: true }] },
+      ],
+    },
+  ];
+  this.vars.set('tplSchema', schema);
 });
 
 When('listing template variables at the root of the template', function (this: OpenCMSWorld) {

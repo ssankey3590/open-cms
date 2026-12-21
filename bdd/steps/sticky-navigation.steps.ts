@@ -12,23 +12,30 @@ When('checking the sticky layout offsets', function (this: OpenCMSWorld) {
   });
 });
 
+interface StickyOffsets {
+  appBar: number;
+  tabs: number;
+  editorBar: number;
+  editorSidebar: number;
+}
+
 Then('the top bar pins at {int} px', function (this: OpenCMSWorld, px: number) {
-  const offsets = this.vars.get('stickyOffsets') as Record<string, number>;
+  const offsets = this.vars.get('stickyOffsets') as StickyOffsets;
   assert.strictEqual(offsets.appBar, px);
 });
 
 Then('the sticky tabs bar pins below the top bar', function (this: OpenCMSWorld) {
-  const offsets = this.vars.get('stickyOffsets') as Record<string, number>;
+  const offsets = this.vars.get('stickyOffsets') as StickyOffsets;
   assert.ok(offsets.tabs > offsets.appBar, `Expected tabs offset (${offsets.tabs}) > appBar (${offsets.appBar})`);
 });
 
 Then('the sticky editor toolbar pins below the top bar', function (this: OpenCMSWorld) {
-  const offsets = this.vars.get('stickyOffsets') as Record<string, number>;
+  const offsets = this.vars.get('stickyOffsets') as StickyOffsets;
   assert.ok(offsets.editorBar > offsets.appBar, `Expected editorBar offset (${offsets.editorBar}) > appBar (${offsets.appBar})`);
 });
 
 Then('the sticky editor sidebar pins below the editor toolbar', function (this: OpenCMSWorld) {
-  const offsets = this.vars.get('stickyOffsets') as Record<string, number>;
+  const offsets = this.vars.get('stickyOffsets') as StickyOffsets;
   assert.ok(offsets.editorSidebar > offsets.editorBar, `Expected editorSidebar offset (${offsets.editorSidebar}) > editorBar (${offsets.editorBar})`);
 });
 
