@@ -635,11 +635,21 @@ For host-based dev these live in `server/.env`. In the container, the non-secret
 | `GARAGE_SECRET_ACCESS_KEY` | Garage secret key (from `init-garage`) | — |
 | `COOKIE_SECURE` | Optional. Force the `Secure` cookie flag on/off. Defaults to on when `NODE_ENV=production` | `false` |
 | `CORS_ORIGIN` | Optional. Comma-separated origins, only if the client is served from another origin | `https://cms.example.com` |
+| `PUBLIC_URL` | Optional. The address people open the CMS at, for single sign-on: each provider's callback (redirect) URL is `<PUBLIC_URL>/api/auth/sso/<slug>/callback`, the URL to register with the identity provider. Defaults to the request's protocol and host; set it when a proxy changes them | `https://cms.example.com` |
 | `DELIVERY_RATE_LIMIT` | Optional. Delivery API requests per minute per token | `600` (default) |
+| `PREVIEW_RATE_LIMIT` | Optional. Requests per minute per address to the Preview API (`/v1/preview`), counted before the preview token is checked | The higher of `API_RATE_LIMIT` and `DELIVERY_RATE_LIMIT` (default) |
+| `PUBLIC_ASSET_RATE_LIMIT` | Optional. Requests per minute per address to signed asset URLs (`/v1/assets/…`) | The higher of `API_RATE_LIMIT` and `1000` (default) |
 | `API_RATE_LIMIT` | Optional. Requests per minute to the app's API (`/api`, but the health check): per person for someone signed in, per address for personal access tokens, sign-ins and anyone not signed in. Past it: 429 with `Retry-After` | `1000` (default) |
 | `TRUST_PROXY` | Optional. Express `trust proxy`: which proxies' `X-Forwarded-For` gives the client's address, which the sign-in throttle and the API's request limit count by. The default trusts loopback and private networks (nginx in compose); set it to your proxy's address or hop count if it's elsewhere, or `false` with no proxy | `loopback, linklocal, uniquelocal` (default) |
+| `PASSWORD_RESET_RATE_LIMIT` | Optional. **Forgot password?** requests per address per 15 minutes. Past it: 429 `rate_limited` | `20` (default) |
 | `WEBHOOK_ALLOW_PRIVATE_URLS` | Optional. Allow webhooks to private/local addresses. **Local development only** | `true` |
 | `ASSET_URL_SECRET` | Optional. Signs public asset URLs; derived from `JWT_SECRET` when not set (changing either changes every asset URL) | Long random string |
+| `SMTP_HOST` | Optional. SMTP server for email: self-service password reset (**Forgot password?** on the sign-in page) and emailed copies of notifications. Without it nothing is emailed: **Forgot password?** still shows and takes requests, but sends no link | `smtp.example.com` |
+| `SMTP_PORT` | Optional. SMTP server port | `587` (default), `465` with `SMTP_SECURE=true` |
+| `SMTP_SECURE` | Optional. `true` connects with TLS from the start (SMTPS, usually port 465). STARTTLS isn't supported, so without it mail and the SMTP password are sent unencrypted: only leave it off for a server on a trusted network | `true` |
+| `SMTP_USER` / `SMTP_PASS` | Optional. SMTP sign-in (`AUTH PLAIN`), used when both are set | — |
+| `SMTP_FROM` | Optional. Sender address of the emails | `noreply@opencms.local` (default) |
+| `APP_URL` | Optional. The app's address, which password reset emails link to (`<APP_URL>/reset-password?token=…`). Set it whenever `SMTP_HOST` is set | `http://localhost:3000` (default) |
 | `STORAGE_DIR` | Optional. Folder for exported files when Garage isn't configured. Defaults to a folder in the system temp dir | `./.data/files` |
 | `DRAWIO_DIR` | draw.io's webapp, for diagram fields: the editor is served from it at `/drawio`, and the server renders diagrams with it. Without it, diagram fields can't be drawn (saves get a 503). Set in the image; in dev, the folder `npm run drawio` fills | `/home/me/opencms/drawio` |
 | `PUPPETEER_EXECUTABLE_PATH` | Chromium for PDF export (set in the image). Without it, Puppeteer's headless shell is used: `npx puppeteer browsers install chrome-headless-shell` | `/usr/bin/chromium` |
