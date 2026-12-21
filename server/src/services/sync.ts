@@ -164,7 +164,7 @@ export async function runSync(
   params: SyncParams,
 ): Promise<SyncResponse> {
   const project = await collections().projects.findOne({ _id: projectId });
-  if (!project) throw notFound();
+  if (!project) throw notFound('Project not found');
   const chain = chainFor(project, params.locale ? params.locale.toLowerCase() : undefined);
   const repos = forProject(projectId);
   const limit = Math.min(Math.max(1, params.limit ?? SYNC_PAGE_LIMIT), SYNC_PAGE_LIMIT);

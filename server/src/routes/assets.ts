@@ -334,9 +334,9 @@ publicAssets.use(publicAssetRateLimit);
 
 publicAssets.get('/:id/:version/:sig/:filename', async (req: Request<{ id: string; version: string; sig: string }>, res: Response) => {
   const version = Number(req.params.version);
-  if (!Number.isInteger(version) || !validSignature(req.params.id, version, req.params.sig)) throw notFound();
-  const a = await collections().assets.findOne({ _id: parseId(req.params.id), version, ...notTrashed });
-  if (!a) throw notFound();
+  if (!Number.isInteger(version) || !validSignature(req.params.id, version, req.params.sig)) throw notFound('Asset not found');
+  const a = await collections().assets.findOne({ _id: parseId(req.params.id, 'Asset'), version, ...notTrashed });
+  if (!a) throw notFound('Asset not found');
   const t = parseTransform(req.query as Record<string, unknown>);
   if ('error' in t) throw badRequest(t.error);
   const { data, contentType } = await assetFile(forProject(a.projectId), a, t.transform);

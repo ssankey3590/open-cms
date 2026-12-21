@@ -52,7 +52,7 @@ export default function HelpPage() {
   const results = useMemo(() => searchHelp(HELP_TREE, query), [query]);
 
   const node = found?.node;
-  const title = node ? (node.kind === 'article' ? node.title : node.name) : 'Not found';
+  const title = node ? (node.kind === 'article' ? node.title : node.name) : 'Help page not found';
   useEffect(() => { document.title = `${title} · OpenCMS Help`; }, [title]);
   useEffect(() => { window.scrollTo(0, 0); }, [path]);
 

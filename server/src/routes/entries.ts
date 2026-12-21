@@ -690,7 +690,7 @@ router.get('/:entryId/versions/compare', canRead, async (req: Request<{ entryId:
 // GET /entries/:entryId/versions/:version — one snapshot with its field values
 router.get('/:entryId/versions/:version', canRead, async (req: Request<{ entryId: string; version: string }>, res: Response) => {
   const version = Number(req.params.version);
-  if (!Number.isInteger(version) || version < 1) throw notFound();
+  if (!Number.isInteger(version) || version < 1) throw notFound('Version not found');
   const repos = forProject(req.project!._id);
   const entry = await loadEntry(repos, parseId(req.params.entryId));
 

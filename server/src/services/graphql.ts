@@ -731,7 +731,7 @@ export async function runGraphQL(projectId: ObjectId, environment: string, reque
   const fail = (message: string) => ({ status: 400, body: { errors: [{ message }] } });
   if (request.query.length > GRAPHQL_LIMITS.maxQueryLength) return fail(`A query can be at most ${GRAPHQL_LIMITS.maxQueryLength} characters`);
   const project = await collections().projects.findOne({ _id: projectId });
-  if (!project) return { status: 404, body: { errors: [{ message: 'Not found' }] } };
+  if (!project) return { status: 404, body: { errors: [{ message: 'Project not found' }] } };
   const repos = forProject(projectId);
   const { model, schema } = await projectSchema(repos, projectId.toHexString());
 

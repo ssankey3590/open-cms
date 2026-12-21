@@ -229,7 +229,7 @@ describe('the Delivery API', () => {
     const types = await delivery(t).get('/content-types');
     expect(types.body.contentTypes).toEqual([expect.objectContaining({ uid: 'product', titleField: 'title', schema })]);
     expect((await delivery(t).get('/content-types/nope/entries')).status).toBe(404);
-    expect((await delivery(t).get('/nothing-here')).body).toEqual({ error: 'Not found' });
+    expect((await delivery(t).get('/nothing-here')).body).toEqual({ error: 'Endpoint not found' });
   });
 
   it('keeps each token inside its own project', async () => {
