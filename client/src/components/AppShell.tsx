@@ -29,6 +29,7 @@ import useMediaQuery from '@mui/material/useMediaQuery';
 import type { Theme } from '@mui/material/styles';
 import { useAuth } from '../contexts/AuthContext';
 import { helpLinkFrom } from '../help/returnLink';
+import { STICKY_Z_INDEX, stickyTopFor } from '../utils/stickyLayout';
 import { topBarLinks } from '../utils/topBar';
 import { userInitials } from '../utils/userInitials';
 import { BrandMark } from './BrandMark';
@@ -64,14 +65,17 @@ export function AppShell({ breadcrumbs, fullWidth, children }: { breadcrumbs?: {
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', display: 'flex', flexDirection: 'column' }}>
       <AppBar
-        position="static"
+        position="sticky"
         color="default"
         elevation={0}
         sx={{
+          top: stickyTopFor('appBar'),
+          zIndex: STICKY_Z_INDEX.appBar,
           bgcolor: 'background.paper',
           color: 'text.primary',
           borderBottom: 1,
           borderColor: 'divider',
+          boxShadow: '0 1px 3px rgba(15, 23, 42, 0.05)',
         }}
       >
         <Container maxWidth={maxWidth}>

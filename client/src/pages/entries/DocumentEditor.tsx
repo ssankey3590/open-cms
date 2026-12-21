@@ -17,6 +17,7 @@ import { ErrorText, Loading, Muted } from '../../components/ui';
 import { errorMessage } from '../../utils/api';
 import { documentViewPage } from '../../utils/documentView';
 import { isUnder } from '../../utils/entrySteps';
+import { stickyMaxHeight, stickyTopFor } from '../../utils/stickyLayout';
 import { DocumentSurface, type SurfaceJump } from './DocumentSurface';
 import { useDocumentTemplate, usePreviewSources, type TemplateChoice } from './documentPreview';
 
@@ -115,6 +116,7 @@ export function DocumentEditor({ projectId, contentTypeUid, schema, values, onCh
           maxLeftPercent={78}
           ariaLabel="Resize document preview"
           stickyRight
+          rightStickyTop={stickyTopFor('editorSidebar')}
           left={(
             <Box sx={{ minWidth: 0 }}>
               {!page && !templates.error && !template.error && <Loading />}
@@ -125,7 +127,7 @@ export function DocumentEditor({ projectId, contentTypeUid, schema, values, onCh
           )}
           right={(
             <Paper component="aside" aria-label={selected ? 'Edit field' : 'Document'} variant="outlined"
-              sx={{ p: 2, borderRadius: 2.5, maxHeight: { md: 'calc(100vh - 48px)' }, overflowY: 'auto' }}>
+              sx={{ p: 2, borderRadius: 2.5, maxHeight: { md: stickyMaxHeight('editorSidebar') }, overflowY: 'auto' }}>
               {selected ? (
                 <FieldPanel
                   key={`${formKey}:${selected}`}

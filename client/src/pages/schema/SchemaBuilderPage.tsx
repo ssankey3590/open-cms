@@ -59,6 +59,7 @@ import {
   removeField, renameInMoves, siblingsAt, uidChain, uniqueUid, updateField,
   type FieldPath,
 } from '../../utils/schemaTree';
+import { stickyEditorBarSx } from '../../utils/stickyLayout';
 import { useApi } from '../../utils/useApi';
 import { BlockGroupSettings } from './BlockGroupSettings';
 import { BlockGroupUpdates } from './BlockGroupUpdates';
@@ -583,7 +584,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
 
   return (
     <Stack spacing={3}>
-      <Stack direction="row" spacing={2} useFlexGap sx={{ alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+      <Stack direction="row" spacing={2} useFlexGap sx={{ ...stickyEditorBarSx, alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <Box>
           <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
             <Typography variant="h4" component="h1">{draft.title || saved.title}</Typography>

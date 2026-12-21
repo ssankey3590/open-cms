@@ -85,6 +85,7 @@ import { usePresence } from './usePresence';
 import { formatWhen, scheduledActionLabel } from '../../utils/scheduleTime';
 import { TranslationEditor } from './TranslationEditor';
 import { VersionChanges } from './VersionChanges';
+import { stickyEditorBarSx, stickyMaxHeight, stickyTopFor } from '../../utils/stickyLayout';
 import { stageColor } from './stages';
 
 const AUTOSAVE_DELAY_MS = 1200;
@@ -664,7 +665,7 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
     <ReferenceContext.Provider value={references}>
       <AssetContext.Provider value={assets}><DiagramContext.Provider value={diagrams}>
         <Stack spacing={3}>
-          <Stack direction="row" spacing={2} useFlexGap sx={{ alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <Stack direction="row" spacing={2} useFlexGap sx={{ ...stickyEditorBarSx, alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap' }}>
             <Box>
               <Stack direction="row" spacing={1.5} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
                 {showNav && (
@@ -785,11 +786,11 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
               // On wide screens, a drawer docked beside the form or the document (open at first),
               // which stays in sight as the page scrolls; closing it gives them its room.
               <Box sx={{
-                position: 'sticky', top: 16, flexShrink: 0, overflow: 'hidden', width: navOpen ? NAV_WIDTH + 24 : 0,
+                position: 'sticky', top: stickyTopFor('editorSidebar'), flexShrink: 0, overflow: 'hidden', width: navOpen ? NAV_WIDTH + 24 : 0,
                 transition: theme => theme.transitions.create('width', { duration: navOpen ? theme.transitions.duration.enteringScreen : theme.transitions.duration.leavingScreen }),
               }}>
                 <Drawer variant="persistent" anchor="left" open={navOpen} slotProps={{ paper: { sx: {
-                  position: 'relative', zIndex: 'auto', width: NAV_WIDTH, height: 'auto', maxHeight: 'calc(100vh - 32px)', overflowY: 'auto',
+                  position: 'relative', zIndex: 'auto', width: NAV_WIDTH, height: 'auto', maxHeight: stickyMaxHeight('editorSidebar'), overflowY: 'auto',
                   border: 1, borderColor: 'divider', borderRadius: 2.5, bgcolor: 'background.paper', p: 1.25,
                 } } }}>
                   {stepsNav}
@@ -841,6 +842,7 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
                   maxLeftPercent={72}
                   ariaLabel="Resize document preview"
                   stickyRight
+                  rightStickyTop={stickyTopFor('editorSidebar')}
                   left={formPane}
                   right={(
                     <DocumentPanel

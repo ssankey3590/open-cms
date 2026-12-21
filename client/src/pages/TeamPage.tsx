@@ -70,7 +70,7 @@ export function TeamPage() {
       </Stack>
       {team.data.description && <Typography color="text.secondary" sx={{ mb: 2 }}>{team.data.description}</Typography>}
 
-      <Tabs tabs={tabs} active={active} onChange={setTab} />
+      <Tabs tabs={tabs} active={active} onChange={setTab} sticky />
       {active === 'projects' && <TeamProjects teamId={team.data.id} isAdmin={isAdmin} inheritedRoleLabel={inheritedRoleLabel} />}
       {active === 'members' && <TeamMembers teamId={team.data.id} myRole={myRole} />}
       {active === 'sections' && <TeamSections teamId={team.data.id} isAdmin={isAdmin} />}

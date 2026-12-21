@@ -31,6 +31,7 @@ import { appendBlock, blockKey, blockSummary, getBlock, issueBlock, moveBlock, n
 import { itemFields, pathOptions, scopesAt } from '../../utils/templatePaths';
 import { previewImages } from '../../utils/documentImages';
 import { renderDocumentPreviewHtml } from '../../utils/previewSplit';
+import { stickyEditorBarSx, stickyTopFor } from '../../utils/stickyLayout';
 import { useApi } from '../../utils/useApi';
 import { useDebounced } from '../../utils/useDebounced';
 import { BlockSettings } from './BlockSettings';
@@ -150,7 +151,7 @@ function Editor({ projectId, saved, contentType, schema, canEdit, onSaved, onRel
 
   return (
     <Stack spacing={3}>
-      <Stack direction="row" spacing={2} sx={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
+      <Stack direction="row" spacing={2} useFlexGap sx={{ ...stickyEditorBarSx, alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <Box>
           <Stack direction="row" spacing={1.5} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
             <Typography variant="h4" component="h1">{draft.name || saved.name}</Typography>
@@ -185,6 +186,7 @@ function Editor({ projectId, saved, contentType, schema, canEdit, onSaved, onRel
         maxLeftPercent={72}
         ariaLabel="Resize template preview"
         stickyRight
+        rightStickyTop={stickyTopFor('editorSidebar')}
         left={(
           <Stack spacing={3} sx={{ minWidth: 0 }}>
             <Card title="Blocks">

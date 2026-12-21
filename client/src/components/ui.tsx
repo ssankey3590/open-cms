@@ -14,6 +14,7 @@ import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import MuiTabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
+import { STICKY_Z_INDEX, stickyTopFor } from '../utils/stickyLayout';
 
 // The app's own compositions of MUI components, shared by the pages.
 
@@ -108,18 +109,19 @@ export function EmptyState({ icon, children }: { icon?: ReactNode; children: Rea
   );
 }
 
-export function Tabs<T extends string>({ tabs, active, onChange }: {
+export function Tabs<T extends string>({ tabs, active, onChange, sticky = false }: {
   tabs: { id: T; label: string; icon?: ReactElement }[];
   active: T;
   onChange: (id: T) => void;
+  sticky?: boolean;
 }) {
-  return (
+  const tabsEl = (
     <MuiTabs
       value={active}
       onChange={(_, id: T) => onChange(id)}
       variant="scrollable"
       scrollButtons="auto"
-      sx={{ borderBottom: 1, borderColor: 'divider', mb: 3 }}
+      sx={{ borderBottom: 1, borderColor: 'divider', mb: sticky ? 0 : 3 }}
     >
       {tabs.map(t => (
         <Tab
@@ -132,6 +134,21 @@ export function Tabs<T extends string>({ tabs, active, onChange }: {
         />
       ))}
     </MuiTabs>
+  );
+  if (!sticky) return tabsEl;
+  return (
+    <Box
+      sx={{
+        position: 'sticky',
+        top: stickyTopFor('tabs'),
+        zIndex: STICKY_Z_INDEX.subBar,
+        bgcolor: 'background.default',
+        pt: 0.5,
+        mb: 3,
+      }}
+    >
+      {tabsEl}
+    </Box>
   );
 }
 

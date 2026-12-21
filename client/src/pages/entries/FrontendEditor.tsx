@@ -22,6 +22,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import { ResizableSplit } from '../../components/ResizableSplit';
 import { Muted } from '../../components/ui';
 import type { Environment } from '../../types/api';
+import { stickyMaxHeight, stickyTopFor } from '../../utils/stickyLayout';
 import { FieldPanel, PathList } from './DocumentEditor';
 
 type PreviewWidth = 'desktop' | 'tablet' | 'mobile';
@@ -150,6 +151,7 @@ export function FrontendEditor({ entryId, contentTypeUid, version, locale, urlPa
         maxLeftPercent={78}
         ariaLabel="Resize frontend preview"
         stickyRight
+        rightStickyTop={stickyTopFor('editorSidebar')}
         left={(
           <Paper variant="outlined" sx={{ borderRadius: 2.5, overflow: 'hidden', bgcolor: 'action.hover', display: 'flex', justifyContent: 'center', minHeight: 680 }}>
             {url ? (
@@ -173,7 +175,7 @@ export function FrontendEditor({ entryId, contentTypeUid, version, locale, urlPa
         )}
         right={(
           <Paper component="aside" aria-label={selected ? 'Edit field' : 'Frontend preview'} variant="outlined"
-            sx={{ p: 2, borderRadius: 2.5, maxHeight: { md: 'calc(100vh - 48px)' }, overflowY: 'auto' }}>
+            sx={{ p: 2, borderRadius: 2.5, maxHeight: { md: stickyMaxHeight('editorSidebar') }, overflowY: 'auto' }}>
             {selected ? (
               <FieldPanel
                 key={`${formKey}:${selected}`}
