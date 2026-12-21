@@ -1,15 +1,13 @@
-import { useId, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import {
   NUMBER_FORMAT_MAX, NUMBER_STYLES, NUMBER_STYLE_LABELS, OUTPUT_FORMATS, OUTPUT_FORMAT_LABELS, TEXT_STYLES, TEXT_STYLE_LABELS,
   type FieldDef, type HeadingNumbering, type NumberStyle, type TemplateBlock, type TemplateIssue,
 } from '@opencms/shared';
 import CloseIcon from '@mui/icons-material/Close';
-import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import Accordion from '@mui/material/Accordion';
-import AccordionDetails from '@mui/material/AccordionDetails';
-import AccordionSummary from '@mui/material/AccordionSummary';
+import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Chip from '@mui/material/Chip';
 import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -17,6 +15,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { PlaceAfterField } from '../../components/PlaceAfterField';
 import { CheckboxField, ErrorText, Muted } from '../../components/ui';
+import type { TemplateVariable, TemplateVariablesCatalog } from '../../utils/templatePaths';
 
 interface Props {
   block: TemplateBlock;
@@ -26,6 +25,7 @@ interface Props {
   onPlace: (after: number) => void;                // moves it after the sibling at that index (-1: first)
   issues: TemplateIssue[];
   paths: { values: string[]; lists: string[] };   // available here (see templatePaths.ts)
+  variables: TemplateVariablesCatalog;
   itemFields: FieldDef[];                          // subfields of the block's list, for a diagram
   canEdit: boolean;
 }
@@ -37,14 +37,79 @@ const opt = (v: string) => (v === '' ? undefined : v);
 const twoColumns = { display: 'grid', gap: 2, gridTemplateColumns: { sm: '1fr 1fr' } } as const;
 const code = { fontFamily: 'monospace' } as const;
 
-export function BlockSettings({ block: b, onChange, siblings, index, onPlace, issues, paths, itemFields, canEdit }: Props) {
+export function BlockSettings({ block: b, onChange, siblings, index, onPlace, issues, paths, variables, itemFields, canEdit }: Props) {
   const set = (patch: object) => onChange({ ...b, ...patch } as TemplateBlock);
-  const listId = useId();
   const disabled = !canEdit;
 
-  const pathInput = (label: string) => 'path' in b && (
-    <TextField label={label} value={b.path ?? ''} disabled={disabled} onChange={e => set({ path: e.target.value.trim() || undefined })} placeholder="field uid"
-      slotProps={{ htmlInput: { list: listId } }} />
+  const allValueVars: TemplateVariable[] = [
+    ...variables.inScope,
+    ...variables.fields,
+    ...variables.lists,
+  ];
+  const uniqueByPath = (items: TemplateVariable[]) => {
+    const seen = new Set<string>();
+    return items.filter(v => (seen.has(v.path) ? false : (seen.add(v.path), true)));
+  };
+  const valueOptions = uniqueByPath(allValueVars);
+  const listOptions = uniqueByPath(variables.lists);
+
+  const renderVariablePicker = (
+    label: string,
+    value: string,
+    options: TemplateVariable[],
+    onPick: (next: string) => void,
+    placeholder = 'Choose or type a variable path',
+  ) => (
+    <Autocomplete<TemplateVariable, false, false, true>
+      freeSolo
+      autoHighlight
+      openOnFocus
+      disabled={disabled}
+      options={options}
+      inputValue={value}
+      value={options.find(o => o.path === value) ?? value}
+      getOptionLabel={o => (typeof o === 'string' ? o : o.path)}
+      filterOptions={(opts, state) => {
+        const q = state.inputValue.trim().toLowerCase();
+        if (!q) return opts;
+        return opts.filter(o =>
+          o.path.toLowerCase().includes(q)
+          || o.label.toLowerCase().includes(q)
+          || o.fieldType.toLowerCase().includes(q));
+      }}
+      onInputChange={(_, next, reason) => {
+        if (reason === 'input' || reason === 'clear') onPick(next.trim());
+      }}
+      onChange={(_, next) => {
+        if (!next) onPick('');
+        else onPick(typeof next === 'string' ? next.trim() : next.path);
+      }}
+      renderOption={(props, option) => {
+        const { key, ...rest } = props;
+        return (
+          <Box component="li" key={key} {...rest} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, width: '100%' }}>
+            <Box sx={{ minWidth: 0 }}>
+              <Typography variant="body2" noWrap sx={{ fontWeight: 500 }}>{option.label}</Typography>
+              <Typography component="code" variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace', display: 'block' }}>
+                {option.path}
+              </Typography>
+            </Box>
+            <Chip size="small" variant="outlined" label={option.fieldType} sx={{ height: 20, fontSize: '0.68rem', flexShrink: 0 }} />
+          </Box>
+        );
+      }}
+      renderInput={params => (
+        <TextField {...params} label={label} placeholder={placeholder} />
+      )}
+    />
+  );
+
+  const pathInput = (label: string, mode: 'list' | 'value' = 'list', allowUndefined = true) => 'path' in b && renderVariablePicker(
+    label,
+    b.path ?? '',
+    mode === 'list' ? listOptions : valueOptions,
+    next => set({ path: allowUndefined ? (next || undefined) : next }),
+    mode === 'list' ? 'Select a list variable' : 'Select a field variable',
   );
   // For the block types that have an emptyText.
   const emptyText = (label = 'When empty, show') => (
@@ -87,8 +152,7 @@ export function BlockSettings({ block: b, onChange, siblings, index, onPlace, is
     case 'richText':
       body = (
         <>
-          <TextField label="Rich text or Markdown field" value={b.path} disabled={disabled} onChange={e => set({ path: e.target.value.trim() })} placeholder="field uid"
-            slotProps={{ htmlInput: { list: listId } }} />
+          {pathInput('Rich text or Markdown field', 'value', false)}
           {emptyText()}
         </>
       );
@@ -96,8 +160,7 @@ export function BlockSettings({ block: b, onChange, siblings, index, onPlace, is
     case 'image':
       body = (
         <>
-          <TextField label="Image field" value={b.path} disabled={disabled} onChange={e => set({ path: e.target.value.trim() })} placeholder="field uid"
-            slotProps={{ htmlInput: { list: listId } }} />
+          {pathInput('Image field', 'value', false)}
           <Box sx={twoColumns}>
             <TextField label="Width (% of the text width)" type="number" value={b.width ?? 100} disabled={disabled}
               onChange={e => set({ width: e.target.value === '' || Number(e.target.value) === 100 ? undefined : Number(e.target.value) })}
@@ -210,8 +273,7 @@ export function BlockSettings({ block: b, onChange, siblings, index, onPlace, is
     case 'tableField':
       body = (
         <>
-          <TextField label="Table field" value={b.path} disabled={disabled} onChange={e => set({ path: e.target.value.trim() })} placeholder="field uid"
-            slotProps={{ htmlInput: { list: listId } }} />
+          {pathInput('Table field', 'value', false)}
           <Box sx={twoColumns}>
             {emptyText('With no rows, show')}
             <TextField label="Empty cells show" value={b.emptyCell ?? ''} disabled={disabled} onChange={e => set({ emptyCell: opt(e.target.value) })} placeholder="(nothing)" />
@@ -231,19 +293,36 @@ export function BlockSettings({ block: b, onChange, siblings, index, onPlace, is
         </Box>
       );
       break;
-    case 'if':
+    case 'if': {
+      const matchedBlockVar = variables.inScope.find(v => v.path === b.path && v.blockTypes?.length);
       body = (
         <>
           <Box sx={twoColumns}>
-            <TextField label="Field" value={b.path} disabled={disabled} onChange={e => set({ path: e.target.value.trim() })}
-              slotProps={{ htmlInput: { list: listId } }} />
+            {pathInput('Field', 'value', false)}
             <TextField label="Equals" value={b.equals ?? ''} disabled={disabled} onChange={e => set({ equals: opt(e.target.value) })}
               placeholder="(any value)" helperText="A choice’s stored value, or for item.$block a block type’s uid" />
           </Box>
+          {matchedBlockVar?.blockTypes && canEdit && (
+            <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+              <Typography variant="caption" color="text.secondary">Block types:</Typography>
+              {matchedBlockVar.blockTypes.map(bt => (
+                <Chip
+                  key={bt.uid}
+                  size="small"
+                  clickable
+                  color={b.equals === bt.uid ? 'primary' : 'default'}
+                  variant={b.equals === bt.uid ? 'filled' : 'outlined'}
+                  label={`${bt.displayName} (${bt.uid})`}
+                  onClick={() => set({ equals: bt.uid })}
+                />
+              ))}
+            </Stack>
+          )}
           <CheckboxField label={b.equals === undefined ? 'Show when it is empty instead' : 'Show when it isn’t that value instead'} checked={!!b.not} disabled={disabled} onChange={e => set({ not: e.target.checked || undefined })} />
         </>
       );
       break;
+    }
     case 'diagram':
       body = (
         <>
@@ -287,25 +366,8 @@ export function BlockSettings({ block: b, onChange, siblings, index, onPlace, is
         </TextField>
         <PlaceAfterField labels={siblings} index={index} onPlace={onPlace} disabled={disabled} />
       </Box>
-      <datalist id={listId}>
-        {(b.type === 'if' || b.type === 'richText' || b.type === 'image' || b.type === 'tableField' ? paths.values : paths.lists).map(p => <option key={p} value={p} />)}
-      </datalist>
-      {(b.type === 'heading' || b.type === 'text' || b.type === 'table' || b.type === 'diagram' || b.type === 'image') && paths.values.length > 0 && (
-        <Accordion variant="outlined" disableGutters>
-          <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-            <Typography variant="body2">Placeholders you can use here</Typography>
-          </AccordionSummary>
-          <AccordionDetails>
-            <Typography variant="caption" component="p" color="text.secondary" sx={{ lineHeight: 2 }}>
-              {paths.values.map(p => (
-                <Box key={p} component="code" sx={{ ...code, mr: 1, px: 0.5, borderRadius: 0.5, bgcolor: 'action.hover', color: 'text.primary' }}>{`{{${p}}}`}</Box>
-              ))}
-            </Typography>
-            <Typography variant="caption" component="p" color="text.secondary" sx={{ mt: 0.5 }}>
-              Add a fallback after a bar: <Box component="code" sx={code}>{'{{field|—}}'}</Box>.
-            </Typography>
-          </AccordionDetails>
-        </Accordion>
+      {paths.values.length === 0 && paths.lists.length === 0 && (
+        <Muted>This content type has no fields yet.</Muted>
       )}
     </Stack>
   );

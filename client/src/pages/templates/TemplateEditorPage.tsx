@@ -28,7 +28,7 @@ import { Card, ErrorText, Loading, Muted } from '../../components/ui';
 import type { ContentType, DocumentTemplate, Entry, EntryList, GlobalField, InvalidTemplateDetails, ProjectAccess } from '../../types/api';
 import { ApiError, api, errorCode, errorMessage } from '../../utils/api';
 import { appendBlock, blockKey, blockSummary, getBlock, issueBlock, moveBlock, newBlock, placeBlock, removeBlock, siblingBlocks, updateBlock, type BlockPath } from '../../utils/blockTree';
-import { itemFields, pathOptions, scopesAt } from '../../utils/templatePaths';
+import { applyVariableToBlock, itemFields, pathOptions, scopesAt, templateVariables, type TemplateVariable } from '../../utils/templatePaths';
 import { previewImages } from '../../utils/documentImages';
 import { renderDocumentPreviewHtml } from '../../utils/previewSplit';
 import { stickyEditorBarSx, stickyTopFor } from '../../utils/stickyLayout';
@@ -37,6 +37,7 @@ import { useDebounced } from '../../utils/useDebounced';
 import { BlockSettings } from './BlockSettings';
 import { BlockTree } from './BlockTree';
 import { FileTemplate } from './FileTemplate';
+import { VariablesPanel } from './VariablesPanel';
 
 export function TemplateEditorPage() {
   const { projectId, templateId } = useParams<{ projectId: string; templateId: string }>();
@@ -146,8 +147,15 @@ function Editor({ projectId, saved, contentType, schema, canEdit, onSaved, onRel
   }
 
   const block = selected ? getBlock(draft.layout, selected) : undefined;
-  const scopes = selected ? scopesAt(draft.layout, selected, schema) : [];
+  const scopes = useMemo(() => (selected ? scopesAt(draft.layout, selected, schema) : []), [draft.layout, selected, schema]);
+  const variables = useMemo(() => templateVariables(schema, scopes, block), [schema, scopes, block]);
   const general = issuesByBlock.get('') ?? [];
+
+  function handleApplyVariable(variable: TemplateVariable) {
+    if (!selected || !block || !canEdit) return;
+    const updated = applyVariableToBlock(block, variable);
+    if (updated) setLayout(updateBlock(draft.layout, selected, () => updated));
+  }
 
   return (
     <Stack spacing={3}>
@@ -214,12 +222,20 @@ function Editor({ projectId, saved, contentType, schema, canEdit, onSaved, onRel
                   index={selected[selected.length - 1]!}
                   onPlace={after => place(selected, after)}
                   issues={issuesByBlock.get(blockKey(selected)) ?? []}
-                  paths={pathOptions(schema, scopes)}
+                  paths={pathOptions(schema, scopes, block)}
+                  variables={variables}
                   itemFields={'path' in block && block.path ? itemFields(block.path, schema, scopes) : []}
                   canEdit={canEdit}
                 />
               </Card>
             )}
+
+            <VariablesPanel
+              catalog={variables}
+              selectedBlock={block}
+              canEdit={canEdit}
+              onApply={handleApplyVariable}
+            />
 
             <PageAndTheme draft={draft} setDraft={setDraft} canEdit={canEdit} />
           </Stack>
