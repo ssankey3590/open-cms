@@ -121,18 +121,22 @@ describe('deleting a team', () => {
 });
 
 describe('deleting a project', () => {
-  it('is for owners only, and needs the project slug as confirmation', async () => {
-    const { orgAdmin, teamOwner, owner, team, project } = await setup();
+  it('is for project owners, team owners, and org admins only, and needs the project slug as confirmation', async () => {
+    const { orgAdmin, teamOwner, teamAdmin, owner, team, project } = await setup();
     const admin = await createUser();
     await collections().projectMembers.insertOne({
       _id: new ObjectId(), projectId: project._id, userId: admin._id, role: 'admin', addedBy: owner._id, createdAt: new Date(), updatedAt: new Date(),
     });
     await collections().teamMembers.insertOne({ _id: new ObjectId(), teamId: team._id, userId: admin._id, teamRole: 'member', createdAt: new Date() });
 
-    // Not admins, nor team owners and org admins who aren't project owners.
-    for (const who of [admin, teamOwner, orgAdmin]) {
+    // Project admins and non-owner team admins cannot delete a project.
+    for (const who of [admin, teamAdmin]) {
       expect((await api().delete(`/api/projects/${project._id}`).set('Cookie', await cookieFor(who)).send({ confirm: project.slug })).status).toBe(403);
       expect((await api().get(`/api/projects/${project._id}/deletion`).set('Cookie', await cookieFor(who))).status).toBe(403);
+    }
+    // Team owners and org admins inherit project owner permissions (including project.delete).
+    for (const who of [teamOwner, orgAdmin]) {
+      expect((await api().get(`/api/projects/${project._id}/deletion`).set('Cookie', await cookieFor(who))).status).toBe(200);
     }
     const none = await api().delete(`/api/projects/${project._id}`).set('Cookie', await cookieFor(owner));
     expect(none.status).toBe(400);

@@ -2,8 +2,10 @@ Feature: Projects
   A project is where content lives, and the boundary between teams' work. Team admins
   create projects and appoint their first owner. People see only the projects they're
   members of: anyone else is told the project doesn't exist, so its existence isn't
-  revealed. Team admins oversee all their team's projects (members, settings and the audit
-  log) without seeing content unless they're also members.
+  revealed. Hierarchy precedence is Org > Team > Project: team admins have full admin
+  access (including entries and content) on all their team's projects, team owners have full
+  project owner access on all their team's projects, and org admins act as team owners and
+  project owners across the whole organization.
 
   Background:
     Given a team "Docs" with members:
@@ -136,17 +138,17 @@ Feature: Projects
     And the permissions listed include "entries.read, entries.update.any, entries.approve"
     And the permissions listed don't include "members.manage, settings.manage, audit.read, entries.publish.any"
 
-  Scenario: Team admins oversee projects they aren't members of, without seeing content
+  Scenario: Team admins have full project admin access on projects they aren't members of
     Given a project "Handbook" in team "Docs" with members:
       | name        | role  |
       | Olive Owner | owner |
     When "Tara Admin" checks what they may do in the project
     Then the response contains:
       """
-      { "role": null, "isTeamAdmin": true }
+      { "role": null, "isTeamAdmin": true, "isTeamOwner": false, "isOrgAdmin": false }
       """
-    And the permissions listed include "members.manage, settings.manage, audit.read"
-    And the permissions listed don't include "entries.read, content_types.manage, project.delete"
+    And the permissions listed include "members.manage, settings.manage, audit.read, entries.read, entries.update.any, entries.delete.any, content_types.manage"
+    And the permissions listed don't include "roles.manage, project.delete"
     When "Tara Admin" sends GET "/api/projects/{project}/members"
     Then the request succeeds
     When "Tara Admin" sends GET "/api/projects/{project}/audit"
@@ -157,9 +159,9 @@ Feature: Projects
       """
     Then the request succeeds
     When "Tara Admin" sends GET "/api/projects/{project}/entries"
-    Then the request is refused with status 403
+    Then the request succeeds
 
-  Scenario: Org admins oversee every project the same way
+  Scenario: Org admins have full project owner access on every project, even when not on the team
     Given an org admin "Ada Admin"
     And a project "Handbook" in team "Docs" with members:
       | name        | role  |
@@ -167,6 +169,8 @@ Feature: Projects
     When "Ada Admin" checks what they may do in the project
     Then the response contains:
       """
-      { "role": null, "isTeamAdmin": true }
+      { "role": null, "isTeamAdmin": true, "isTeamOwner": true, "isOrgAdmin": true }
       """
-    And the permissions listed don't include "entries.read"
+    And the permissions listed include "entries.read, entries.update.any, entries.delete.any, content_types.manage, roles.manage, project.delete"
+    When "Ada Admin" sends GET "/api/projects/{project}/entries"
+    Then the request succeeds

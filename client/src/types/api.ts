@@ -159,6 +159,8 @@ export interface ProjectAccess {
   role: MemberRole | null;
   roleName: string | null;
   isTeamAdmin: boolean;
+  isTeamOwner?: boolean;
+  isOrgAdmin?: boolean;
   permissions: Permission[];
   contentTypes: string[] | null;   // entry permissions apply only to these; null: all
 }

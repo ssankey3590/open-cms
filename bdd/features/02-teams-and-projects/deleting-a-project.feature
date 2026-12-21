@@ -1,9 +1,10 @@
 Feature: Deleting a project
-  Project owners can delete a project with everything in it: entries and their history,
+  Project owners — as well as team owners and org admins through Org > Team > Project
+  precedence — can delete a project with everything in it: entries and their history,
   content types, templates, assets and other files, environments, delivery tokens,
-  webhooks and the audit log. No one else can, not even team owners or org admins who
-  aren't owners of the project. It can't be undone, so the app first shows what will go,
-  then asks for the project's slug. The team and its other projects stay.
+  webhooks and the audit log. Project admins and non-owner team admins cannot. It can't be
+  undone, so the app first shows what will go, then asks for the project's slug. The team
+  and its other projects stay.
 
   Background:
     Given an org admin "Ada Admin"
@@ -32,7 +33,7 @@ Feature: Deleting a project
       }
       """
 
-  Scenario Outline: Only the project's owners delete it
+  Scenario Outline: Project admins and non-owner team admins cannot delete a project
     When "<who>" asks what deleting the project "Handbook" would delete
     Then the request is refused with status 403
     When "<who>" deletes the project "Handbook", confirming with its slug
@@ -44,6 +45,17 @@ Feature: Deleting a project
       | who        |
       | Adam Admin |
       | Al Admin   |
+
+  Scenario Outline: Team owners and org admins can delete a project in their scope
+    When "<who>" asks what deleting the project "Handbook" would delete
+    Then the request succeeds
+    When "<who>" deletes the project "Handbook", confirming with its slug
+    Then the request succeeds with status 204
+    When "Olive Owner" views the project "Handbook"
+    Then the request is refused with status 404
+
+    Examples:
+      | who        |
       | Tess Owner |
       | Ada Admin  |
 

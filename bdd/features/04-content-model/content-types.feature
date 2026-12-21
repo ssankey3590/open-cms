@@ -205,7 +205,9 @@ Feature: Content types
     When "Adam Admin" creates a content type titled "Article"
     Then the request succeeds with status 201
 
-  Scenario: Team admins who aren't in the project don't see its content types
+  Scenario: Team admins who aren't in the project can view and manage its content types
     Given "Tina Teamadmin" is a team admin of "Website team"
     When "Tina Teamadmin" lists the content types
-    Then the request is refused with status 403
+    Then the request succeeds
+    When "Tina Teamadmin" creates a content type titled "Guide"
+    Then the request succeeds with status 201

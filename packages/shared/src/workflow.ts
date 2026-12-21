@@ -50,15 +50,17 @@ export function canUnpublishEntry(perms: Perms, isOwn: boolean): boolean {
   return has(perms, 'entries.unpublish.any') || (isOwn && has(perms, 'entries.unpublish.own'));
 }
 
+export type StageRole = MemberRole | readonly MemberRole[] | null | undefined;
+
 export interface Transition {
   from: WorkflowStage;
   to: WorkflowStage;
   label: string;
   // Moving here needs the entry to pass full validation (required fields filled in).
   requiresValid: boolean;
-  // role: the caller's project role, for custom stages; null when they have none (or the
-  // entry's content type is outside their role's).
-  allowed: (perms: Perms, isOwn: boolean, role?: MemberRole | null) => boolean;
+  // role: the caller's effective project role(s), for custom stages; null when they have none
+  // (or the entry's content type is outside their role's).
+  allowed: (perms: Perms, isOwn: boolean, role?: StageRole) => boolean;
 }
 
 export const TRANSITIONS: readonly Transition[] = [
@@ -90,7 +92,11 @@ export function stageLabel(stage: WorkflowStage | string, stages: readonly Custo
   return STAGE_LABELS[stage as BuiltInStage] ?? stages.find(s => s.key === stage)?.name ?? 'Removed stage';
 }
 
-const mayMove = (roles: readonly MemberRole[], role: MemberRole | null | undefined) => role === 'owner' || (!!role && roles.includes(role));
+const mayMove = (roles: readonly MemberRole[], role: StageRole): boolean => {
+  if (!role) return false;
+  const list = Array.isArray(role) ? role : [role];
+  return list.includes('owner') || list.some(r => roles.includes(r));
+};
 
 // The moves between the stages: TRANSITIONS without stages of its own. With them, an entry in
 // review is sent on to the first one (by its "moved in by" roles) instead of being approved;
@@ -119,7 +125,7 @@ export function workflowTransitions(stages: readonly CustomStage[] = []): Transi
 
 export interface StageOptions {
   stages?: readonly CustomStage[] | undefined;
-  role?: MemberRole | null | undefined;
+  role?: StageRole;
 }
 
 export function findTransition(from: WorkflowStage, to: WorkflowStage, stages: readonly CustomStage[] = []): Transition | undefined {

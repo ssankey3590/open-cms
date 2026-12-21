@@ -109,9 +109,12 @@ describe('custom workflow stages', () => {
     expect(allowedTransitions('stage:legal', perms.admin, false, { stages, role: null })).toEqual([]);
   });
 
-  it('works with custom roles', () => {
+  it('works with custom roles and multiple effective roles', () => {
     const lawyer: CustomStage = { ...legal, leave: ['custom:lawyer'] };
     expect(allowedTransitions('stage:legal', [], false, { stages: [lawyer], role: 'custom:lawyer' }).map(t => t.to)).toEqual(['approved', 'draft']);
+    expect(allowedTransitions('stage:legal', [], false, { stages: [lawyer], role: ['admin', 'custom:lawyer'] }).map(t => t.to)).toEqual(['approved', 'draft']);
+    expect(allowedTransitions('stage:legal', [], false, { stages, role: ['admin', 'subscriber'] }).map(t => t.to)).toEqual(['stage:brand', 'draft']);
+    expect(allowedTransitions('stage:legal', [], false, { stages, role: ['owner'] }).map(t => t.to)).toEqual(['stage:brand', 'draft']);
   });
 
   it('keeps an entry in its stage when it is edited', () => {

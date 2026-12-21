@@ -141,7 +141,7 @@ async function run(s: ScheduledActionDoc): Promise<string | null> {
   const project = await projects.findOne({ _id: s.projectId });
   if (!project) return 'The project no longer exists';
   const access = await projectAccessFor({ id: user._id, orgRole: user.orgRole }, project);
-  if (!access?.role) return `${user.name} is no longer in the project`;
+  if (!access) return `${user.name} is no longer in the project`;
   const entry = await repos.entries.findOne({ _id: s.entryId });
   if (!entry) return 'The entry no longer exists';
   if (entry.deletedAt) return 'The entry is in the Trash';

@@ -215,10 +215,10 @@ describe('Live Project Overview Dashboard', () => {
     const editorRes = await api().get(`${base}/overview`).set('Cookie', editorCookie).expect(200);
     expect(editorRes.body.waitingForReview.count).toBe(0);
 
-    // Non-member team admin has no entries.read: entries/waitingForReview/stalePublished are null, recentActivity is present
+    // Non-member team admin inherits full admin permissions including entries.read and entries.approve
     const teamAdminRes = await api().get(`${base}/overview`).set('Cookie', teamAdminCookie).expect(200);
-    expect(teamAdminRes.body.entries).toBeNull();
-    expect(teamAdminRes.body.waitingForReview).toBeNull();
+    expect(teamAdminRes.body.entries.total).toBe(3);
+    expect(teamAdminRes.body.waitingForReview.count).toBe(1);
     expect(teamAdminRes.body.recentActivity).not.toBeNull();
   });
 });

@@ -270,7 +270,7 @@ async function runScheduled(r: ReleaseDoc): Promise<ReleaseFailure | null> {
   const project = await projects.findOne({ _id: r.projectId });
   if (!project) return null;
   const access = await projectAccessFor({ id: user._id, orgRole: user.orgRole }, project);
-  if (!access?.role) return failed(`${user.name} is no longer in the project`);
+  if (!access) return failed(`${user.name} is no longer in the project`);
   if (!access.permissions.has('releases.manage')) return failed(`${user.name} may no longer manage releases`);
   try {
     const result = await attempt(r, access, user._id, { scheduled: true });
