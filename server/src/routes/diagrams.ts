@@ -4,6 +4,7 @@ import { DIAGRAM_ID_PATTERN, DIAGRAM_LIMITS, diagramXmlProblem } from '@opencms/
 import { collections } from '../db/mongo';
 import { forProject } from '../db/projectScope';
 import { badRequest, notFound } from '../http/errors';
+import { publicDiagramRateLimit } from '../http/rateLimit';
 import { parseId } from '../http/validate';
 import { requireAnyPermission, requirePermission } from '../middleware/access';
 import { DiagramRenderError, diagramImages, diagramPng, ensureRender, publicDiagramUrl, validDiagramSignature } from '../services/diagrams';
@@ -42,6 +43,8 @@ export default router;
 // Mounted at /v1/diagrams: a render's PNG, at a signed URL anyone can load (see
 // publicDiagramUrl). The URL names the diagram's content, so it can be cached forever.
 export const publicDiagrams = Router();
+
+publicDiagrams.use(publicDiagramRateLimit);
 
 publicDiagrams.get('/:projectId/:id/:file', async (req: Request<{ projectId: string; id: string; file: string }>, res: Response) => {
   const sig = req.params.file.replace(/\.png$/, '');
