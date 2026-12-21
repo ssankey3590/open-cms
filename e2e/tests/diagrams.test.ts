@@ -50,15 +50,31 @@ const flowXml = (start: string) => `<mxfile><diagram id="p1" name="Page-1"><mxGr
 let projectId = '';
 let entryId = '';
 
+// draw.io 33 renamed the Extras menu to Settings and switched labels to sentence case;
+// matching both keeps the suite green across both 32.x and 33.x releases.
+const SAVE_AND_EXIT = '//*[normalize-space()="Save & exit" or normalize-space()="Save & Exit"]';
+const SETTINGS_MENU = '//*[contains(@class,"geMenubar")]//*[normalize-space()="Settings" or normalize-space()="Extras"]';
+const EDIT_DIAGRAM_ITEM = '//*[contains(@class,"mxPopupMenu")]//*[starts-with(normalize-space(),"Edit diagram") or starts-with(normalize-space(),"Edit Diagram")]';
+
 // The editor's frame, once draw.io has loaded in it.
 async function editorFrame(): Promise<Frame> {
   const handle = await page.waitForSelector('iframe[title="draw.io editor"]', { timeout: 10_000 });
   const frame = (await handle!.contentFrame())!;
-  await frame.waitForSelector('::-p-xpath(//*[normalize-space()="Save & Exit"])', { timeout: 30_000 });
+  await frame.waitForSelector(`::-p-xpath(${SAVE_AND_EXIT})`, { timeout: 30_000 });
   return frame;
 }
 
 const inFrame = (frame: Frame, xpathQuery: string) => frame.waitForSelector(`::-p-xpath(${xpathQuery})`, { timeout: 10_000 }) as Promise<ElementHandle>;
+
+// Pastes the diagram's XML in draw.io's Settings (formerly Extras) → Edit diagram dialog, then saves and exits.
+async function pasteAndSaveDiagram(frame: Frame, xml: string) {
+  await (await inFrame(frame, SETTINGS_MENU)).click();
+  await (await inFrame(frame, EDIT_DIAGRAM_ITEM)).click();
+  const box = await inFrame(frame, '//textarea');
+  await box.evaluate((t, x) => { (t as HTMLTextAreaElement).value = x; }, xml);
+  await (await inFrame(frame, '//button[normalize-space()="Apply"]')).click();
+  await (await inFrame(frame, SAVE_AND_EXIT)).click();
+}
 
 // The picture the form shows, once it has loaded.
 const pictureSrc = () => page.waitForFunction(() => {
@@ -83,13 +99,7 @@ describe.skipIf(!inject('drawio'))('diagram fields', () => {
 
     await ui.click(page, 'Draw diagram');
     const frame = await editorFrame();
-    // Paste the diagram's XML in draw.io's own Extras → Edit Diagram, then Save & Exit.
-    await (await inFrame(frame, '//*[contains(@class,"geMenubar")]//*[normalize-space()="Extras"]')).click();
-    await (await inFrame(frame, '//*[contains(@class,"mxPopupMenu")]//*[starts-with(normalize-space(),"Edit Diagram")]')).click();
-    const box = await inFrame(frame, '//textarea');
-    await box.evaluate((t, x) => { (t as HTMLTextAreaElement).value = x; }, flowXml('Start'));
-    await (await inFrame(frame, '//button[normalize-space()="Apply"]')).click();
-    await (await inFrame(frame, '//*[normalize-space()="Save & Exit"]')).click();
+    await pasteAndSaveDiagram(frame, flowXml('Start'));
 
     await page.waitForSelector('iframe[title="draw.io editor"]', { hidden: true, timeout: 15_000 });
     expect(await pictureSrc()).toMatch(new RegExp(`/v1/diagrams/${projectId}/[a-f0-9]{64}/`));
@@ -180,12 +190,7 @@ describe.skipIf(!inject('drawio'))('diagrams in rich text', () => {
     await (await page.waitForSelector('::-p-aria(Diagram \\(draw.io\\))'))!.click();
     await (await page.waitForSelector('::-p-xpath(//*[@role="menuitem"][normalize-space()="Draw a new diagram"])'))!.click();
     const frame = await editorFrame();
-    await (await inFrame(frame, '//*[contains(@class,"geMenubar")]//*[normalize-space()="Extras"]')).click();
-    await (await inFrame(frame, '//*[contains(@class,"mxPopupMenu")]//*[starts-with(normalize-space(),"Edit Diagram")]')).click();
-    const box = await inFrame(frame, '//textarea');
-    await box.evaluate((t, x) => { (t as HTMLTextAreaElement).value = x; }, flowXml('Start'));
-    await (await inFrame(frame, '//button[normalize-space()="Apply"]')).click();
-    await (await inFrame(frame, '//*[normalize-space()="Save & Exit"]')).click();
+    await pasteAndSaveDiagram(frame, flowXml('Start'));
     await page.waitForSelector('iframe[title="draw.io editor"]', { hidden: true, timeout: 15_000 });
 
     await page.waitForFunction(() => document.querySelector<HTMLImageElement>('img[alt="Notes (diagram)"]')?.naturalWidth, { timeout: 15_000 });
