@@ -64,7 +64,7 @@ export function createApp() {
 
   // Unknown API routes get a JSON 404 rather than falling through to the client.
   app.use('/api', (_req, res) => {
-    res.status(404).json({ error: 'Not found' });
+    res.status(404).json({ error: 'Endpoint not found' });
   });
 
   // The headless Delivery API: delivery tokens, open CORS (see routes/delivery.ts).
@@ -74,7 +74,7 @@ export function createApp() {
   app.use('/v1/assets', publicAssets);   // signed asset URLs (routes/assets.ts)
   app.use('/v1/diagrams', publicDiagrams);   // signed diagram pictures (routes/diagrams.ts)
   app.use('/v1', (_req, res) => {
-    res.status(404).json({ error: 'Not found' });
+    res.status(404).json({ error: 'Endpoint not found' });
   });
 
   // The draw.io editor, for diagram fields (DRAWIO_DIR; see routes/diagrams.ts).

@@ -7,7 +7,7 @@ import { projectAccessFor, teamRoleFor } from '../services/access';
 
 // For routes under /teams/:teamId. Non-members get a 404, not a 403.
 export async function loadTeam(req: Request<{ teamId?: string }>, _res: Response, next: NextFunction) {
-  const team = await collections().teams.findOne({ _id: parseId(req.params.teamId) });
+  const team = await collections().teams.findOne({ _id: parseId(req.params.teamId, 'Team') });
   if (!team) throw notFound('Team not found');
 
   const teamRole = await teamRoleFor(req.user!, team._id);
@@ -32,7 +32,7 @@ export function requireTeamOwner(req: Request, _res: Response, next: NextFunctio
 
 // For routes under /projects/:projectId. Resolves the caller's effective permissions.
 export async function loadProject(req: Request<{ projectId?: string }>, _res: Response, next: NextFunction) {
-  const project = await collections().projects.findOne({ _id: parseId(req.params.projectId) });
+  const project = await collections().projects.findOne({ _id: parseId(req.params.projectId, 'Project') });
   if (!project) throw notFound('Project not found');
 
   const access = await projectAccessFor(req.user!, project);

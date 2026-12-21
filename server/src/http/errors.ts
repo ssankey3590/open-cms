@@ -11,7 +11,7 @@ export class HttpError extends Error {
 
 export const badRequest = (msg: string, details?: unknown) => new HttpError(400, msg, details);
 export const forbidden = (msg = 'Forbidden') => new HttpError(403, msg);
-export const notFound = (msg = 'Not found') => new HttpError(404, msg);
+export const notFound = (msg = 'Resource not found') => new HttpError(404, msg);
 export const conflict = (msg: string) => new HttpError(409, msg);
 // Someone else saved it since the caller loaded it (a stale `version`).
 export const stale = (msg: string) => new HttpError(409, msg, { code: 'stale_version' });

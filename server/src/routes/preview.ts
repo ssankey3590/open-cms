@@ -91,11 +91,11 @@ router.use((_req, res, next) => {
 router.use(authenticatePreview);
 
 const repos = (req: Request) => forProject(req.delivery!.projectId);
-const uidParam = (v: string) => { if (!UID_PATTERN.test(v)) throw notFound(); return v; };
+const uidParam = (v: string, what = 'Content type') => { if (!UID_PATTERN.test(v)) throw notFound(`${what} not found`); return v; };
 
 async function localeChain(req: Request, code: unknown): Promise<string[]> {
   const project = await collections().projects.findOne({ _id: req.delivery!.projectId });
-  if (!project) throw notFound();
+  if (!project) throw notFound('Project not found');
   return chainFor(project, typeof code === 'string' && code ? code.toLowerCase() : undefined);
 }
 
@@ -134,7 +134,7 @@ router.get('/content-types', async (req: Request, res: Response) => {
 
 router.get('/types', async (req: Request, res: Response) => {
   const project = await collections().projects.findOne({ _id: req.delivery!.projectId });
-  if (!project) throw notFound();
+  if (!project) throw notFound('Project not found');
   res.type('text/plain').send(await projectTypes(project));
 });
 
@@ -242,7 +242,7 @@ router.get('/taxonomies', async (req: Request, res: Response) => {
 
 // GET /taxonomies/:uid — one taxonomy with its terms
 router.get('/taxonomies/:uid', async (req: Request<{ uid: string }>, res: Response) => {
-  const t = await repos(req).taxonomies.findOne({ uid: uidParam(req.params.uid) });
+  const t = await repos(req).taxonomies.findOne({ uid: uidParam(req.params.uid, 'Taxonomy') });
   if (!t) throw notFound('Taxonomy not found');
   res.json({ taxonomy: { uid: t.uid, name: t.name, description: t.description, terms: t.terms } });
 });
@@ -257,7 +257,7 @@ router.post('/graphql', async (req: Request, res: Response) => {
 
 router.get('/locales', async (req: Request, res: Response) => {
   const project = await collections().projects.findOne({ _id: req.delivery!.projectId });
-  if (!project) throw notFound();
+  if (!project) throw notFound('Project not found');
   res.json(projectLocales(project));
 });
 
@@ -267,6 +267,6 @@ router.get('/assets/:id', async (req: Request<{ id: string }>, res: Response) =>
   res.json({ asset: deliveryAsset(a) });
 });
 
-router.use(() => { throw notFound(); });
+router.use(() => { throw notFound('Endpoint not found'); });
 
 export default router;

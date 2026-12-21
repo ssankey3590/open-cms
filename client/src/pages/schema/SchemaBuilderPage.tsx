@@ -117,7 +117,7 @@ export function SchemaBuilderPage({ kind }: { kind: 'content-type' | 'global-fie
   // Full width (as is a team section's): the fields and the preview, side by side, each get room.
   if (doc.loading || globals.loading || access.loading || contentTypes.loading || taxonomies.loading || sections.loading || reusable.loading || (groups.loading && !groups.data)) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
   if (!doc.data || !globals.data || !access.data || !contentTypes.data) {
-    return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{doc.error || globals.error || access.error || contentTypes.error || 'Not found'}</ErrorText></AppShell>;
+    return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{doc.error || globals.error || access.error || contentTypes.error || `${KIND_LABEL[kind]} not found`}</ErrorText></AppShell>;
   }
 
   const permission = kind === 'content-type' ? 'content_types.manage' : 'global_fields.manage';
@@ -162,7 +162,7 @@ export function ReusableBlockBuilderPage() {
   // Only the first load replaces the page: reloads after a save or an update keep it, and the update's message, in place.
   if ((block.loading && !block.data) || access.loading || contentTypes.loading || taxonomies.loading) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
   if (!block.data || !access.data || !contentTypes.data) {
-    return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{block.error || access.error || contentTypes.error || 'Not found'}</ErrorText></AppShell>;
+    return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{block.error || access.error || contentTypes.error || 'Reusable block not found'}</ErrorText></AppShell>;
   }
 
   return (
@@ -213,7 +213,7 @@ export function BlockGroupBuilderPage() {
   // Only the first load replaces the page: reloads after a save or an update keep it, and the update's message, in place.
   if ((group.loading && !group.data) || access.loading || contentTypes.loading || globals.loading || reusable.loading || taxonomies.loading) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
   if (!group.data || !access.data || !contentTypes.data || !globals.data) {
-    return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{group.error || access.error || contentTypes.error || globals.error || 'Not found'}</ErrorText></AppShell>;
+    return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{group.error || access.error || contentTypes.error || globals.error || 'Block group not found'}</ErrorText></AppShell>;
   }
 
   return (
@@ -271,7 +271,7 @@ export function SectionBuilderPage() {
 
   const back = { label: team.data?.name ?? 'Team', to: `/teams/${teamId}?tab=sections` };
   if (team.loading || section.loading) return <AppShell breadcrumbs={[back]} fullWidth><Loading /></AppShell>;
-  if (!team.data || !section.data) return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{team.error || section.error || 'Not found'}</ErrorText></AppShell>;
+  if (!team.data || !section.data) return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{team.error || section.error || 'Team section not found'}</ErrorText></AppShell>;
 
   return (
     <AppShell breadcrumbs={[back]} fullWidth>
