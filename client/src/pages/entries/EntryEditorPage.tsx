@@ -89,7 +89,7 @@ import { usePresence } from './usePresence';
 import { formatWhen, scheduledActionLabel } from '../../utils/scheduleTime';
 import { TranslationEditor } from './TranslationEditor';
 import { VersionChanges } from './VersionChanges';
-import { stickyEditorBarSx, stickyMaxHeight, stickyTopFor } from '../../utils/stickyLayout';
+import { stickyEditorBarSx, stickyEditorBodySx, stickyEditorShellSx, stickyMaxHeight } from '../../utils/stickyLayout';
 import { saveStatusPresentation } from '../../utils/uxFeedback';
 import { stageColor } from './stages';
 
@@ -115,7 +115,7 @@ export function EntryEditorPage() {
   if (!entry.data) return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{entry.error || 'Entry not found'}</ErrorText></AppShell>;
 
   return (
-    <AppShell breadcrumbs={[back]} fullWidth>
+    <AppShell breadcrumbs={[back]} fullWidth lockedViewport>
       {/* Re-mounted after a reload, so the form starts from the server's version. */}
       <Editor
         key={`${entry.data.id}:${entry.data.version}`} projectId={projectId!} saved={entry.data} onReload={reload} openLastPage={openLastPage} openLocale={openLocale}
@@ -669,7 +669,7 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
     <TaxonomyContext.Provider value={saved.taxonomies ?? {}}>
     <ReferenceContext.Provider value={references}>
       <AssetContext.Provider value={assets}><DiagramContext.Provider value={diagrams}>
-        <Stack spacing={3}>
+        <Box sx={stickyEditorShellSx}>
           <Stack direction="row" spacing={2} useFlexGap sx={{ ...stickyEditorBarSx, alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap' }}>
             <Box>
               <Stack direction="row" spacing={1.5} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
@@ -765,6 +765,8 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
             </Stack>
           </Stack>
 
+          <Box sx={stickyEditorBodySx}>
+          <Stack spacing={3}>
           <PresenceList people={presence.others} />
           {meta.actions.canEdit && presence.warning && <EditWarning warning={presence.warning} onEditAnyway={presence.editAnyway} />}
           {conflict && (
@@ -791,7 +793,7 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
               // On wide screens, a drawer docked beside the form or the document (open at first),
               // which stays in sight as the page scrolls; closing it gives them its room.
               <Box sx={{
-                position: 'sticky', top: stickyTopFor('editorSidebar'), flexShrink: 0, overflow: 'hidden', width: navOpen ? NAV_WIDTH + 24 : 0,
+                position: 'sticky', top: 0, flexShrink: 0, overflow: 'hidden', width: navOpen ? NAV_WIDTH + 24 : 0,
                 transition: theme => theme.transitions.create('width', { duration: navOpen ? theme.transitions.duration.enteringScreen : theme.transitions.duration.leavingScreen }),
               }}>
                 <Drawer variant="persistent" anchor="left" open={navOpen} slotProps={{ paper: { sx: {
@@ -847,7 +849,7 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
                   maxLeftPercent={72}
                   ariaLabel="Resize document preview"
                   stickyRight
-                  rightStickyTop={stickyTopFor('editorSidebar')}
+                  rightStickyTop={0}
                   left={formPane}
                   right={(
                     <DocumentPanel
@@ -867,6 +869,9 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
                 />
               ) : formPane}
             </Stack>
+          </Box>
+
+          </Stack>
           </Box>
 
           {showNav && !wide && (
@@ -1004,7 +1009,7 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
               onConfirm={mode => void recountIds(mode)}
             />
           )}
-        </Stack>
+        </Box>
       </DiagramContext.Provider></AssetContext.Provider>
     </ReferenceContext.Provider>
     </TaxonomyContext.Provider>

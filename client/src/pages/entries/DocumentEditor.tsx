@@ -17,7 +17,7 @@ import { ErrorText, Loading, Muted } from '../../components/ui';
 import { errorMessage } from '../../utils/api';
 import { documentViewPage } from '../../utils/documentView';
 import { isUnder } from '../../utils/entrySteps';
-import { stickyMaxHeight, stickyTopFor } from '../../utils/stickyLayout';
+import { stickyMaxHeight } from '../../utils/stickyLayout';
 import { DocumentSurface, type SurfaceJump } from './DocumentSurface';
 import { useDocumentTemplate, usePreviewSources, type TemplateChoice } from './documentPreview';
 
@@ -100,63 +100,56 @@ export function DocumentEditor({ projectId, contentTypeUid, schema, values, onCh
       </Stack>
       <ErrorText>{templates.error || template.error}</ErrorText>
 
-      {print ? (
-        <Box sx={{ minWidth: 0 }}>
-          {!page && !templates.error && !template.error && <Loading />}
-          {page?.error && <ErrorText>{page.error}</ErrorText>}
-          {/* Remounted with another template, so the frame starts from its HTML. */}
-          {page?.html && <DocumentSurface key={templateId} html={page.html} selected={selected} onSelect={setSelected} jump={surfaceJump} onScrolledTo={onScrolledTo} />}
-        </Box>
-      ) : (
-        <ResizableSplit
-          storageKey="document-editor"
-          desktopBreakpoint="md"
-          defaultLeftPercent={66}
-          minLeftPercent={35}
-          maxLeftPercent={78}
-          ariaLabel="Resize document preview"
-          stickyRight
-          rightStickyTop={stickyTopFor('editorSidebar')}
-          left={(
-            <Box sx={{ minWidth: 0 }}>
-              {!page && !templates.error && !template.error && <Loading />}
-              {page?.error && <ErrorText>{page.error}</ErrorText>}
-              {/* Remounted with another template, so the frame starts from its HTML. */}
-              {page?.html && <DocumentSurface key={templateId} html={page.html} selected={selected} onSelect={setSelected} jump={surfaceJump} onScrolledTo={onScrolledTo} />}
-            </Box>
-          )}
-          right={(
-            <Paper component="aside" aria-label={selected ? 'Edit field' : 'Document'} variant="outlined"
-              sx={{ p: 2, borderRadius: 2.5, maxHeight: { md: stickyMaxHeight('editorSidebar') }, overflowY: 'auto' }}>
-              {selected ? (
-                <FieldPanel
-                  key={`${formKey}:${selected}`}
-                  schema={schema} values={values} path={selected} onChange={onChange} errors={errors} disabled={disabled}
-                  onSelect={setSelected} onClose={() => setSelected(null)}
-                />
-              ) : (
-                <Stack spacing={2.5}>
-                  {showRequired && Object.keys(errors).length > 0 && (
-                    <Box>
-                      <Typography variant="subtitle2" component="h2" color="error" sx={{ mb: 0.5 }}>Needs attention</Typography>
-                      <PathList schema={schema} values={values} paths={Object.keys(errors)} onSelect={setSelected} detail={p => errors[p]} />
-                    </Box>
-                  )}
-                  {missing.length > 0 && (
-                    <Box>
-                      <Typography variant="subtitle2" component="h2">Not in this document</Typography>
-                      <Muted>The template doesn’t print these fields. Fill them in here.</Muted>
-                      <PathList schema={schema} values={values} paths={missing.map(f => f.uid)} onSelect={setSelected} />
-                    </Box>
-                  )}
-                  <Muted>Select a part of the document to change it here.</Muted>
-                  {hasFileTemplates && <Muted>Word and Markdown templates aren’t shown here: to export with one, choose it in the form view’s Preview.</Muted>}
-                </Stack>
-              )}
-            </Paper>
-          )}
-        />
-      )}
+      {/* Always rendered through ResizableSplit so toggling Print view keeps DocumentSurface
+          mounted in place without reloading or detaching the iframe. */}
+      <ResizableSplit
+        storageKey="document-editor"
+        desktopBreakpoint="md"
+        defaultLeftPercent={66}
+        minLeftPercent={35}
+        maxLeftPercent={78}
+        ariaLabel="Resize document preview"
+        stickyRight
+        rightStickyTop={0}
+        left={(
+          <Box sx={{ minWidth: 0 }}>
+            {!page && !templates.error && !template.error && <Loading />}
+            {page?.error && <ErrorText>{page.error}</ErrorText>}
+            {/* Remounted with another template, so the frame starts from its HTML. */}
+            {page?.html && <DocumentSurface key={templateId} html={page.html} selected={selected} onSelect={setSelected} jump={surfaceJump} onScrolledTo={onScrolledTo} />}
+          </Box>
+        )}
+        right={print ? null : (
+          <Paper component="aside" aria-label={selected ? 'Edit field' : 'Document'} variant="outlined"
+            sx={{ p: 2, borderRadius: 2.5, maxHeight: { md: stickyMaxHeight('editorSidebar') }, overflowY: 'auto' }}>
+            {selected ? (
+              <FieldPanel
+                key={`${formKey}:${selected}`}
+                schema={schema} values={values} path={selected} onChange={onChange} errors={errors} disabled={disabled}
+                onSelect={setSelected} onClose={() => setSelected(null)}
+              />
+            ) : (
+              <Stack spacing={2.5}>
+                {showRequired && Object.keys(errors).length > 0 && (
+                  <Box>
+                    <Typography variant="subtitle2" component="h2" color="error" sx={{ mb: 0.5 }}>Needs attention</Typography>
+                    <PathList schema={schema} values={values} paths={Object.keys(errors)} onSelect={setSelected} detail={p => errors[p]} />
+                  </Box>
+                )}
+                {missing.length > 0 && (
+                  <Box>
+                    <Typography variant="subtitle2" component="h2">Not in this document</Typography>
+                    <Muted>The template doesn’t print these fields. Fill them in here.</Muted>
+                    <PathList schema={schema} values={values} paths={missing.map(f => f.uid)} onSelect={setSelected} />
+                  </Box>
+                )}
+                <Muted>Select a part of the document to change it here.</Muted>
+                {hasFileTemplates && <Muted>Word and Markdown templates aren’t shown here: to export with one, choose it in the form view’s Preview.</Muted>}
+              </Stack>
+            )}
+          </Paper>
+        )}
+      />
     </Stack>
   );
 }

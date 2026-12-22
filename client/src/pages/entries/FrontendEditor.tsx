@@ -22,7 +22,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import { ResizableSplit } from '../../components/ResizableSplit';
 import { Muted } from '../../components/ui';
 import type { Environment } from '../../types/api';
-import { stickyMaxHeight, stickyTopFor } from '../../utils/stickyLayout';
+import { stickyMaxHeight } from '../../utils/stickyLayout';
 import { FieldPanel, PathList } from './DocumentEditor';
 
 type PreviewWidth = 'desktop' | 'tablet' | 'mobile';
@@ -151,7 +151,7 @@ export function FrontendEditor({ entryId, contentTypeUid, version, locale, urlPa
         maxLeftPercent={78}
         ariaLabel="Resize frontend preview"
         stickyRight
-        rightStickyTop={stickyTopFor('editorSidebar')}
+        rightStickyTop={0}
         left={(
           <Paper variant="outlined" sx={{ borderRadius: 2.5, overflow: 'hidden', bgcolor: 'action.hover', display: 'flex', justifyContent: 'center', minHeight: 680 }}>
             {url ? (

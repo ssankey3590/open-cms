@@ -31,7 +31,7 @@ import { appendBlock, blockKey, blockSummary, getBlock, issueBlock, moveBlock, n
 import { applyVariableToBlock, itemFields, pathOptions, scopesAt, templateVariables, type TemplateVariable } from '../../utils/templatePaths';
 import { previewImages } from '../../utils/documentImages';
 import { renderDocumentPreviewHtml } from '../../utils/previewSplit';
-import { stickyEditorBarSx, stickyTopFor } from '../../utils/stickyLayout';
+import { stickyEditorBarSx, stickyEditorBodySx, stickyEditorShellSx } from '../../utils/stickyLayout';
 import { useApi } from '../../utils/useApi';
 import { useDebounced } from '../../utils/useDebounced';
 import { BlockSettings } from './BlockSettings';
@@ -66,7 +66,7 @@ export function TemplateEditorPage() {
     );
   }
   return (
-    <AppShell breadcrumbs={[back]} fullWidth>
+    <AppShell breadcrumbs={[back]} fullWidth lockedViewport>
       <Editor
         key={template.data.version}
         projectId={projectId!}
@@ -158,7 +158,7 @@ function Editor({ projectId, saved, contentType, schema, canEdit, onSaved, onRel
   }
 
   return (
-    <Stack spacing={3}>
+    <Box sx={stickyEditorShellSx}>
       <Stack direction="row" spacing={2} useFlexGap sx={{ ...stickyEditorBarSx, alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <Box>
           <Stack direction="row" spacing={1.5} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
@@ -178,6 +178,8 @@ function Editor({ projectId, saved, contentType, schema, canEdit, onSaved, onRel
         )}
       </Stack>
 
+      <Box sx={stickyEditorBodySx}>
+      <Stack spacing={3}>
       {error && (
         <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
           <ErrorText>{error}</ErrorText>
@@ -194,7 +196,7 @@ function Editor({ projectId, saved, contentType, schema, canEdit, onSaved, onRel
         maxLeftPercent={72}
         ariaLabel="Resize template preview"
         stickyRight
-        rightStickyTop={stickyTopFor('editorSidebar')}
+        rightStickyTop={0}
         left={(
           <Stack spacing={3} sx={{ minWidth: 0 }}>
             <Card title="Blocks">
@@ -246,7 +248,9 @@ function Editor({ projectId, saved, contentType, schema, canEdit, onSaved, onRel
           <Preview projectId={projectId} contentType={contentType} schema={schema} template={draft} />
         )}
       />
-    </Stack>
+      </Stack>
+      </Box>
+    </Box>
   );
 }
 

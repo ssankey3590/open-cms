@@ -30,10 +30,28 @@ export function stickyMaxHeight(region: 'sidebar' | 'editorSidebar'): string {
   return `calc(100vh - ${stickyTopFor(region) + 16}px)`;
 }
 
-// Shared sx for desktop sticky editor action bars (Entry, Template, Schema builders).
+// Desktop bounded editor shell: pins the editor action bar as a non-overlapping header
+// above an independent scroll region (`stickyEditorBodySx`) so scrolled controls never sit
+// hidden underneath sticky headers during clicks, keyboard focus, or scrollIntoView.
+export const stickyEditorShellSx = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 2.5,
+  flex: { md: 1 },
+  minHeight: { md: 0 },
+  overflow: { md: 'hidden' },
+} as const;
+
+export const stickyEditorBodySx = {
+  flex: { md: 1 },
+  minHeight: { md: 0 },
+  overflowY: { md: 'auto' },
+  pb: { md: 3.5 },
+} as const;
+
+// Shared sx for desktop pinned editor action bars (Entry, Template, Schema builders).
 export const stickyEditorBarSx = {
-  position: { md: 'sticky' },
-  top: { md: stickyTopFor('editorBar') },
+  flexShrink: 0,
   zIndex: STICKY_Z_INDEX.subBar,
   bgcolor: 'background.paper',
   border: 1,

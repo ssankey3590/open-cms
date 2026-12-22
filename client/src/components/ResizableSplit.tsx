@@ -15,7 +15,7 @@ import {
 
 export interface ResizableSplitProps {
   left: ReactNode;
-  right: ReactNode;
+  right?: ReactNode;
   storageKey: string;
   defaultLeftPercent?: number;
   minLeftPercent?: number;
@@ -97,11 +97,13 @@ export function ResizableSplit({
     commitPercent(next);
   };
 
+  const hasRight = right !== null && right !== undefined && right !== false;
+
   if (!isDesktop) {
     return (
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
         <Box sx={{ minWidth: 0 }}>{left}</Box>
-        <Box sx={{ minWidth: 0 }}>{right}</Box>
+        {hasRight && <Box sx={{ minWidth: 0 }}>{right}</Box>}
       </Box>
     );
   }
@@ -112,7 +114,7 @@ export function ResizableSplit({
       data-testid={`resizable-split-${storageKey}`}
       sx={{
         display: 'grid',
-        gridTemplateColumns: `minmax(0, ${leftPercent}%) 16px minmax(0, ${100 - leftPercent}%)`,
+        gridTemplateColumns: hasRight ? `minmax(0, ${leftPercent}%) 16px minmax(0, ${100 - leftPercent}%)` : 'minmax(0, 1fr)',
         alignItems: 'start',
         width: '100%',
         minWidth: 0,
@@ -122,84 +124,88 @@ export function ResizableSplit({
         {left}
       </Box>
 
-      <Tooltip title="Drag to resize · Double-click or press Enter to reset" placement="top" arrow>
-        <Box
-          role="separator"
-          tabIndex={0}
-          aria-orientation="vertical"
-          aria-label={ariaLabel}
-          aria-valuenow={Math.round(leftPercent)}
-          aria-valuemin={minLeftPercent}
-          aria-valuemax={maxLeftPercent}
-          onPointerDown={handlePointerDown}
-          onDoubleClick={resetSplit}
-          onKeyDown={handleKeyDown}
-          sx={{
-            alignSelf: 'stretch',
-            minHeight: 160,
-            cursor: 'col-resize',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            position: 'relative',
-            touchAction: 'none',
-            borderRadius: 1,
-            transition: 'background-color 150ms ease',
-            '&::before': {
-              content: '""',
-              position: 'absolute',
-              top: 8,
-              bottom: 8,
-              left: '50%',
-              width: dragging ? 3 : 2,
-              transform: 'translateX(-50%)',
-              borderRadius: 2,
-              bgcolor: dragging ? 'primary.main' : 'divider',
-              transition: 'background-color 150ms ease, width 150ms ease',
-            },
-            '&:hover::before, &:focus-visible::before': {
-              bgcolor: 'primary.main',
-              width: 3,
-            },
-            '&:hover, &:focus-visible': {
-              bgcolor: 'action.hover',
-            },
-          }}
-        >
+      {hasRight && (
+        <Tooltip title="Drag to resize · Double-click or press Enter to reset" placement="top" arrow>
           <Box
-            aria-hidden="true"
+            role="separator"
+            tabIndex={0}
+            aria-orientation="vertical"
+            aria-label={ariaLabel}
+            aria-valuenow={Math.round(leftPercent)}
+            aria-valuemin={minLeftPercent}
+            aria-valuemax={maxLeftPercent}
+            onPointerDown={handlePointerDown}
+            onDoubleClick={resetSplit}
+            onKeyDown={handleKeyDown}
             sx={{
-              position: 'sticky',
-              top: '50vh',
-              zIndex: 1,
+              alignSelf: 'stretch',
+              minHeight: 160,
+              cursor: 'col-resize',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              width: 16,
-              height: 36,
+              position: 'relative',
+              touchAction: 'none',
               borderRadius: 1,
-              bgcolor: dragging ? 'primary.main' : 'background.paper',
-              color: dragging ? 'primary.contrastText' : 'text.secondary',
-              border: 1,
-              borderColor: dragging ? 'primary.main' : 'divider',
-              boxShadow: 1,
-              transition: 'background-color 150ms ease, color 150ms ease, border-color 150ms ease',
+              transition: 'background-color 150ms ease',
+              '&::before': {
+                content: '""',
+                position: 'absolute',
+                top: 8,
+                bottom: 8,
+                left: '50%',
+                width: dragging ? 3 : 2,
+                transform: 'translateX(-50%)',
+                borderRadius: 2,
+                bgcolor: dragging ? 'primary.main' : 'divider',
+                transition: 'background-color 150ms ease, width 150ms ease',
+              },
+              '&:hover::before, &:focus-visible::before': {
+                bgcolor: 'primary.main',
+                width: 3,
+              },
+              '&:hover, &:focus-visible': {
+                bgcolor: 'action.hover',
+              },
             }}
           >
-            <DragIndicatorIcon sx={{ fontSize: 14 }} />
+            <Box
+              aria-hidden="true"
+              sx={{
+                position: 'sticky',
+                top: '35vh',
+                zIndex: 1,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: 16,
+                height: 36,
+                borderRadius: 1,
+                bgcolor: dragging ? 'primary.main' : 'background.paper',
+                color: dragging ? 'primary.contrastText' : 'text.secondary',
+                border: 1,
+                borderColor: dragging ? 'primary.main' : 'divider',
+                boxShadow: 1,
+                transition: 'background-color 150ms ease, color 150ms ease, border-color 150ms ease',
+              }}
+            >
+              <DragIndicatorIcon sx={{ fontSize: 14 }} />
+            </Box>
           </Box>
-        </Box>
-      </Tooltip>
+        </Tooltip>
+      )}
 
-      <Box
-        sx={{
-          minWidth: 0,
-          pointerEvents: dragging ? 'none' : 'auto',
-          ...(stickyRight ? { position: 'sticky', top: rightStickyTop } : {}),
-        }}
-      >
-        {right}
-      </Box>
+      {hasRight && (
+        <Box
+          sx={{
+            minWidth: 0,
+            pointerEvents: dragging ? 'none' : 'auto',
+            ...(stickyRight ? { position: 'sticky', top: rightStickyTop } : {}),
+          }}
+        >
+          {right}
+        </Box>
+      )}
     </Box>
   );
 }
