@@ -90,7 +90,7 @@ export function ProjectPage() {
         {p.description && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75 }}>{p.description}</Typography>}
       </Box>
 
-      <Tabs tabs={tabs} active={tab} onChange={setTab} />
+      <Tabs tabs={tabs} active={tab} onChange={setTab} sticky />
 
       {tab === 'overview' && <OverviewTab projectId={p.id} access={a} onNavigateTab={setTab} />}
       {tab === 'entries' && <EntriesTab projectId={p.id} access={a} locales={p.locales} defaultLocale={p.defaultLocale} />}

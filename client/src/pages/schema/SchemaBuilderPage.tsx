@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useLeaveGuard } from '../../utils/useLeaveGuard';
 import {
@@ -59,6 +59,7 @@ import {
   removeField, renameInMoves, siblingsAt, uidChain, uniqueUid, updateField,
   type FieldPath,
 } from '../../utils/schemaTree';
+import { stickyEditorBarSx, stickyEditorBodySx, stickyEditorShellSx } from '../../utils/stickyLayout';
 import { useApi } from '../../utils/useApi';
 import { BlockGroupSettings } from './BlockGroupSettings';
 import { BlockGroupUpdates } from './BlockGroupUpdates';
@@ -122,7 +123,7 @@ export function SchemaBuilderPage({ kind }: { kind: 'content-type' | 'global-fie
 
   const permission = kind === 'content-type' ? 'content_types.manage' : 'global_fields.manage';
   return (
-    <AppShell breadcrumbs={[back]} fullWidth>
+    <AppShell breadcrumbs={[back]} fullWidth lockedViewport>
       <Builder
         key={doc.data.version}
         kind={kind}
@@ -166,7 +167,7 @@ export function ReusableBlockBuilderPage() {
   }
 
   return (
-    <AppShell breadcrumbs={[back]} fullWidth>
+    <AppShell breadcrumbs={[back]} fullWidth lockedViewport>
       <Builder
         key={block.data.version}
         kind="reusable-block"
@@ -182,17 +183,16 @@ export function ReusableBlockBuilderPage() {
         canShare={false}
         onSaved={() => block.reload()}
         onReload={block.reload}
+        after={(
+          <ReusableBlockUpdates
+            key={block.data.version}
+            path={`${base}/reusable-blocks/${uid}`}
+            block={block.data}
+            canApply={access.data.permissions.includes('content_types.manage')}
+            onApplied={block.reload}
+          />
+        )}
       />
-      <Box sx={{ mt: 3 }}>
-        {/* Starts afresh for each new version (what needs updating changes), not after an update. */}
-        <ReusableBlockUpdates
-          key={block.data.version}
-          path={`${base}/reusable-blocks/${uid}`}
-          block={block.data}
-          canApply={access.data.permissions.includes('content_types.manage')}
-          onApplied={block.reload}
-        />
-      </Box>
     </AppShell>
   );
 }
@@ -217,7 +217,7 @@ export function BlockGroupBuilderPage() {
   }
 
   return (
-    <AppShell breadcrumbs={[back]} fullWidth>
+    <AppShell breadcrumbs={[back]} fullWidth lockedViewport>
       <Builder
         key={group.data.version}
         kind="block-group"
@@ -234,31 +234,30 @@ export function BlockGroupBuilderPage() {
         canShare={false}
         onSaved={() => group.reload()}
         onReload={group.reload}
+        after={(
+          <>
+            <BlockGroupUpdates
+              key={group.data.version}
+              path={`${base}/block-groups/${uid}`}
+              group={group.data}
+              canApply={access.data.permissions.includes('content_types.manage')}
+              onApplied={group.reload}
+            />
+            {group.data.versions && (
+              <Card title="Versions">
+                <List dense disablePadding>
+                  {group.data.versions.map(v => (
+                    <ListItem key={v.version} divider disableGutters sx={{ justifyContent: 'space-between', gap: 2 }}>
+                      <Typography variant="body2" component="span"><strong>v{v.version}</strong> {v.blocks.join(', ')}</Typography>
+                      <Typography variant="body2" component="time" color="text.secondary" dateTime={v.createdAt}>{new Date(v.createdAt).toLocaleString()}</Typography>
+                    </ListItem>
+                  ))}
+                </List>
+              </Card>
+            )}
+          </>
+        )}
       />
-      <Box sx={{ mt: 3 }}>
-        {/* Starts afresh for each new version (what needs updating changes), not after an update. */}
-        <BlockGroupUpdates
-          key={group.data.version}
-          path={`${base}/block-groups/${uid}`}
-          group={group.data}
-          canApply={access.data.permissions.includes('content_types.manage')}
-          onApplied={group.reload}
-        />
-      </Box>
-      {group.data.versions && (
-        <Box sx={{ mt: 3 }}>
-          <Card title="Versions">
-            <List dense disablePadding>
-              {group.data.versions.map(v => (
-                <ListItem key={v.version} divider disableGutters sx={{ justifyContent: 'space-between', gap: 2 }}>
-                  <Typography variant="body2" component="span"><strong>v{v.version}</strong> {v.blocks.join(', ')}</Typography>
-                  <Typography variant="body2" component="time" color="text.secondary" dateTime={v.createdAt}>{new Date(v.createdAt).toLocaleString()}</Typography>
-                </ListItem>
-              ))}
-            </List>
-          </Card>
-        </Box>
-      )}
     </AppShell>
   );
 }
@@ -274,7 +273,7 @@ export function SectionBuilderPage() {
   if (!team.data || !section.data) return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{team.error || section.error || 'Team section not found'}</ErrorText></AppShell>;
 
   return (
-    <AppShell breadcrumbs={[back]} fullWidth>
+    <AppShell breadcrumbs={[back]} fullWidth lockedViewport>
       <Builder
         key={section.data.version}
         kind="section"
@@ -344,7 +343,7 @@ function newField(type: FieldType, taken: string[], globalFields: GlobalField[],
   }
 }
 
-function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, contentTypes, taxonomies = [], librarySections, reusableBlocks = [], blockGroups = [], onGroupsChanged, canManageGroups = false, canEdit, canShare, onSaved, onReload }: {
+function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, contentTypes, taxonomies = [], librarySections, reusableBlocks = [], blockGroups = [], onGroupsChanged, canManageGroups = false, canEdit, canShare, onSaved, onReload, after }: {
   kind: Kind;
   docPath: string;                    // the API path of the content type, global field, reusable block or section
   afterDelete: string;                // where to go once it's deleted
@@ -362,6 +361,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
   canShare: boolean;                  // team admins save to the team library
   onSaved: (d: Doc) => void;
   onReload: () => void;
+  after?: ReactNode;
 }) {
   const navigate = useNavigate();
   const isContentType = kind === 'content-type';
@@ -582,8 +582,8 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
   const titleCandidates = draft.schema.filter(f => f.type === 'text' && !f.multiple);
 
   return (
-    <Stack spacing={3}>
-      <Stack direction="row" spacing={2} useFlexGap sx={{ alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+    <Box sx={stickyEditorShellSx}>
+      <Stack direction="row" spacing={2} useFlexGap sx={{ ...stickyEditorBarSx, alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <Box>
           <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
             <Typography variant="h4" component="h1">{draft.title || saved.title}</Typography>
@@ -609,6 +609,8 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
           )}
         </Stack>
       </Stack>
+      <Box sx={stickyEditorBodySx}>
+      <Stack spacing={3}>
       {shared && <Typography role="status" variant="body2" color="success.main">{shared}</Typography>}
 
       {error && (
@@ -838,6 +840,10 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
         </TaxonomyContext.Provider>
       </Box>
 
+      {after}
+      </Stack>
+      </Box>
+
       <Dialog
         open={breaking !== null}
         title="Confirm changes"
@@ -863,7 +869,7 @@ function Builder({ kind, docPath, afterDelete, projectId, saved, globalFields, c
           <TemplateFieldsOption fields={breaking.templateFields} checked={removeFromTemplates} onChange={setRemoveFromTemplates} />
         )}
       </Dialog>
-    </Stack>
+    </Box>
   );
 }
 

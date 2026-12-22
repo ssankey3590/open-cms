@@ -102,11 +102,13 @@ export const theme = createTheme({
         root: {
           borderRadius: 8,
           fontWeight: 500,
+          minHeight: 34,
           paddingLeft: 14,
           paddingRight: 14,
+          transition: 'background-color 150ms ease, border-color 150ms ease, color 150ms ease',
         },
-        sizeSmall: { paddingLeft: 10, paddingRight: 10 },
-        sizeLarge: { paddingTop: 10, paddingBottom: 10, fontSize: '0.95rem' },
+        sizeSmall: { minHeight: 30, paddingLeft: 10, paddingRight: 10 },
+        sizeLarge: { minHeight: 42, paddingTop: 10, paddingBottom: 10, fontSize: '0.95rem' },
         outlined: ({ theme }) => ({
           borderColor: theme.vars.palette.divider,
           '&:hover': {
@@ -117,7 +119,8 @@ export const theme = createTheme({
     },
     MuiIconButton: {
       styleOverrides: {
-        root: { borderRadius: 8 },
+        root: { borderRadius: 8, minWidth: 34, minHeight: 34 },
+        sizeSmall: { minWidth: 30, minHeight: 30 },
       },
     },
     MuiChip: {

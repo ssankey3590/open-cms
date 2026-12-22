@@ -6,7 +6,6 @@ import {
   OUTPUT_FORMATS,
   OUTPUT_FORMAT_LABELS,
   initialValues,
-  renderHtml,
   resolveDocument,
   resolveSchema,
   validateTemplate,
@@ -23,17 +22,22 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { AppShell } from '../../components/AppShell';
+import { DocumentPreviewFrame } from '../../components/DocumentPreviewFrame';
+import { ResizableSplit } from '../../components/ResizableSplit';
 import { Card, ErrorText, Loading, Muted } from '../../components/ui';
 import type { ContentType, DocumentTemplate, Entry, EntryList, GlobalField, InvalidTemplateDetails, ProjectAccess } from '../../types/api';
 import { ApiError, api, errorCode, errorMessage } from '../../utils/api';
 import { appendBlock, blockKey, blockSummary, getBlock, issueBlock, moveBlock, newBlock, placeBlock, removeBlock, siblingBlocks, updateBlock, type BlockPath } from '../../utils/blockTree';
-import { itemFields, pathOptions, scopesAt } from '../../utils/templatePaths';
+import { applyVariableToBlock, itemFields, pathOptions, scopesAt, templateVariables, type TemplateVariable } from '../../utils/templatePaths';
 import { previewImages } from '../../utils/documentImages';
+import { renderDocumentPreviewHtml } from '../../utils/previewSplit';
+import { stickyEditorBarSx, stickyEditorBodySx, stickyEditorShellSx } from '../../utils/stickyLayout';
 import { useApi } from '../../utils/useApi';
 import { useDebounced } from '../../utils/useDebounced';
 import { BlockSettings } from './BlockSettings';
 import { BlockTree } from './BlockTree';
 import { FileTemplate } from './FileTemplate';
+import { VariablesPanel } from './VariablesPanel';
 
 export function TemplateEditorPage() {
   const { projectId, templateId } = useParams<{ projectId: string; templateId: string }>();
@@ -62,7 +66,7 @@ export function TemplateEditorPage() {
     );
   }
   return (
-    <AppShell breadcrumbs={[back]}>
+    <AppShell breadcrumbs={[back]} fullWidth lockedViewport>
       <Editor
         key={template.data.version}
         projectId={projectId!}
@@ -143,12 +147,19 @@ function Editor({ projectId, saved, contentType, schema, canEdit, onSaved, onRel
   }
 
   const block = selected ? getBlock(draft.layout, selected) : undefined;
-  const scopes = selected ? scopesAt(draft.layout, selected, schema) : [];
+  const scopes = useMemo(() => (selected ? scopesAt(draft.layout, selected, schema) : []), [draft.layout, selected, schema]);
+  const variables = useMemo(() => templateVariables(schema, scopes, block), [schema, scopes, block]);
   const general = issuesByBlock.get('') ?? [];
 
+  function handleApplyVariable(variable: TemplateVariable) {
+    if (!selected || !block || !canEdit) return;
+    const updated = applyVariableToBlock(block, variable);
+    if (updated) setLayout(updateBlock(draft.layout, selected, () => updated));
+  }
+
   return (
-    <Stack spacing={3}>
-      <Stack direction="row" spacing={2} sx={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
+    <Box sx={stickyEditorShellSx}>
+      <Stack direction="row" spacing={2} useFlexGap sx={{ ...stickyEditorBarSx, alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <Box>
           <Stack direction="row" spacing={1.5} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
             <Typography variant="h4" component="h1">{draft.name || saved.name}</Typography>
@@ -167,6 +178,8 @@ function Editor({ projectId, saved, contentType, schema, canEdit, onSaved, onRel
         )}
       </Stack>
 
+      <Box sx={stickyEditorBodySx}>
+      <Stack spacing={3}>
       {error && (
         <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
           <ErrorText>{error}</ErrorText>
@@ -175,48 +188,69 @@ function Editor({ projectId, saved, contentType, schema, canEdit, onSaved, onRel
       )}
       {!canEdit && <Muted>You can view this template but not change it.</Muted>}
 
-      <Box sx={{ display: 'grid', gap: 3, gridTemplateColumns: { lg: '1fr 1fr' }, alignItems: 'start' }}>
-        <Stack spacing={3} sx={{ minWidth: 0 }}>
-          <Card title="Blocks">
-            {general.map((i, n) => <ErrorText key={n}>{i.message}</ErrorText>)}
-            <BlockTree
-              layout={draft.layout}
-              selected={selected}
-              onSelect={setSelected}
-              onMove={(path, delta) => { const m = moveBlock(draft.layout, path, delta); setLayout(m.blocks); setSelected(m.path); }}
-              onPlace={place}
-              onRemove={path => { setLayout(removeBlock(draft.layout, path)); setSelected(null); }}
-              onAdd={(parent, type) => { const a = appendBlock(draft.layout, parent, newBlock(type)); setLayout(a.blocks); setSelected(a.path); }}
-              issueCounts={new Map([...issuesByBlock].map(([k, v]) => [k, v.length]))}
-              canEdit={canEdit}
-            />
-          </Card>
-
-          {selected && block && (
-            <Card title="Block settings">
-              <BlockSettings
-                key={blockKey(selected)}
-                block={block}
-                onChange={b => setLayout(updateBlock(draft.layout, selected, () => b))}
-                siblings={siblingBlocks(draft.layout, selected).map(blockSummary)}
-                index={selected[selected.length - 1]!}
-                onPlace={after => place(selected, after)}
-                issues={issuesByBlock.get(blockKey(selected)) ?? []}
-                paths={pathOptions(schema, scopes)}
-                itemFields={'path' in block && block.path ? itemFields(block.path, schema, scopes) : []}
-                canEdit={canEdit}
-              />
+      <ResizableSplit
+        storageKey="template-preview"
+        desktopBreakpoint="lg"
+        defaultLeftPercent={50}
+        minLeftPercent={30}
+        maxLeftPercent={72}
+        ariaLabel="Resize template preview"
+        stickyRight
+        rightStickyTop={0}
+        left={(
+          <Stack spacing={3} sx={{ minWidth: 0 }}>
+            <Card title="Blocks">
+              {general.map((i, n) => <ErrorText key={n}>{i.message}</ErrorText>)}
+              <Box sx={{ maxHeight: { lg: 300 }, overflowY: { lg: 'auto' }, pr: { lg: 0.5 } }}>
+                <BlockTree
+                  layout={draft.layout}
+                  selected={selected}
+                  onSelect={setSelected}
+                  onMove={(path, delta) => { const m = moveBlock(draft.layout, path, delta); setLayout(m.blocks); setSelected(m.path); }}
+                  onPlace={place}
+                  onRemove={path => { setLayout(removeBlock(draft.layout, path)); setSelected(null); }}
+                  onAdd={(parent, type) => { const a = appendBlock(draft.layout, parent, newBlock(type)); setLayout(a.blocks); setSelected(a.path); }}
+                  issueCounts={new Map([...issuesByBlock].map(([k, v]) => [k, v.length]))}
+                  canEdit={canEdit}
+                />
+              </Box>
             </Card>
-          )}
 
-          <PageAndTheme draft={draft} setDraft={setDraft} canEdit={canEdit} />
-        </Stack>
+            {selected && block && (
+              <Card title="Block settings">
+                <BlockSettings
+                  key={blockKey(selected)}
+                  block={block}
+                  onChange={b => setLayout(updateBlock(draft.layout, selected, () => b))}
+                  siblings={siblingBlocks(draft.layout, selected).map(blockSummary)}
+                  index={selected[selected.length - 1]!}
+                  onPlace={after => place(selected, after)}
+                  issues={issuesByBlock.get(blockKey(selected)) ?? []}
+                  paths={pathOptions(schema, scopes, block)}
+                  variables={variables}
+                  itemFields={'path' in block && block.path ? itemFields(block.path, schema, scopes) : []}
+                  canEdit={canEdit}
+                />
+              </Card>
+            )}
 
-        <Box sx={{ minWidth: 0 }}>
+            <VariablesPanel
+              catalog={variables}
+              selectedBlock={block}
+              canEdit={canEdit}
+              onApply={handleApplyVariable}
+            />
+
+            <PageAndTheme draft={draft} setDraft={setDraft} canEdit={canEdit} />
+          </Stack>
+        )}
+        right={(
           <Preview projectId={projectId} contentType={contentType} schema={schema} template={draft} />
-        </Box>
+        )}
+      />
+      </Stack>
       </Box>
-    </Stack>
+    </Box>
   );
 }
 
@@ -284,7 +318,7 @@ function Preview({ projectId, contentType, schema, template }: { projectId: stri
         ...Object.entries(shown?.assets ?? {}).map(([id, a]) => [id, a.title]),
       ]);
       const ir = resolveDocument(debounced, schema, values, format, title, refs, previewImages(shown?.assets ?? {}, shown?.diagrams));
-      return { html: renderHtml(ir, { imageOrigin: window.location.origin }) };
+      return { html: renderDocumentPreviewHtml(ir, window.location.origin) };
     } catch (err) {
       return { error: errorMessage(err) };
     }
@@ -302,11 +336,13 @@ function Preview({ projectId, contentType, schema, template }: { projectId: stri
           {OUTPUT_FORMATS.map(f => <MenuItem key={f} value={f}>{OUTPUT_FORMAT_LABELS[f]}</MenuItem>)}
         </TextField>
       </Stack>
-      {preview.error ? <ErrorText>{preview.error}</ErrorText> : (
-        // The document's own page colors, whatever the app's color scheme.
-        <Box component="iframe" title="Template preview" sandbox="" srcDoc={preview.html}
-          sx={{ display: 'block', width: '100%', height: '75vh', borderRadius: 1, border: 1, borderColor: 'divider', bgcolor: 'common.white' }} />
-      )}
+      {preview.error ? <ErrorText>{preview.error}</ErrorText> : preview.html ? (
+        <DocumentPreviewFrame
+          html={preview.html}
+          title="Template preview"
+          subtitle="Live preview of this template."
+        />
+      ) : null}
     </Card>
   );
 }

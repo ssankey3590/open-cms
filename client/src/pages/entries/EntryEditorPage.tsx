@@ -25,6 +25,7 @@ import {
   type WorkflowStage,
 } from '@opencms/shared';
 import { AppShell } from '../../components/AppShell';
+import { ResizableSplit } from '../../components/ResizableSplit';
 import { FormRenderer } from '../../components/form/FormRenderer';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -37,7 +38,11 @@ import IconButton from '@mui/material/IconButton';
 import ListItemButton from '@mui/material/ListItemButton';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
+import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutlined';
 import CloseIcon from '@mui/icons-material/Close';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import ErrorOutlineIcon from '@mui/icons-material/ErrorOutlineOutlined';
+import CircularProgress from '@mui/material/CircularProgress';
 import MenuIcon from '@mui/icons-material/Menu';
 import MenuOpenIcon from '@mui/icons-material/MenuOpen';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
@@ -84,6 +89,8 @@ import { usePresence } from './usePresence';
 import { formatWhen, scheduledActionLabel } from '../../utils/scheduleTime';
 import { TranslationEditor } from './TranslationEditor';
 import { VersionChanges } from './VersionChanges';
+import { stickyEditorBarSx, stickyEditorBodySx, stickyEditorShellSx, stickyMaxHeight } from '../../utils/stickyLayout';
+import { saveStatusPresentation } from '../../utils/uxFeedback';
 import { stageColor } from './stages';
 
 const AUTOSAVE_DELAY_MS = 1200;
@@ -108,7 +115,7 @@ export function EntryEditorPage() {
   if (!entry.data) return <AppShell breadcrumbs={[back]} fullWidth><ErrorText>{entry.error || 'Entry not found'}</ErrorText></AppShell>;
 
   return (
-    <AppShell breadcrumbs={[back]} fullWidth>
+    <AppShell breadcrumbs={[back]} fullWidth lockedViewport>
       {/* Re-mounted after a reload, so the form starts from the server's version. */}
       <Editor
         key={`${entry.data.id}:${entry.data.version}`} projectId={projectId!} saved={entry.data} onReload={reload} openLastPage={openLastPage} openLocale={openLocale}
@@ -556,6 +563,62 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
   const showNav = (steps.length > 1 || !!library) && !translating;
   const viewTitle = (i: number) => (i < steps.length ? steps[i]!.title : pageTitle(library!, pages[i - steps.length]));
 
+  // The active form or translation card, reused both standalone and beside the resizable preview.
+  const formPane = translating ? (
+    <TranslationEditor
+      key={locale}
+      base={base}
+      locale={locale}
+      localeName={localeName(locale)}
+      defaultName={localeName(saved.defaultLocale)}
+      schema={schema}
+      entry={meta}
+      canEdit={canEdit}
+      versionRef={versionRef}
+      saversRef={saversRef}
+      onSaved={applyEntry}
+      onStatus={s => { if (s === 'pending') presence.edited(); setTranslationStatus(s); }}
+    />
+  ) : (
+    <Box aria-busy={switching || undefined} sx={{ opacity: switching ? 0.6 : 1, transition: 'opacity 150ms' }}>
+      <Card
+        title={showNav ? viewTitle(shown) : 'Fields'}
+        // Off while another step is being shown, so they never act on the page that's going.
+        actions={pageIndex !== null && canEdit ? (
+          <Stack direction="row">
+            <IconButton size="small" aria-label="Move page up" title="Move up" disabled={switching || pageIndex === 0} onClick={() => movePage(pageIndex, pageIndex - 1)}><ArrowUpwardIcon fontSize="small" /></IconButton>
+            <IconButton size="small" aria-label="Move page down" title="Move down" disabled={switching || pageIndex === pages.length - 1} onClick={() => movePage(pageIndex, pageIndex + 1)}><ArrowDownwardIcon fontSize="small" /></IconButton>
+            <Button variant="outlined" color="error" size="small" disabled={switching} onClick={() => removePage(pageIndex)} sx={{ ml: 1 }}>Remove page</Button>
+          </Stack>
+        ) : undefined}
+      >
+        {showRequired && firstStepWithErrors !== -1 && (
+          <Typography variant="body2" color="error" sx={{ mb: 2 }}>Some required fields are empty or invalid. Steps that need attention are marked red.</Typography>
+        )}
+        {pageIndex === null ? (
+          // The whole value object goes in, so a change keeps the other steps' values.
+          <FormRenderer key={formKey} fields={current.fields} values={values} onChange={change} errors={errors} disabled={!canEdit} />
+        ) : (
+          <PageForm
+            key={`${formKey}:${pageIndex}`}
+            field={library!}
+            index={pageIndex}
+            value={pages[pageIndex]!}
+            onChange={v => change({ ...values, [library!.uid]: pages.map((p, j) => (j === pageIndex ? { ...v, [BLOCK_KEY]: p[BLOCK_KEY] } : p)) })}
+            errors={errors}
+            disabled={!canEdit}
+          />
+        )}
+        {viewCount > 1 && (
+          <Stack direction="row" sx={{ justifyContent: 'space-between', mt: 3, pt: 2, borderTop: 1, borderColor: 'divider' }}>
+            <Button variant="outlined" disabled={shown === 0} onClick={() => setStep(shown - 1)}>Previous</Button>
+            <Button variant="outlined" disabled={shown === viewCount - 1} onClick={() => setStep(shown + 1)}>Next</Button>
+          </Stack>
+        )}
+      </Card>
+    </Box>
+  );
+
   // The steps (then a flexible document's pages), in the drawer beside the content on wide
   // screens, or over it on narrow ones.
   const stepsNav = (
@@ -606,8 +669,8 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
     <TaxonomyContext.Provider value={saved.taxonomies ?? {}}>
     <ReferenceContext.Provider value={references}>
       <AssetContext.Provider value={assets}><DiagramContext.Provider value={diagrams}>
-        <Stack spacing={3}>
-          <Stack direction="row" spacing={2} useFlexGap sx={{ alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+        <Box sx={stickyEditorShellSx}>
+          <Stack direction="row" spacing={2} useFlexGap sx={{ ...stickyEditorBarSx, alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap' }}>
             <Box>
               <Stack direction="row" spacing={1.5} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
                 {showNav && (
@@ -702,6 +765,8 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
             </Stack>
           </Stack>
 
+          <Box sx={stickyEditorBodySx}>
+          <Stack spacing={3}>
           <PresenceList people={presence.others} />
           {meta.actions.canEdit && presence.warning && <EditWarning warning={presence.warning} onEditAnyway={presence.editAnyway} />}
           {conflict && (
@@ -728,11 +793,11 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
               // On wide screens, a drawer docked beside the form or the document (open at first),
               // which stays in sight as the page scrolls; closing it gives them its room.
               <Box sx={{
-                position: 'sticky', top: 16, flexShrink: 0, overflow: 'hidden', width: navOpen ? NAV_WIDTH + 24 : 0,
+                position: 'sticky', top: 0, flexShrink: 0, overflow: 'hidden', width: navOpen ? NAV_WIDTH + 24 : 0,
                 transition: theme => theme.transitions.create('width', { duration: navOpen ? theme.transitions.duration.enteringScreen : theme.transitions.duration.leavingScreen }),
               }}>
                 <Drawer variant="persistent" anchor="left" open={navOpen} slotProps={{ paper: { sx: {
-                  position: 'relative', zIndex: 'auto', width: NAV_WIDTH, height: 'auto', maxHeight: 'calc(100vh - 32px)', overflowY: 'auto',
+                  position: 'relative', zIndex: 'auto', width: NAV_WIDTH, height: 'auto', maxHeight: stickyMaxHeight('editorSidebar'), overflowY: 'auto',
                   border: 1, borderColor: 'divider', borderRadius: 2.5, bgcolor: 'background.paper', p: 1.25,
                 } } }}>
                   {stepsNav}
@@ -740,24 +805,9 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
               </Box>
             )}
 
-            {/* The form keeps a readable width; the document and frontend views take all there is. */}
-            <Stack spacing={3} sx={{ flex: 1, minWidth: 0, maxWidth: view === 'form' ? 1200 : undefined }}>
-              {translating ? (
-                <TranslationEditor
-                  key={locale}
-                  base={base}
-                  locale={locale}
-                  localeName={localeName(locale)}
-                  defaultName={localeName(saved.defaultLocale)}
-                  schema={schema}
-                  entry={meta}
-                  canEdit={canEdit}
-                  versionRef={versionRef}
-                  saversRef={saversRef}
-                  onSaved={applyEntry}
-                  onStatus={s => { if (s === 'pending') presence.edited(); setTranslationStatus(s); }}
-                />
-              ) : view === 'document' ? (
+            {/* The form keeps a readable width on its own; side-by-side preview, document, and frontend views take the full width. */}
+            <Stack spacing={3} sx={{ flex: 1, minWidth: 0, maxWidth: view === 'form' && !showDocument ? 1200 : undefined }}>
+              {view === 'document' ? (
                 <DocumentEditor
                   projectId={projectId}
                   contentTypeUid={saved.contentType.uid}
@@ -790,62 +840,38 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
                   title={title}
                   formKey={formKey}
                 />
-              ) : (
-              <Box aria-busy={switching || undefined} sx={{ opacity: switching ? 0.6 : 1, transition: 'opacity 150ms' }}>
-                <Card
-                  title={showNav ? viewTitle(shown) : 'Fields'}
-                  // Off while another step is being shown, so they never act on the page that's going.
-                  actions={pageIndex !== null && canEdit ? (
-                    <Stack direction="row">
-                      <IconButton size="small" aria-label="Move page up" title="Move up" disabled={switching || pageIndex === 0} onClick={() => movePage(pageIndex, pageIndex - 1)}><ArrowUpwardIcon fontSize="small" /></IconButton>
-                      <IconButton size="small" aria-label="Move page down" title="Move down" disabled={switching || pageIndex === pages.length - 1} onClick={() => movePage(pageIndex, pageIndex + 1)}><ArrowDownwardIcon fontSize="small" /></IconButton>
-                      <Button variant="outlined" color="error" size="small" disabled={switching} onClick={() => removePage(pageIndex)} sx={{ ml: 1 }}>Remove page</Button>
-                    </Stack>
-                  ) : undefined}
-                >
-                  {showRequired && firstStepWithErrors !== -1 && (
-                    <Typography variant="body2" color="error" sx={{ mb: 2 }}>Some required fields are empty or invalid. Steps that need attention are marked red.</Typography>
-                  )}
-                  {pageIndex === null ? (
-                    // The whole value object goes in, so a change keeps the other steps' values.
-                    <FormRenderer key={formKey} fields={current.fields} values={values} onChange={change} errors={errors} disabled={!canEdit} />
-                  ) : (
-                    <PageForm
-                      key={`${formKey}:${pageIndex}`}
-                      field={library!}
-                      index={pageIndex}
-                      value={pages[pageIndex]!}
-                      onChange={v => change({ ...values, [library!.uid]: pages.map((p, j) => (j === pageIndex ? { ...v, [BLOCK_KEY]: p[BLOCK_KEY] } : p)) })}
-                      errors={errors}
-                      disabled={!canEdit}
+              ) : showDocument ? (
+                <ResizableSplit
+                  storageKey="entry-preview"
+                  desktopBreakpoint="lg"
+                  defaultLeftPercent={50}
+                  minLeftPercent={30}
+                  maxLeftPercent={72}
+                  ariaLabel="Resize document preview"
+                  stickyRight
+                  rightStickyTop={0}
+                  left={formPane}
+                  right={(
+                    <DocumentPanel
+                      projectId={projectId}
+                      contentTypeUid={saved.contentType.uid}
+                      schema={schema}
+                      values={values}
+                      translations={meta.translations}
+                      locales={saved.locales}
+                      defaultLocale={saved.defaultLocale}
+                      title={title}
+                      choice={templateChoice}
+                      locale={previewLocale}
+                      onLocale={setPreviewLocale}
                     />
                   )}
-                  {viewCount > 1 && (
-                    <Stack direction="row" sx={{ justifyContent: 'space-between', mt: 3, pt: 2, borderTop: 1, borderColor: 'divider' }}>
-                      <Button variant="outlined" disabled={shown === 0} onClick={() => setStep(shown - 1)}>Previous</Button>
-                      <Button variant="outlined" disabled={shown === viewCount - 1} onClick={() => setStep(shown + 1)}>Next</Button>
-                    </Stack>
-                  )}
-                </Card>
-              </Box>
-              )}
-
-              {showDocument && view === 'form' && (
-                <DocumentPanel
-                  projectId={projectId}
-                  contentTypeUid={saved.contentType.uid}
-                  schema={schema}
-                  values={values}
-                  translations={meta.translations}
-                  locales={saved.locales}
-                  defaultLocale={saved.defaultLocale}
-                  title={title}
-                  choice={templateChoice}
-                  locale={previewLocale}
-                  onLocale={setPreviewLocale}
                 />
-              )}
+              ) : formPane}
             </Stack>
+          </Box>
+
+          </Stack>
           </Box>
 
           {showNav && !wide && (
@@ -983,7 +1009,7 @@ function Editor({ projectId, saved, onReload, openLastPage, openLocale, canManag
               onConfirm={mode => void recountIds(mode)}
             />
           )}
-        </Stack>
+        </Box>
       </DiagramContext.Provider></AssetContext.Provider>
     </ReferenceContext.Provider>
     </TaxonomyContext.Provider>
@@ -1018,20 +1044,17 @@ function PageForm({ field, index, value, onChange, errors, disabled }: {
   );
 }
 
-const STATUS_TEXT: Record<SaveStatus, string> = {
-  saved: 'All changes saved',
-  pending: 'Unsaved changes',
-  saving: 'Saving…',
-  invalid: 'Not saved: fix the highlighted fields',
-  error: 'Couldn’t save',
-  conflict: 'Not saved',
-};
-
 function SaveState({ status, onRetry }: { status: SaveStatus; onRetry: () => void }) {
+  const pres = saveStatusPresentation(status);
+  const color = pres.tone === 'success' ? 'success.main' : pres.tone === 'error' ? 'error.main' : pres.tone === 'warning' ? 'warning.main' : 'info.main';
   return (
-    <Box component="span" role="status" sx={status === 'error' || status === 'invalid' ? { color: 'error.main' } : undefined}>
-      {STATUS_TEXT[status]}
-      {status === 'error' && <Button variant="text" size="small" onClick={onRetry} sx={{ ml: 1, py: 0, minWidth: 0 }}>Try again</Button>}
+    <Box component="span" role="status" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, color, fontWeight: 500, verticalAlign: 'middle' }}>
+      {pres.icon === 'check' && <CheckCircleOutlineIcon sx={{ fontSize: 15 }} aria-hidden="true" />}
+      {pres.icon === 'pending' && <EditOutlinedIcon sx={{ fontSize: 15 }} aria-hidden="true" />}
+      {pres.icon === 'spinner' && <CircularProgress size={12} color="inherit" aria-hidden="true" />}
+      {pres.icon === 'error' && <ErrorOutlineIcon sx={{ fontSize: 15 }} aria-hidden="true" />}
+      <span>{pres.label}</span>
+      {status === 'error' && <Button variant="text" size="small" onClick={onRetry} sx={{ ml: 0.5, py: 0, minWidth: 0 }}>Try again</Button>}
     </Box>
   );
 }

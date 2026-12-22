@@ -19,8 +19,10 @@ import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import { ResizableSplit } from '../../components/ResizableSplit';
 import { Muted } from '../../components/ui';
 import type { Environment } from '../../types/api';
+import { stickyMaxHeight } from '../../utils/stickyLayout';
 import { FieldPanel, PathList } from './DocumentEditor';
 
 type PreviewWidth = 'desktop' | 'tablet' | 'mobile';
@@ -141,57 +143,68 @@ export function FrontendEditor({ entryId, contentTypeUid, version, locale, urlPa
         />
       </Stack>
 
-      <Box sx={{ display: 'grid', gap: 2, alignItems: 'start', gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) 340px', xl: 'minmax(0, 1fr) 380px' } }}>
-        <Paper variant="outlined" sx={{ borderRadius: 2.5, overflow: 'hidden', bgcolor: 'action.hover', display: 'flex', justifyContent: 'center', minHeight: 680 }}>
-          {url ? (
-            <Box
-              key={`${url}:${reloadCount}`}
-              ref={iframeRef}
-              component="iframe"
-              src={url}
-              title={`Frontend preview (${env?.name ?? ''})`}
-              sx={{ width: WIDTH_SX[width], maxWidth: '100%', height: 'calc(100vh - 220px)', minHeight: 680, border: 0, bgcolor: 'background.paper', transition: 'width 150ms' }}
-            />
-          ) : (
-            <Stack spacing={1} sx={{ p: 4, alignItems: 'center', justifyContent: 'center', textAlign: 'center', maxWidth: 420 }}>
-              <Typography variant="subtitle1" sx={{ fontWeight: 500 }}>Preview URL can’t be built yet</Typography>
-              <Muted>
-                Fill in the fields used in this content type’s URL pattern (<code>{urlPattern}</code>) to load the site here.
-              </Muted>
-            </Stack>
-          )}
-        </Paper>
-
-        <Paper component="aside" aria-label={selected ? 'Edit field' : 'Frontend preview'} variant="outlined"
-          sx={{ p: 2, borderRadius: 2.5, position: { md: 'sticky' }, top: { md: 16 }, maxHeight: { md: 'calc(100vh - 48px)' }, overflowY: 'auto' }}>
-          {selected ? (
-            <FieldPanel
-              key={`${formKey}:${selected}`}
-              schema={schema} values={values} path={selected} onChange={onChange} errors={errors} disabled={disabled}
-              onSelect={setSelected} onClose={() => setSelected(null)}
-            />
-          ) : (
-            <Stack spacing={2.5}>
-              {showRequired && Object.keys(errors).length > 0 && (
-                <Box>
-                  <Typography variant="subtitle2" component="h2" color="error" sx={{ mb: 0.5 }}>Needs attention</Typography>
-                  <PathList schema={schema} values={values} paths={Object.keys(errors)} onSelect={setSelected} detail={p => errors[p]} />
-                </Box>
-              )}
-              <Box>
-                <Typography variant="subtitle2" component="h2" sx={{ mb: 0.5 }}>Fields</Typography>
-                <Muted>Click a marked element on the site, or pick a field here to edit it live.</Muted>
-                <PathList schema={schema} values={values} paths={schema.map(f => f.uid)} onSelect={setSelected} />
-              </Box>
-              {!connected && (
+      <ResizableSplit
+        storageKey="frontend-editor"
+        desktopBreakpoint="md"
+        defaultLeftPercent={66}
+        minLeftPercent={35}
+        maxLeftPercent={78}
+        ariaLabel="Resize frontend preview"
+        stickyRight
+        rightStickyTop={0}
+        left={(
+          <Paper variant="outlined" sx={{ borderRadius: 2.5, overflow: 'hidden', bgcolor: 'action.hover', display: 'flex', justifyContent: 'center', minHeight: 680 }}>
+            {url ? (
+              <Box
+                key={`${url}:${reloadCount}`}
+                ref={iframeRef}
+                component="iframe"
+                src={url}
+                title={`Frontend preview (${env?.name ?? ''})`}
+                sx={{ width: WIDTH_SX[width], maxWidth: '100%', height: 'calc(100vh - 220px)', minHeight: 680, border: 0, bgcolor: 'background.paper', transition: 'width 150ms' }}
+              />
+            ) : (
+              <Stack spacing={1} sx={{ p: 4, alignItems: 'center', justifyContent: 'center', textAlign: 'center', maxWidth: 420 }}>
+                <Typography variant="subtitle1" sx={{ fontWeight: 500 }}>Preview URL can’t be built yet</Typography>
                 <Muted>
-                  Tip: have your site post <code>{`{ type: 'opencms:ready' }`}</code> on load and <code>{`{ type: 'opencms:select', path }`}</code> when a <code>[data-path]</code> element is clicked to enable click-to-edit and live draft updates.
+                  Fill in the fields used in this content type’s URL pattern (<code>{urlPattern}</code>) to load the site here.
                 </Muted>
-              )}
-            </Stack>
-          )}
-        </Paper>
-      </Box>
+              </Stack>
+            )}
+          </Paper>
+        )}
+        right={(
+          <Paper component="aside" aria-label={selected ? 'Edit field' : 'Frontend preview'} variant="outlined"
+            sx={{ p: 2, borderRadius: 2.5, maxHeight: { md: stickyMaxHeight('editorSidebar') }, overflowY: 'auto' }}>
+            {selected ? (
+              <FieldPanel
+                key={`${formKey}:${selected}`}
+                schema={schema} values={values} path={selected} onChange={onChange} errors={errors} disabled={disabled}
+                onSelect={setSelected} onClose={() => setSelected(null)}
+              />
+            ) : (
+              <Stack spacing={2.5}>
+                {showRequired && Object.keys(errors).length > 0 && (
+                  <Box>
+                    <Typography variant="subtitle2" component="h2" color="error" sx={{ mb: 0.5 }}>Needs attention</Typography>
+                    <PathList schema={schema} values={values} paths={Object.keys(errors)} onSelect={setSelected} detail={p => errors[p]} />
+                  </Box>
+                )}
+                <Box>
+                  <Typography variant="subtitle2" component="h2" sx={{ mb: 0.5 }}>Fields</Typography>
+                  <Muted>Click a marked element on the site, or pick a field here to edit it live.</Muted>
+                  <PathList schema={schema} values={values} paths={schema.map(f => f.uid)} onSelect={setSelected} />
+                </Box>
+                {!connected && (
+                  <Muted>
+                    Tip: have your site post <code>{`{ type: 'opencms:ready' }`}</code> on load and <code>{`{ type: 'opencms:select', path }`}</code> when a <code>[data-path]</code> element is clicked to enable click-to-edit and live draft updates.
+                  </Muted>
+                )}
+              </Stack>
+            )}
+          </Paper>
+        )}
+      />
     </Stack>
   );
 }

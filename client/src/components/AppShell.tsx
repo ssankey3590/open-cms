@@ -29,7 +29,9 @@ import useMediaQuery from '@mui/material/useMediaQuery';
 import type { Theme } from '@mui/material/styles';
 import { useAuth } from '../contexts/AuthContext';
 import { helpLinkFrom } from '../help/returnLink';
+import { STICKY_Z_INDEX, stickyTopFor } from '../utils/stickyLayout';
 import { topBarLinks } from '../utils/topBar';
+import { SKIP_LINK_TARGET_ID } from '../utils/uxFeedback';
 import { userInitials } from '../utils/userInitials';
 import { BrandMark } from './BrandMark';
 import { NotificationBell } from './NotificationBell';
@@ -45,7 +47,7 @@ const MENU_ICONS: Record<string, ReactNode> = {
 
 // `fullWidth` drops the usual maximum width, for pages laid out in columns side by side
 // (the entry editor: its steps, the document and the field panel).
-export function AppShell({ breadcrumbs, fullWidth, children }: { breadcrumbs?: { label: string; to?: string }[]; fullWidth?: boolean; children: ReactNode }) {
+export function AppShell({ breadcrumbs, fullWidth, lockedViewport, children }: { breadcrumbs?: { label: string; to?: string }[]; fullWidth?: boolean; lockedViewport?: boolean; children: ReactNode }) {
   const maxWidth = fullWidth ? false : 'lg';
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -62,16 +64,30 @@ export function AppShell({ breadcrumbs, fullWidth, children }: { breadcrumbs?: {
   }
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', display: 'flex', flexDirection: 'column' }}>
+    <Box sx={{
+      minHeight: '100vh',
+      ...(lockedViewport ? { height: { md: '100vh' }, overflow: { md: 'hidden' } } : {}),
+      bgcolor: 'background.default',
+      display: 'flex',
+      flexDirection: 'column',
+      overflowX: 'clip',
+    }}>
+      <Box component="a" href={`#${SKIP_LINK_TARGET_ID}`} className="skip-link">
+        Skip to main content
+      </Box>
       <AppBar
-        position="static"
+        position="sticky"
         color="default"
         elevation={0}
         sx={{
+          flexShrink: 0,
+          top: stickyTopFor('appBar'),
+          zIndex: STICKY_Z_INDEX.appBar,
           bgcolor: 'background.paper',
           color: 'text.primary',
           borderBottom: 1,
           borderColor: 'divider',
+          boxShadow: '0 1px 3px rgba(15, 23, 42, 0.05)',
         }}
       >
         <Container maxWidth={maxWidth}>
@@ -181,12 +197,29 @@ export function AppShell({ breadcrumbs, fullWidth, children }: { breadcrumbs?: {
           </Toolbar>
         </Container>
       </AppBar>
-      <Container maxWidth={maxWidth} component="main" sx={{ py: { xs: 3, sm: 4 }, flex: 1 }}>
+      <Container
+        id={SKIP_LINK_TARGET_ID}
+        tabIndex={-1}
+        maxWidth={maxWidth}
+        component="main"
+        sx={{
+          py: { xs: 2.5, sm: 3.5 },
+          flex: 1,
+          ...(lockedViewport ? {
+            pb: { md: 0 },
+            minHeight: { md: 0 },
+            display: { md: 'flex' },
+            flexDirection: { md: 'column' },
+            overflow: { md: 'hidden' },
+          } : {}),
+          '&:focus': { outline: 'none' },
+        }}
+      >
         {breadcrumbs && breadcrumbs.length > 0 && (
           <Breadcrumbs
             aria-label="Breadcrumb"
             separator={<NavigateNextIcon fontSize="small" sx={{ color: 'text.disabled' }} />}
-            sx={{ mb: 1.5, typography: 'body2' }}
+            sx={{ mb: 1.5, typography: 'body2', flexShrink: 0 }}
           >
             {breadcrumbs.map((b, i) =>
               b.to ? (

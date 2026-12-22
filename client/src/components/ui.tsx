@@ -1,4 +1,5 @@
 import type { ChangeEvent, ReactElement, ReactNode } from 'react';
+import ErrorOutlineIcon from '@mui/icons-material/ErrorOutlineOutlined';
 import Box from '@mui/material/Box';
 import MuiCard from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
@@ -14,6 +15,7 @@ import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import MuiTabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
+import { STICKY_Z_INDEX, stickyTopFor } from '../utils/stickyLayout';
 
 // The app's own compositions of MUI components, shared by the pages.
 
@@ -74,7 +76,17 @@ export function Dialog({ open, title, onClose, children, actions, maxWidth = 'sm
 
 export function ErrorText({ children }: { children: ReactNode }) {
   if (!children) return null;
-  return <Typography role="alert" variant="body2" color="error" sx={{ fontWeight: 500 }}>{children}</Typography>;
+  return (
+    <Typography
+      role="alert"
+      variant="body2"
+      color="error"
+      sx={{ display: 'inline-flex', alignItems: 'flex-start', gap: 0.75, fontWeight: 500 }}
+    >
+      <ErrorOutlineIcon fontSize="small" aria-hidden="true" sx={{ mt: '1px', flexShrink: 0 }} />
+      <Box component="span">{children}</Box>
+    </Typography>
+  );
 }
 
 export function Muted({ children }: { children: ReactNode }) {
@@ -108,18 +120,19 @@ export function EmptyState({ icon, children }: { icon?: ReactNode; children: Rea
   );
 }
 
-export function Tabs<T extends string>({ tabs, active, onChange }: {
+export function Tabs<T extends string>({ tabs, active, onChange, sticky = false }: {
   tabs: { id: T; label: string; icon?: ReactElement }[];
   active: T;
   onChange: (id: T) => void;
+  sticky?: boolean;
 }) {
-  return (
+  const tabsEl = (
     <MuiTabs
       value={active}
       onChange={(_, id: T) => onChange(id)}
       variant="scrollable"
       scrollButtons="auto"
-      sx={{ borderBottom: 1, borderColor: 'divider', mb: 3 }}
+      sx={{ borderBottom: 1, borderColor: 'divider', mb: sticky ? 0 : 3 }}
     >
       {tabs.map(t => (
         <Tab
@@ -132,6 +145,22 @@ export function Tabs<T extends string>({ tabs, active, onChange }: {
         />
       ))}
     </MuiTabs>
+  );
+  if (!sticky) return tabsEl;
+  return (
+    <Box
+      data-testid="sticky-tabs"
+      sx={{
+        position: 'sticky',
+        top: stickyTopFor('tabs'),
+        zIndex: STICKY_Z_INDEX.subBar,
+        bgcolor: 'background.default',
+        pt: 0.5,
+        mb: 3,
+      }}
+    >
+      {tabsEl}
+    </Box>
   );
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Box from '@mui/material/Box';
 import { isUnder } from '../../utils/entrySteps';
+import { PREVIEW_FRAME_HEIGHT, PREVIEW_FRAME_MIN_HEIGHT } from '../../utils/previewSplit';
 
 // A request to scroll to where a step starts: the entry paths it covers. Made once per `seq`.
 export interface SurfaceJump { paths: string[]; seq: number }
@@ -141,7 +142,7 @@ export function DocumentSurface({ html, selected, onSelect, jump, onScrolledTo }
       sandbox="allow-same-origin"
       srcDoc={first}
       onLoad={attach}
-      sx={{ display: 'block', width: '100%', height: 'calc(100vh - 230px)', minHeight: 480, border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'grey.200' }}
+      sx={{ display: 'block', width: '100%', height: PREVIEW_FRAME_HEIGHT, minHeight: PREVIEW_FRAME_MIN_HEIGHT, border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'grey.200' }}
     />
   );
 }
